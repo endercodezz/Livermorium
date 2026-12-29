@@ -46,7 +46,7 @@ On Windows 11 with the RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Windows GNU 
 
 On Windows 11 with the GeForce RTX 5060 Ti, NVIDIA 610.88, JDK 25.0.1 and Minecraft 26.4.1 Vulkan, formatting, Clippy with warnings denied, 34 Rust tests and both Gradle clean builds (26.4 and 26.4.1) passed. All 15 readbacks passed with the ray query request enabled and disabled. The `image`, `life`, `items`, `uniforms`, `packs`, `terrain` and `fade` world tests passed. The fade test counted 352, 4,455 and 11,716 pixels. A temporary pack using all 16 varyings loaded and drew its terrain without the fade.
 
-Another game started using the GPU during the `profile` run, so its frame times were discarded. The long frames in Complementary still need a clean run on this card. AMD and Intel GPUs were not tested.
+Another game started using the GPU during the `profile` run, so its frame times were discarded. See the [repeat run](#repeat-on-the-rtx-5060-ti). AMD and Intel GPUs were not tested.
 
 ## Solas, Bliss and Rethinking Voxels
 
@@ -144,6 +144,24 @@ BSL took 0.324 ms longer per frame here (20.4%). The effect alone exceeded the e
 A separate diagnostic copy of `ba71f32` tested how much of the BSL cost comes from preserving the game's translucent draws. In the same frozen view (376 loaded chunks, 413 shadow casters), six five-second rounds kept one BSL instance warm with Frame timing off. A ran normally. B omitted only the opaque color store, snapshot copy and late merge in `Chain`. In A/B/B/A/A/B order the means were 1.919, 1.849, 1.852, 1.910, 1.901 and 1.868 ms. The difference between group means was 0.054 ms, close to the 0.044 ms summed GPU readings for these operations. The bypass loses later game draws and the screenshots differed. It is not shipped. This isolates one contributor but leaves most of the Iris gap unexplained. A matching Iris terrain and fullscreen breakdown is still needed.
 
 Complementary's three round means were 2.102, 2.109 and 2.129 ms. Of 7,098 intervals, one lasted at least 5 ms (11.41 ms). It overlapped a JVM garbage collection pause. The other two rounds peaked at 3.56 and 3.13 ms. This run did not reproduce the sustained slow rounds on the 5060 Ti.
+
+### Repeat on the RTX 5060 Ti
+
+Windows 11, Core i5-12400F, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, JDK 25.0.1, commit `b799bcb`. Same `profile` test, view, packs and 376 loaded chunks as above. No other game was running. In the sampled rounds GPU load averaged 97-98% and the clock stayed at or above 2685 MHz. Iris was not measured in this run.
+
+| Pack | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| BSL | 2.961 ms | 3.298 ms | 3.510 ms |
+| Complementary | 3.080 ms | 3.385 ms | 4.527 ms |
+
+Each cell averages three five-second rounds with Frame timing off. Two more rounds sampled the GPU timers:
+
+| Pack | Whole effect | Terrain | Water | Shadow | Most expensive fullscreen program |
+| --- | ---: | ---: | ---: | ---: | --- |
+| BSL | 2.698 | 0.705 | 0.186 | 0.176 | composite4, 0.251 |
+| Complementary | 2.675 | 0.801 | 0.150 | 0.188 | composite1, 0.366 |
+
+The first Complementary round averaged 3.600 ms and had 35 of 1,388 frames of at least 5 ms, up to 7.88 ms. None overlapped a garbage collection pause. Light file reads ran on the same computer during the test, so outside interference is possible. The other four rounds averaged 2.81-2.89 ms with no frame of 5 ms or more. The earlier sustained slow rounds did not return, and their cause is still unknown.
 
 ### GPU load with a frame limit
 
