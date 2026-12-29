@@ -31,6 +31,10 @@ class Smoke {
             val amber = prepare("zip:build/packs/Amber.zip")
             check(amber.map { it.name } == listOf("composite", "final"))
             check(amber.map { it.target } == listOf(0, 1))
+            check(Native.plan("options:build/packs/Amber.zip") == "RED 0.8 0.6 0.8 1.0")
+            check("vec3 ( 0.6" in Native.plan("zip:build/packs/Amber.zip\u001fRED=0.6"))
+            check("vec3 ( 0.8" in Native.plan("zip:build/packs/Amber.zip\u001fRED=bad"))
+            check(prepare("Sunlight").map { it.name } == listOf("shadow", "deferred"))
             val packs = temp.resolve("packs")
             if (Files.isDirectory(packs)) Files.list(packs).use { paths ->
                 paths.filter { it.toString().endsWith(".zip") }.forEach {

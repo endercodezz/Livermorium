@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.livermorium"
-version = "0.1.0-alpha.3"
+version = "0.2.0"
 repositories { mavenCentral() }
 dependencies {
     testImplementation("junit:junit:4.13.2")
@@ -91,6 +91,7 @@ tasks.test {
 
 loom {
     runs.named("client") {
+        if (gpuTest && providers.gradleProperty("worldTest").isPresent) jvmArguments.add("-Dlv.worldTest=true")
         runDirectory.set(layout.projectDirectory.dir(if (gpuTest) ".tmp/gpu-run" else ".tmp/run"))
         jvmArguments.add("--enable-native-access=ALL-UNNAMED")
         jvmArguments.add("-Djava.io.tmpdir=" + file(".tmp").absolutePath)

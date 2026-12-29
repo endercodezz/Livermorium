@@ -9,11 +9,13 @@ import org.joml.Vector4f
 
 object GpuSmoke {
     private var n = 0
+    private var checks = 0
     private var texture: TextureTarget? = null
-    private val filters = listOf("Identity", "Depth", "Monochrome",
+    private val filters = listOf("Identity", "Depth", "Monochrome", "Sunlight",
         "zip:" + java.nio.file.Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())
 
     fun tick(mc: Minecraft) {
+        if (java.lang.Boolean.getBoolean("lv.worldTest")) return WorldSmoke.tick(mc)
         ++n
         if (n < 30) return
         val index = (n-30)/60
@@ -21,6 +23,7 @@ object GpuSmoke {
         if (index >= filters.size) {
             texture?.destroyBuffers()
             texture = null
+            check(checks == filters.size * 3) { "Missing GPU readbacks: $checks" }
             mc.stop()
             return
         }
@@ -48,8 +51,12 @@ object GpuSmoke {
                             val data = view.data()
                             val pixel = (0..3).map { k -> data.get(k).toInt() and 255 }
                             println("READBACK ${filters[index]} $step $state $pixel ms=$ms")
-                            val expected = listOf(listOf(255,64,0), listOf(128,128,128), listOf(100,100,100), listOf(204,48,16))[index]
+                            val expected = listOf(listOf(255,64,0), listOf(128,128,128), listOf(100,100,100),
+                                // Identity inverse and overhead sun project the vertical plane edge-on.
+                                // Bottom row is occluded: 0.94 * 0.68 times the original color.
+                                listOf(163,41,0), listOf(204,48,16))[index]
                             check(state.startsWith("Active") && (expected + 128).zip(pixel).all { (a,b) -> kotlin.math.abs(a-b) <= 1 })
+                            checks++
                         }
                     }
                 }

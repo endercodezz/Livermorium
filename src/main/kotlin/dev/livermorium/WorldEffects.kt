@@ -17,6 +17,12 @@ import org.lwjgl.system.MemoryUtil
 import org.lwjgl.util.shaderc.Shaderc.*
 import org.lwjgl.vulkan.VK10
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties
+import net.minecraft.client.Minecraft
+import org.joml.Matrix4f
+import java.util.Optional
+import java.util.OptionalDouble
+import kotlin.math.sin
+import kotlin.math.cos
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,14 +33,18 @@ void main() {
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }"""
 
-internal data class Stage(val name: String, val target: Int, val code: ByteArray)
+internal data class Stage(val name: String, val target: Int, val vertex: ByteArray, val code: ByteArray)
 
 internal fun prepare(source: String): List<Stage> {
     val plan = Native.plan(source)
     require(!plan.startsWith("Error:")) { plan }
+    val fullscreen = compileShader("lv.vert", shaderc_vertex_shader, VERTEX)
     return plan.split('\u001e').map { record ->
         val (name, index, glsl) = record.split('\n', limit = 3)
-        Stage(name, index.toInt(), compileShader("$name.frag", shaderc_fragment_shader, glsl))
+        if (name == "shadow") Stage(name, -1, compileShader("shadow.vert", shaderc_vertex_shader, glsl),
+            compileShader("shadow.frag", shaderc_fragment_shader,
+                "#version 450\nlayout(location=0) out float mask; void main(){mask=1.0;}"))
+        else Stage(name, index.toInt(), fullscreen, compileShader("$name.frag", shaderc_fragment_shader, glsl))
     }
 }
 
@@ -53,6 +63,8 @@ private class Chain(val device: GpuDevice, val format: GpuFormat, val stages: Li
     private val layout = RenderPassLayout.simple("Livermorium", format, 1)
     private val pipelines = mutableListOf<CompiledRenderPipeline>()
     private val targets = mutableListOf<TextureTarget>()
+    private val shadowLayout = RenderPassLayout.simple("Livermorium shadow", GpuFormat.R8_UNORM, 1, GpuFormat.D32_FLOAT)
+    private var shadow: TextureTarget? = null
     private var timer: TimerQuery? = null
     private val period = MemoryStack.stackPush().use { stack ->
         val physical = ((device as DeviceAccess).livermoriumBackend() as VulkanDevice).vkDevice().physicalDevice
@@ -62,15 +74,21 @@ private class Chain(val device: GpuDevice, val format: GpuFormat, val stages: Li
     }
 
     fun build() {
-        val uniforms = listOf("colortex0", "depthtex0").mapIndexed { index, name ->
-            CreateInfo.Uniform(name, 0, index, UniformType.COMBINED_IMAGE_SAMPLER, null)
+        if (stages.first().target < 0) {
+            shadow = TextureTarget("lv-light", 512, 512, GpuFormat.R8_UNORM, GpuFormat.D32_FLOAT)
         }
-        module(device, "lv.vert", ShaderType.VERTEX, compileShader("lv.vert", shaderc_vertex_shader, VERTEX)).use { vertex ->
-            for (stage in stages) {
+        for (stage in stages) {
+            val depthPass = stage.target < 0
+            val names = listOf("colortex0", "depthtex0", "shadowtex0")
+            val bindings = if (depthPass) 1..1 else if (shadow == null) 0..1 else 0..2
+            val uniforms = bindings.map { CreateInfo.Uniform(names[it], 0, it, UniformType.COMBINED_IMAGE_SAMPLER, null) }
+            module(device, stage.name + ".vert", ShaderType.VERTEX, stage.vertex).use { vertex ->
                 module(device, stage.name, ShaderType.FRAGMENT, stage.code).use { fragment ->
                     val info = CreateInfo("livermorium/" + stage.name, listOf(vertex, fragment),
-                        emptyList(), emptyList(), uniforms, 16, null, PolygonMode.FILL, false,
-                        listOf(ColorTargetState.DEFAULT), PrimitiveTopology.TRIANGLES, layout.subpass(0))
+                        emptyList(), emptyList(), uniforms, 96,
+                        if (depthPass) DepthStencilState(CompareOp.LESS_THAN, true) else null, PolygonMode.FILL, false,
+                        listOf(ColorTargetState.DEFAULT), PrimitiveTopology.TRIANGLES,
+                        (if (depthPass) shadowLayout else layout).subpass(0))
                     pipelines += checkNotNull(device.compilePipeline(info).finishCompile())
                 }
             }
@@ -83,7 +101,7 @@ private class Chain(val device: GpuDevice, val format: GpuFormat, val stages: Li
         if (targets.isEmpty() || targets[0].width != w || targets[0].height != h) {
             targets.forEach { it.destroyBuffers() }
             targets.clear()
-            repeat(minOf(2, stages.size)) { targets += TextureTarget("livermorium-$it", w, h, format, null) }
+            repeat(1 + stages.maxOf { it.target }) { targets += TextureTarget("livermorium-$it", w, h, format, null) }
         }
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)
         val encoder = device.createCommandEncoder()
@@ -93,16 +111,38 @@ private class Chain(val device: GpuDevice, val format: GpuFormat, val stages: Li
         profile?.beginProfile()
         try {
             MemoryStack.stackPush().use { stack ->
-                val constants = stack.malloc(16).putFloat(w.toFloat()).putFloat(h.toFloat())
-                    .putFloat((System.nanoTime() % 3600000000000L) / 1e9f).putFloat(strength).flip()
+                val constants = stack.calloc(96).putFloat(w.toFloat()).putFloat(h.toFloat())
+                    .putFloat((System.nanoTime() % 3600000000000L) / 1e9f).putFloat(strength)
+                if (shadow != null) {
+                    val state = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState
+                    val camera = state.cameraRenderState
+                    val inverse = Matrix4f()
+                    if (camera.initialized) inverse.set(camera.projectionMatrix).mul(camera.viewRotationMatrix).invert()
+                    inverse.get(16, constants)
+                    val angle = state.skyRenderState.sunAngle
+                    constants.putFloat(80, -sin(angle)).putFloat(84, cos(angle))
+                }
+                constants.rewind()
                 var input = main
                 for ((i, stage) in stages.withIndex()) {
+                    if (stage.target < 0) {
+                        val light = checkNotNull(shadow)
+                        encoder.createRenderPass({ "Livermorium shadow" }, shadowLayout, light.colorTextureView!!,
+                            Optional.empty(), light.depthTextureView!!, OptionalDouble.of(1.0)).use { pass ->
+                            pass.setPipeline(pipelines[i])
+                            pass.setUniform("depthtex0", main.depthTextureView!!, sampler)
+                            pass.pushConstants(constants)
+                            pass.draw(256 * 144 * 6, 1, 0, 0)
+                        }
+                        continue
+                    }
                     val output = targets[stage.target]
                     check(output !== input)
                     encoder.createRenderPass({ "Livermorium " + stage.name }, layout, output.colorTextureView!!).use { pass ->
                         pass.setPipeline(pipelines[i])
                         pass.setUniform("colortex0", input.colorTextureView!!, sampler)
                         pass.setUniform("depthtex0", main.depthTextureView!!, sampler)
+                        shadow?.let { pass.setUniform("shadowtex0", it.depthTextureView!!, sampler) }
                         pass.pushConstants(constants)
                         pass.draw(3, 1, 0, 0)
                     }
@@ -116,6 +156,7 @@ private class Chain(val device: GpuDevice, val format: GpuFormat, val stages: Li
 
     override fun close() {
         timer?.close()
+        shadow?.destroyBuffers()
         targets.forEach { it.destroyBuffers() }
         pipelines.forEach { it.close() }
     }
@@ -137,6 +178,8 @@ object WorldEffects {
 
     fun choose(name: String) {
         selected = name
+        strength = Preferences.read("strength", "1.0").toFloatOrNull()?.takeIf { it in 0f..1f } ?: 1f
+        status = if (name == "Off") "Off" else "Waiting for world"
         dirty.set(true)
     }
 
@@ -156,7 +199,7 @@ object WorldEffects {
             if (dirty.getAndSet(false)) {
                 close()
                 status = if (selected == "Off") "Off" else "Preparing"
-                val source = selected
+                val source = Preferences.request(selected)
                 if (source != "Off") pending = CompletableFuture.supplyAsync { prepare(source) }
             }
             pending?.let {
@@ -180,7 +223,7 @@ object WorldEffects {
                 log.info("World effects {} | {} | {}", selected, color.format, status)
             }
             chain!!.draw(main, strength)?.let { gpuMs = it }
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             close()
             status = (e.cause ?: e).message.orEmpty().lineSequence().first().take(70)
             log.error("Effect disabled, retaining vanilla output", e)

@@ -64,10 +64,13 @@ object Client {
         timing = runCatching { Files.readString(config).trim() == "timing=true" }.getOrDefault(false)
         ready = runCatching { Native.load(loader.gameDir.resolve(".tmp/livermorium")) }
             .onFailure { log.error("Native engine unavailable", it) }.isSuccess
+        if (ready) Preferences.restore()
         active = true
         if (!ready) result = "Native library unavailable (see log)"
-        log.info("Livermorium 0.1.0-alpha.3 | native={} | F9 settings", ready)
+        log.info("Livermorium 0.2.0 | native={} | F9 settings", ready)
     }
+
+    fun isReady() = ready
 
     fun toggle() {
         val next = !timing

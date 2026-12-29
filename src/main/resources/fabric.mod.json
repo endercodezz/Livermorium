@@ -3,7 +3,7 @@
   "id": "livermorium",
   "version": "${version}",
   "name": "Livermorium",
-  "description": "Native graphics diagnostics and shader pack inspection for RenderPearl.",
+  "description": "Vulkan world effects, fullscreen shader packs and GPU diagnostics for RenderPearl.",
   "environment": "client",
   "entrypoints": {"client": ["dev.livermorium.Livermorium"]},
   "mixins": ["livermorium.mixins.json"],
