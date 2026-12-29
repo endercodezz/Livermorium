@@ -41,12 +41,14 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
         /** Terrain offsets count texels of the game's RGBA32_UINT face buffer. */
         private const val TEXEL = 16L
 
+        /** Sodium and similar mods keep terrain in their own buffers and leave the game's empty. */
+        val available get() = Minecraft.getInstance().levelRenderer.isChunkRenderingUsingMultiDrawIndirect
+
         /** Must run outside a render pass, after the game has prepared its own chunk draws. */
         fun collect(view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray): Casters? {
             val renderer = Minecraft.getInstance().levelRenderer
             val area = renderer.viewArea() ?: return null
             val dispatcher = renderer.sectionRenderDispatcher() ?: return null
-            check(renderer.isChunkRenderingUsingMultiDrawIndirect) { "Shadows need multi-draw indirect terrain" }
             val infos = ArrayList<ChunkSectionInfo>()
             val draws = LinkedHashMap<GpuBuffer, MutableList<IndexedDraw>>()
             var largest = 0

@@ -341,7 +341,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun shadow(stage: Stage) {
-        val terrain = Casters.collect(state.shadowView, source.plan.shadow!!.distance, state.block, state.offset)
+        val terrain = if (Casters.available) Casters.collect(state.shadowView, source.plan.shadow!!.distance,
+            state.block, state.offset) else null
         casters = terrain?.count ?: 0
         device.createCommandEncoder().createRenderPass({ "Livermorium shadow" }, layout(stage), shadowColor!!.view,
             Optional.of(Vector4f(1f)), shadowDepth!!.view, OptionalDouble.of(1.0)).use { pass ->

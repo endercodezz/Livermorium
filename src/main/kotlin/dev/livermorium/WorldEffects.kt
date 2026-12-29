@@ -28,6 +28,9 @@ object WorldEffects {
     var notes = emptyList<String>()
         private set
     var strength = 1f
+    /** False when another mod draws terrain, so the selected effect runs with an empty shadow map. */
+    var shadows = true
+        private set
     val gpuMs get() = chain?.gpuMs ?: 0f
     val casters get() = chain?.casters ?: 0
 
@@ -105,9 +108,10 @@ object WorldEffects {
                 return
             }
             ready = true
-            notes = plan.plan.notes
+            shadows = plan.plan.shadow == null || Casters.available
+            notes = plan.plan.notes + if (shadows) emptyList() else listOf("shadows with this terrain renderer")
             status = "Active: " + (if (plan.names.size <= 4) plan.names.joinToString(" > ") else "${plan.names.size} passes") +
-                if (notes.isEmpty()) "" else " | partial support"
+                (if (shadows) "" else " | no shadows") + if (plan.plan.notes.isEmpty()) "" else " | partial support"
             log.info("World effects {} | {} | {} | {}", Preferences.label(selected), color.format, status, plan.names)
             notes.forEach { log.warn("Not supported in {}: {}", Preferences.label(selected), it) }
         } catch (e: Exception) { fail(e) }
