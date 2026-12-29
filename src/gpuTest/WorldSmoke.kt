@@ -26,6 +26,7 @@ import kotlin.math.abs
  * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
  * "terrain" repeats the "life" events while local packs draw the terrain,
  * "fade" measures coverage on a newly loaded wall,
+ * "sky" checks coverage and direction of pack skies,
  * "items" checks both hands and edits the selected ZIP in place,
  * "uniforms" checks camera motion and a flash in the End,
  * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
@@ -170,6 +171,7 @@ object WorldSmoke {
             "packs" -> packs()
             "terrain" -> terrain()
             "fade" -> fade()
+            "sky" -> sky()
             "speed", "power", "profile" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
@@ -246,6 +248,101 @@ object WorldSmoke {
         val rgb = pixels[pixels.size / shotWidth / 3 * shotWidth + shotWidth / 2] and 0xffffff
         println("WORLD $part $name rgb=${rgb.toString(16)}")
         check(listOf(0, 8, 16).all { abs((rgb shr it and 255) - (expected shr it and 255)) <= 16 })
+    }
+
+    /** A pack that paints each part of the sky in its own color. Any other color is a gap. */
+    private suspend fun SequenceScope<() -> Boolean>.sky() {
+        val pack = Files.createTempFile(Path.of("."), "sky-", ".zip")
+        val vertex = "varying vec2 uv; void main() { gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }"
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun file(name: String, text: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$name"))
+                    zip.write(text.toByteArray())
+                }
+                fun shader(name: String, code: String) = file(name, "#version 120\n$code")
+                shader("gbuffers_skybasic.vsh", vertex)
+                shader("gbuffers_skybasic.fsh", """uniform int renderStage;
+                    void main() {
+                        if (renderStage == MC_RENDER_STAGE_STARS) discard;
+                        gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
+                    }""")
+                // The game's clouds would show up as gaps.
+                shader("gbuffers_clouds.fsh", "void main() { discard; gl_FragColor = vec4(1.0); }")
+                shader("gbuffers_skytextured.vsh", vertex)
+                shader("gbuffers_skytextured.fsh", """uniform int renderStage; uniform sampler2D tex; varying vec2 uv;
+                    void main() {
+                        vec3 c = vec3(0.0, 0.0, 1.0);
+                        if (renderStage == MC_RENDER_STAGE_SUN) c = vec3(1.0, 0.0, 1.0);
+                        if (renderStage == MC_RENDER_STAGE_MOON) c = vec3(0.0, 1.0, 1.0);
+                        gl_FragColor = vec4(texture2D(tex, uv).a >= 0.0 ? c : vec3(0.0), 1.0);
+                    }""")
+                // The lower left corner repeats what is drawn where the uniforms put the sun and moon.
+                shader("final.fsh", """const float sunPathRotation = -40.0;
+                    uniform sampler2D colortex0; uniform mat4 gbufferProjection;
+                    uniform vec3 sunPosition, moonPosition; varying vec2 texcoord;
+                    vec3 at(vec3 p) { vec4 c = gbufferProjection * vec4(p, 1.0);
+                        return c.w > 0.0 ? texture2D(colortex0, c.xy / c.w * 0.5 + 0.5).rgb : vec3(0.0); }
+                    void main() {
+                        gl_FragColor = texture2D(colortex0, texcoord);
+                        if (texcoord.x < 0.2 && texcoord.y < 0.4 && texcoord.y > 0.2) gl_FragColor.rgb = at(sunPosition);
+                        if (texcoord.x > 0.8 && texcoord.y < 0.4 && texcoord.y > 0.2) gl_FragColor.rgb = at(moonPosition);
+                    }""")
+                file("shaders.properties", "blend.gbuffers_skytextured=off")
+            }
+            fun pixel(shot: String, x: Double, y: Double): Int {
+                val pixels = shots.getValue(shot)
+                return pixels[(pixels.size / shotWidth * y).toInt() * shotWidth + (shotWidth * x).toInt()]
+            }
+            fun like(rgb: Int, expected: Int) = listOf(0, 8, 16).all { abs((rgb shr it and 255) - (expected shr it and 255)) < 90 }
+            fun expect(shot: String, x: Double, y: Double, expected: Int) = pixel(shot, x, y).let {
+                println("WORLD sky $shot rgb=${(it and 0xffffff).toString(16)}")
+                check(like(it, expected)) { "$shot: ${it.toUInt().toString(16)}" }
+            }
+            mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY)
+            command("gamemode spectator @s")
+            // The game's improved transparency does not pass validation by itself.
+            for (improved in listOfNotNull(false, true.takeIf { System.getenv("VK_INSTANCE_LAYERS") == null })) {
+                mc.options.improvedTransparency().set(improved)
+                command("time set 6000")
+                command("tp @s 0.5 300 0.5 180 0")
+                yield(after(1500))
+                select("zip:" + pack.toAbsolutePath().normalize())
+                check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+                shoot("horizon-$improved")
+                val pixels = shots.getValue("horizon-$improved")
+                val rows = pixels.size / shotWidth * 7 / 10 * shotWidth
+                val gaps = (0 until rows).count { !like(pixels[it], 0x00ff00) && it % shotWidth in shotWidth / 4 until shotWidth * 3 / 4 }
+                println("WORLD sky gaps=$gaps of $rows")
+                check(gaps == 0) { "Sky gaps: $gaps" }
+            }
+            mc.options.improvedTransparency().set(false)
+            // The tilted path keeps the sun 50 degrees above the southern horizon.
+            command("tp @s 0.5 300 0.5 0 -50")
+            yield(after(1500))
+            shoot("sun")
+            expect("sun", 0.1, 0.7, 0xff00ff)
+            command("time set 18000")
+            yield(after(1500))
+            shoot("moon")
+            expect("moon", 0.9, 0.7, 0x00ffff)
+            // Blocks stay in front of the sky.
+            command("gamemode creative @s")
+            command("tp @s 0.5 200 0.5 180 60")
+            yield(after(1500))
+            shoot("ground")
+            check(!like(pixel("ground", 0.5, 0.3), 0x00ff00)) { "The sky covers blocks" }
+            command("gamemode spectator @s")
+            command("execute in minecraft:the_end run tp @s 0.5 300 0.5 0 -40")
+            yield { mc.level?.dimension()?.identifier()?.path == "the_end" && mc.gui.screen() == null }
+            yield { WorldEffects.loaded }
+            yield(after(2000))
+            shoot("end")
+            expect("end", 0.5, 0.3, 0x0000ff)
+        } finally {
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.items() {

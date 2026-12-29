@@ -1,5 +1,5 @@
 //! Turn an untrusted pack into a validated plan of shadow and fullscreen passes.
-//! Terrain and water run pack programs. Other geometry stays with the game and is reported.
+//! Terrain, water and the sky run pack programs. Other geometry stays with the game and is reported.
 use crate::glsl::{self, Geometry, Kind};
 use crate::ids::{self, Block};
 use crate::preprocess::{self, Mode};
@@ -12,6 +12,33 @@ type Result<T> = std::result::Result<T, String>;
 const MAX_PASSES: usize = 64;
 /// RenderPearl accepts four color attachments per subpass.
 const MAX_ATTACHMENTS: usize = 4;
+/// Values of "renderStage". Only sky programs receive it, but packs name the others too.
+const STAGES: [(&str, &str); 24] = [
+    ("MC_RENDER_STAGE_NONE", "0"),
+    ("MC_RENDER_STAGE_SKY", "1"),
+    ("MC_RENDER_STAGE_SUNSET", "2"),
+    ("MC_RENDER_STAGE_CUSTOM_SKY", "3"),
+    ("MC_RENDER_STAGE_SUN", "4"),
+    ("MC_RENDER_STAGE_MOON", "5"),
+    ("MC_RENDER_STAGE_STARS", "6"),
+    ("MC_RENDER_STAGE_VOID", "7"),
+    ("MC_RENDER_STAGE_TERRAIN_SOLID", "8"),
+    ("MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED", "9"),
+    ("MC_RENDER_STAGE_TERRAIN_CUTOUT", "10"),
+    ("MC_RENDER_STAGE_ENTITIES", "11"),
+    ("MC_RENDER_STAGE_BLOCK_ENTITIES", "12"),
+    ("MC_RENDER_STAGE_DESTROY", "13"),
+    ("MC_RENDER_STAGE_OUTLINE", "14"),
+    ("MC_RENDER_STAGE_DEBUG", "15"),
+    ("MC_RENDER_STAGE_HAND_SOLID", "16"),
+    ("MC_RENDER_STAGE_TERRAIN_TRANSLUCENT", "17"),
+    ("MC_RENDER_STAGE_TRIPWIRE", "18"),
+    ("MC_RENDER_STAGE_PARTICLES", "19"),
+    ("MC_RENDER_STAGE_CLOUDS", "20"),
+    ("MC_RENDER_STAGE_RAIN_SNOW", "21"),
+    ("MC_RENDER_STAGE_WORLD_BORDER", "22"),
+    ("MC_RENDER_STAGE_HAND_TRANSLUCENT", "23"),
+];
 
 pub struct Pass {
     pub name: String,
@@ -25,6 +52,7 @@ pub struct Pass {
     /// Buffers whose front and back images are exchanged after this pass.
     pub flips: Vec<u8>,
     /// Blend factors per target: source and destination color, then alpha. Empty means opaque.
+    /// "GAME" keeps what the game uses for each part of the sky.
     pub blend: Vec<String>,
 }
 
@@ -45,6 +73,12 @@ pub struct Plan {
     pub terrain: Option<Pass>,
     /// Translucent terrain. Only present together with "terrain".
     pub water: Option<Pass>,
+    /// Sky shapes and stars. Missing in the End, which only has a textured sky.
+    pub sky_basic: Option<Pass>,
+    /// Sun, moon and the End sky. Without it the game draws the whole sky.
+    pub sky_textured: Option<Pass>,
+    /// Parts of the sky the pack turns off or draws by itself, clouds included.
+    pub hidden: Vec<&'static str>,
     pub blocks: Vec<Block>,
     /// No file means zero for both hands. An empty file maps every item to -1.
     pub items: Option<Vec<(String, u16)>>,
@@ -412,11 +446,12 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     );
     let mut constants: BTreeMap<String, String> = BTreeMap::new();
     let mut total = 0;
+    let defines = [&base[..], &STAGES].concat();
     let mut stage = |path: &str| -> Result<Option<preprocess::Output>> {
         if !files.contains_key(path) {
             return Ok(None);
         }
-        let output = preprocess::run(files, path, &base, settings, Mode::Glsl)?;
+        let output = preprocess::run(files, path, &defines, settings, Mode::Glsl)?;
         total += output.code.len();
         if total > 64 << 20 {
             return Err("Pack exceeds the expansion budget".into());
@@ -448,7 +483,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .and_then(|v| v.trim().parse::<f32>().ok())
                 .filter(|v| (0.0..=1.0).contains(v))
                 .unwrap_or(0.1),
-            None if kind == Kind::Water => -1.0,
+            None if matches!(kind, Kind::Water | Kind::Sky) => -1.0,
             None => 0.1,
         };
         let shape = Geometry {
@@ -488,10 +523,15 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .any(|(name, _)| glsl::color_index(name) == Some(*m))
         });
         let mut blend = vec![String::new(); targets.len()];
-        if kind == Kind::Water {
+        if matches!(kind, Kind::Water | Kind::Sky) {
             let common = property(&format!("blend.{stem}")).and_then(blending);
-            let common = common
-                .unwrap_or_else(|| "SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA".into());
+            let common = common.unwrap_or_else(|| {
+                if kind == Kind::Sky {
+                    "GAME".into()
+                } else {
+                    "SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA".into()
+                }
+            });
             for (target, slot) in targets.iter().zip(&mut blend) {
                 *slot = property(&format!("blend.{stem}.colortex{target}"))
                     .and_then(blending)
@@ -550,8 +590,40 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             Err(e) => notes.push(format!("{stem}: {e}")),
         }
     }
-    for pass in terrain.iter().chain(&water) {
+    let mut sky = |stems: &[&'static str]| {
+        let stem = chain(stems)?;
+        build(stem, Kind::Sky, &mut layout)
+            .map_err(|e| notes.push(format!("{stem}: {e}")))
+            .ok()
+    };
+    let mut sky_basic = sky(&["gbuffers_skybasic", "gbuffers_basic"]);
+    let mut sky_textured = sky(&[
+        "gbuffers_skytextured",
+        "gbuffers_textured",
+        "gbuffers_basic",
+    ]);
+    // A pack draws all of a sky or none of it. The End has no untextured part.
+    if sky_basic.is_none() && dimension != "minecraft:the_end" {
+        sky_textured = None;
+    }
+    if sky_textured.is_none() {
+        sky_basic = None;
+    }
+    for pass in terrain
+        .iter()
+        .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
+    {
         geometry.remove(pass.name.as_str());
+    }
+    // Packs with their own clouds turn the game's off with a property or an empty program.
+    let clouds = format!("{dir}gbuffers_clouds.fsh");
+    let own_clouds = geometry.contains("gbuffers_clouds")
+        && preprocess::run(files, &clouds, &defines, settings, Mode::Glsl)
+            .is_ok_and(|output| glsl::discards(&output.code));
+    if own_clouds {
+        geometry.remove("gbuffers_clouds");
     }
     if !geometry.is_empty() {
         notes.push(format!("{} geometry programs", geometry.len()));
@@ -561,6 +633,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             .iter()
             .chain(&terrain)
             .chain(&water)
+            .chain(&sky_basic)
+            .chain(&sky_textured)
             .any(|p| p.samplers.iter().any(|(s, _)| s.starts_with(name)))
     };
     let mut shadow_pass = None;
@@ -584,7 +658,13 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         distance: number("shadowDistance", 160.0, 16.0, 512.0),
     });
     let mut used: BTreeSet<u8> = BTreeSet::from([0]);
-    for pass in passes.iter().chain(&terrain).chain(&water) {
+    for pass in passes
+        .iter()
+        .chain(&terrain)
+        .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
+    {
         used.extend(&pass.targets);
         used.extend(&pass.flips);
         used.extend(
@@ -644,6 +724,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             .iter()
             .chain(&terrain)
             .chain(&water)
+            .chain(&sky_basic)
+            .chain(&sky_textured)
             .any(|p| p.name.starts_with(prefix) && p.samplers.iter().any(|(s, _)| *s == resource))
         {
             continue;
@@ -658,9 +740,22 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .iter()
         .chain(&terrain)
         .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
         .any(|p| p.samplers.iter().any(|(s, _)| s == "missing"))
     {
         notes.push("unknown samplers read black".into());
+    }
+    let mut hidden: Vec<_> = ["sky", "sun", "moon", "stars"]
+        .into_iter()
+        .filter(|name| matches!(property(name), Some("false" | "off")))
+        .collect();
+    if own_clouds || matches!(property("clouds"), Some("false" | "off")) {
+        hidden.push("clouds");
+    }
+    // A pack that asks where the flash is shows it in its own way.
+    if layout.contains("endFlashPosition") {
+        hidden.push("flash");
     }
     let missing: Vec<_> = layout.missing().map(str::to_owned).collect();
     if !missing.is_empty() {
@@ -674,6 +769,9 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         shadow,
         terrain,
         water,
+        sky_basic,
+        sky_textured,
+        hidden,
         blocks,
         items,
         passes,
@@ -810,6 +908,60 @@ mod tests {
         let broken = run(&files);
         assert!(broken.terrain.is_none() && broken.water.is_none());
         assert!(broken.notes[0].starts_with("gbuffers_terrain:"));
+    }
+
+    #[test]
+    fn plans_the_sky_as_a_whole() {
+        let vertex = "varying vec4 c; void main(){ gl_Position = ftransform(); c = gl_Color; }";
+        let code = "varying vec4 c; uniform int renderStage; void main(){ if (renderStage == MC_RENDER_STAGE_STARS) discard; gl_FragData[0] = c; }";
+        let mut files = sources(&[
+            ("final.fsh", COLOR),
+            ("gbuffers_skybasic.vsh", vertex),
+            ("gbuffers_skybasic.fsh", code),
+            ("gbuffers_skytextured.vsh", vertex),
+            ("gbuffers_skytextured.fsh", code),
+            (
+                "shaders.properties",
+                "sun=false\nblend.gbuffers_skytextured=off",
+            ),
+        ]);
+        let run =
+            |files: &Sources, dimension: &str| plan(files, dimension, &BTreeMap::new()).unwrap();
+        let world = "minecraft:overworld";
+        let first = run(&files, world);
+        assert_eq!(first.sky_basic.unwrap().blend, ["GAME"]);
+        assert_eq!(first.sky_textured.unwrap().blend, [""]);
+        assert_eq!(first.hidden, ["sun"]);
+        assert!(first.notes.is_empty(), "{:?}", first.notes);
+
+        // Half a sky stays with the game, except in the End.
+        files.remove("gbuffers_skybasic.fsh");
+        let half = run(&files, world);
+        assert!(half.sky_basic.is_none() && half.sky_textured.is_none());
+        assert_eq!(half.notes, ["1 geometry programs"]);
+        assert!(run(&files, "minecraft:the_end").sky_textured.is_some());
+
+        files.insert("gbuffers_basic.vsh".into(), vertex.into());
+        files.insert("gbuffers_basic.fsh".into(), code.into());
+        assert_eq!(run(&files, world).sky_basic.unwrap().name, "gbuffers_basic");
+    }
+
+    #[test]
+    fn hides_clouds_only_when_the_pack_does() {
+        let program = "#define CLOUDS 2 //[2 3]\nvoid main(){\n#if CLOUDS != 3\ndiscard;\n#endif\ngl_FragColor = vec4(1.0); }";
+        let files = sources(&[("final.fsh", COLOR), ("gbuffers_clouds.fsh", program)]);
+        let run = |files: &Sources, settings: &[(&str, &str)]| {
+            let world = "minecraft:overworld";
+            plan(files, world, &settings.iter().copied().collect()).unwrap()
+        };
+        let own = run(&files, &[]);
+        assert_eq!(own.hidden, ["clouds"]);
+        assert!(own.notes.is_empty());
+        let game = run(&files, &[("CLOUDS", "3")]);
+        assert!(game.hidden.is_empty());
+        assert_eq!(game.notes, ["1 geometry programs"]);
+        let off = sources(&[("final.fsh", COLOR), ("shaders.properties", "clouds=off")]);
+        assert_eq!(run(&off, &[]).hidden, ["clouds"]);
     }
 
     #[test]

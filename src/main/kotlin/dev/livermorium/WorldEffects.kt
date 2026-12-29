@@ -7,9 +7,12 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.SkyRenderer
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
+import net.minecraft.client.renderer.state.level.SkyRenderState
 import org.joml.Matrix4f
+import org.joml.Vector4f
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -103,8 +106,17 @@ object WorldEffects {
         log.error("Effect disabled, retaining vanilla output", e)
     }
 
+    /** The pack draws its own clouds or wants none. */
+    val hidesClouds get() = running && "clouds" in chain!!.source.plan.hidden
+
+    /** The game draws its sky for the coming main image. */
+    fun sky(renderer: SkyRenderer, state: SkyRenderState, fog: Vector4f) {
+        if (running) chain!!.sky = SkyFrame(renderer, state, fog)
+    }
+
     /** Advance loading. Runs once per level frame, outside any render pass. */
     fun update(main: RenderTarget) {
+        chain?.sky = null
         try {
             val current = Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: "minecraft:overworld"
             if (dimension != current) {

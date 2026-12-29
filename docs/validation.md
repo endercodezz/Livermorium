@@ -66,6 +66,18 @@ Both rejected packs left the vanilla frame available. The next pack loaded in th
 
 The `fade` test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, 854×480. It creates a wall before loading the surrounding chunks, then teleports the spectator to a viewpoint 42 blocks away. With a one-second fade, the test pack drew 377 wall pixels in the first nonempty sample, 4,519 after another 300 ms and 11,716 after settling. The shader uses the per-section visibility and the game's 16–32 block distance transition. Dithering preserves depth and material data for covered pixels. Shadow casters remain solid.
 
+## Pack sky
+
+Windows 11, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, 854x480.
+
+The `sky` test uses a temporary pack that paints each part of the sky in one color, with the game's clouds enabled. Looking level from 100 blocks above the platform, the test found no gaps in the upper 70% of the frame, checking the middle half of each row, with classic and improved transparency. With `sunPathRotation` at -40, the sun and moon were drawn where `sunPosition` and `moonPosition` point. Blocks stayed in front of the sky, and the End used the textured program.
+
+BSL and Complementary Reimagined look close to Iris at the horizon, judged by eye. The bright band in BSL was the game's clouds, which BSL discards. The `terrain` test repeated resize, reload, the Nether and shutdown with both packs. The `image`, `life`, `items`, `uniforms`, `packs`, `fade` and readback tests also passed.
+
+The `sky` and `packs` tests ran under Khronos validation with synchronization checks and logged no errors. Improved transparency was left out, because the game's own render pass fails validation there. This run found that the smallest level of a non-square image had a height of zero. Levels now stop at the shorter side.
+
+At 1920x1080 in the `profile` scene, rounds 1 to 4 averaged 2.83 ms per frame with BSL and 2.90 ms with Complementary Reimagined. The first round was slower for both, at 3.18 and 3.60 ms. The view looks down at terrain, so little sky was visible. A frame full of sky was not measured.
+
 ## Camera motion and End flashes
 
 The `uniforms` world test passed on Windows 11 with Minecraft 26.4.1, JDK 25.0.5.1, Rust 1.100.1 (Windows GNU), GeForce RTX 5070 Ti, NVIDIA 617.42 and Vulkan. It ran in a hidden 854×480 window with seed 42, render distance 8 and frozen ticks.
@@ -102,7 +114,7 @@ With Sodium, the `image`, `life` and `packs` tests pass. The status shows "no sh
 
 ### Image
 
-In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. This was judged by eye. Trees grow differently in each run, so no pixel comparison was made. The sky near the horizon and the hand differ, because the game still draws them.
+In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. This was judged by eye. Trees grow differently in each run, so no pixel comparison was made. The hand differs, because the game still draws it.
 
 ### Frame time with pack terrain
 
@@ -208,8 +220,8 @@ Longer render distances, moving cameras and chunk loading were not measured.
 
 ## Not verified
 
-- Validation layers have only been exercised for the runs listed under Vulkan ray query.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query and Pack sky.
 - Linux, AMD, Intel and non-Vulkan backends.
-- Pack images were inspected by eye. Sky, entity, hand, particle and weather programs do not run.
+- Pack images were inspected by eye. Entity, hand, particle and weather programs do not run. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
 - A pack loop that never ends can still hang the GPU.

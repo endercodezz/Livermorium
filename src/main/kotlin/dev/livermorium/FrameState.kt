@@ -38,6 +38,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     private var wetness = 0f
     private val eye = FloatArray(2)
 
+    /** View of the captured frame, including bobbing. */
+    val view: Matrix4fc get() = lastModelView
     val shadowView = Matrix4f()
     val shadowProjection: Matrix4f = Matrix4f().ortho(-shadowDistance, shadowDistance, -shadowDistance, shadowDistance, 0.05f, 256f)
     /** Terms that turn reversed-Z depth back into a view distance, then the near and far planes. */
