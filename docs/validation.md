@@ -32,6 +32,10 @@ No Vulkan validation errors or synchronization hazards appeared in these runs. T
 
 The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
 
+## Checks after merging camera and ray query support
+
+On Windows 11 with the RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Windows GNU Rust, formatting, Clippy with warnings denied, 31 Rust tests and both Gradle clean builds (26.4 and 26.4.1) passed. On Minecraft 26.4.1 Vulkan the ray query probe was enabled and all 15 readbacks passed. Repeating the fade test produced 362, 4,726 and 11,716 pixels. The `terrain` test passed with BSL and Complementary Reimagined, including both resizes, resource reload, Nether and back, both transparency modes, held torches and shutdown with an active pack.
+
 ## Solas, Bliss and Rethinking Voxels
 
 On Windows 11, RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Minecraft 26.4.1 Vulkan, the `packs` test used the default pack options, 854×480, render distance 8, seed 42, clear weather and time 1500 in the Overworld. The JVM test also prepared each pack for the Nether and End. Those two dimensions only had compilation checks.

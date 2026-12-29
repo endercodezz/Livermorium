@@ -89,7 +89,11 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=un
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=fade` measures gradual coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+
+- `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
+- `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
+- `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 
