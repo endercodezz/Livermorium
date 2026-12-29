@@ -3,6 +3,7 @@ package dev.livermorium.mixin
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.SectionBufferBuilder
+import com.mojang.renderpearl.api.buffers.GpuBuffer
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice
 import com.mojang.renderpearl.api.commands.RenderPass
 import com.mojang.renderpearl.api.textures.FilterMode
@@ -18,13 +19,18 @@ import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.LevelRenderer
 import net.minecraft.client.renderer.LevelTargetBundle
 import net.minecraft.client.renderer.RenderPassLayouts
+import net.minecraft.client.renderer.SkyRenderer
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import net.minecraft.client.renderer.chunk.SectionCompiler
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
 import net.minecraft.client.renderer.oit.OitStage
+import net.minecraft.client.renderer.state.level.SkyRenderState
+import net.minecraft.client.renderer.texture.TextureAtlas
+import net.minecraft.client.renderer.texture.TextureHandle
 import net.minecraft.world.level.block.state.BlockState
 import org.joml.Matrix4f
+import org.joml.Vector4f
 import org.lwjgl.system.MemoryUtil
 import org.spongepowered.asm.mixin.Mixin
 import org.spongepowered.asm.mixin.Unique
@@ -141,6 +147,30 @@ interface TerrainAccess {
 
     @Accessor("chunkSectionInfos")
     fun livermoriumSections(): GpuBufferSlice
+}
+
+/** Geometry and textures of the game's sky. Borrowed for the frame that draws them. */
+@Mixin(SkyRenderer::class)
+interface SkyAccess {
+    @Accessor("celestialsAtlas") fun livermoriumAtlas(): TextureAtlas
+    @Accessor("endSkyTexture") fun livermoriumEndTexture(): TextureHandle
+    @Accessor("sunBuffer") fun livermoriumSun(): GpuBuffer
+    @Accessor("moonBuffer") fun livermoriumMoon(): GpuBuffer
+    @Accessor("starBuffer") fun livermoriumStars(): GpuBuffer
+    @Accessor("starIndexCount") fun livermoriumStarCount(): Int
+    @Accessor("sunriseBuffer") fun livermoriumSunrise(): GpuBuffer
+    @Accessor("endSkyBuffer") fun livermoriumEndSky(): GpuBuffer
+    @Accessor("endFlashBuffer") fun livermoriumEndFlash(): GpuBuffer
+}
+
+/** The game keeps drawing its sky. A pack with sky programs replaces it after the main pass. */
+@Mixin(SkyRenderer::class)
+abstract class SkyHooks {
+    @Inject(method = ["render"], at = [At("HEAD")])
+    private fun sky(state: SkyRenderState, pass: RenderPass, fog: Vector4f, ci: CallbackInfo) {
+        @Suppress("CAST_NEVER_SUCCEEDS")
+        WorldEffects.sky(this as SkyRenderer, state, fog)
+    }
 }
 
 /** Leaves terrain to the pack's own programs when it has them. */

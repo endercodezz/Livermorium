@@ -116,6 +116,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val copies = HashMap<Pair<GpuFormat, Boolean>, CompiledRenderPipeline>()
     private lateinit var depthPipeline: CompiledRenderPipeline
     private var mergePipeline: CompiledRenderPipeline? = null
+    private var backdropPipeline: CompiledRenderPipeline? = null
+    private val skyPipelines = HashMap<SkyShape, CompiledRenderPipeline>()
     private val buffers = HashMap<Int, Buffer>()
     private val depths = ArrayList<Image>()
     private var width = 0
@@ -126,6 +128,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     /** Terrain the game prepared this frame and a pack program draws. */
     private var chunks: ChunkSectionsToRender.DrawIndirect? = null
     private var waterMask: GpuTextureView? = null
+    /** Set while the game draws its sky, used by [opaque] in the same frame. */
+    var sky: SkyFrame? = null
+    /** The pack replaced part of the game's image this frame. */
+    private var replaced = false
     /** The main target as the game last saw it, before it draws translucent objects. */
     private var snapshot: Image? = null
     private val owned = ArrayList<AutoCloseable>()
@@ -160,6 +166,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (timer.used) name to timer.ms else null
     }
 
+    private val draws = source.terrain != null || source.skyTextured != null
+    private val dome = if (source.skyBasic == null) null else own(SkyFrame.dome(device))
+
+    private val Stage.sky get() = this === source.skyBasic || this === source.skyTextured
     private val Stage.camera get() = this === source.terrain || this === source.water
     private val Stage.late get() = plan.name.startsWith("composite") || plan.name == "final"
     private fun <T : AutoCloseable> own(item: T): T = item.also { owned += it }
@@ -204,15 +214,24 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             pipelines[next] = compile(next)
             return waiting.size
         }
+        val shapes = SkyShape.entries.filter { shape(it) != null && it !in skyPipelines }
+        shapes.firstOrNull()?.let {
+            skyPipelines[it] = compile(shape(it)!!, it)
+            return shapes.size
+        }
         if (!::depthPipeline.isInitialized) {
             depthPipeline = utility("depth", utilities.depth, GpuFormat.R32_FLOAT)
             for (format in formats.values.toSet()) copies[format to false] = utility("copy", utilities.copy, format)
             copies[format to true] = utility("output", utilities.copy, format, ColorTargetState.WRITE_COLOR)
-            if (source.terrain != null) mergePipeline = utility("merge", utilities.merge, formats.getValue(0),
+            if (source.skyTextured != null) backdropPipeline = utility("backdrop", utilities.copy, formats.getValue(0),
+                depth = background)
+            if (draws) mergePipeline = utility("merge", utilities.merge, formats.getValue(0),
                 samplers = listOf("source", "before", "after"))
         }
         return 0
     }
+
+    private fun shape(shape: SkyShape) = if (shape.textured) source.skyTextured else source.skyBasic
 
     private fun module(name: String, type: ShaderType, bytes: ByteArray): SpvModule {
         val buffer = MemoryUtil.memAlloc(bytes.size).put(bytes).flip()
@@ -233,12 +252,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
 
     private fun utility(name: String, fragment: ByteArray, target: GpuFormat, mask: Int = ColorTargetState.WRITE_ALL,
-        samplers: List<String> = listOf("source")) =
+        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null) =
         pipeline(name, utilities.vertex, fragment) { shaders ->
             CreateInfo("livermorium/$name", shaders, emptyList(), emptyList(),
-                samplers.mapIndexed { i, it -> CreateInfo.Uniform(it, 0, i, UniformType.COMBINED_IMAGE_SAMPLER, null) }, 16, null,
+                samplers.mapIndexed { i, it -> CreateInfo.Uniform(it, 0, i, UniformType.COMBINED_IMAGE_SAMPLER, null) }, 16, depth,
                 PolygonMode.FILL, false, listOf(ColorTargetState(Optional.empty(), mask)), PrimitiveTopology.TRIANGLES,
-                RenderPassLayout.simple("Livermorium $name", target, 1).subpass(0))
+                (if (depth == null) RenderPassLayout.simple("Livermorium $name", target, 1)
+                    else RenderPassLayout.simple("Livermorium $name", target, 1, GpuFormat.D32_FLOAT)).subpass(0))
         }
 
     private fun layout(stage: Stage): RenderPassLayout {
@@ -246,12 +266,15 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (stage === source.shadow) return RenderPassLayout.simple(name, GpuFormat.RGBA8_UNORM,
             stage.plan.targets.size, GpuFormat.D32_FLOAT)
         val targets = stage.plan.targets.map { formats.getValue(it) }
-        if (stage.camera) return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray(), GpuFormat.D32_FLOAT)
+        if (stage.camera || stage.sky) return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray(), GpuFormat.D32_FLOAT)
         if (targets.isEmpty()) return RenderPassLayout.simple(name, format, 1)
         return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray())
     }
 
-    private fun compile(stage: Stage): CompiledRenderPipeline {
+    /** Only pixels that still hold the cleared depth. */
+    private val background get() = DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false)
+
+    private fun compile(stage: Stage, sky: SkyShape? = null): CompiledRenderPipeline {
         val terrain = stage === source.shadow || stage.camera
         val uniforms = mutableListOf(CreateInfo.Uniform("LvUniforms", 0, UNIFORM_BINDING, UniformType.UNIFORM_BUFFER, null))
         if (terrain) {
@@ -260,29 +283,32 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
         stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
         // The final pass writes the game's own target, whose alpha is not the pack's to change.
-        val mask = if (!terrain && stage.plan.targets.isEmpty()) ColorTargetState.WRITE_COLOR else ColorTargetState.WRITE_ALL
+        val mask = if (!terrain && sky == null && stage.plan.targets.isEmpty()) ColorTargetState.WRITE_COLOR else ColorTargetState.WRITE_ALL
         val layout = layout(stage)
         return pipeline(stage.plan.name, stage.vertex, stage.fragment) { shaders ->
             CreateInfo("livermorium/" + stage.plan.name, shaders,
-                if (terrain) listOf(CreateInfo.VertexBuffer(0, DynamicGpuData.CHUNK_SECTION_UBO_SIZE, 1)) else emptyList(),
+                if (terrain) listOf(CreateInfo.VertexBuffer(0, DynamicGpuData.CHUNK_SECTION_UBO_SIZE, 1))
+                else listOfNotNull(sky?.vertices),
                 if (terrain) buildList {
                     add(CreateInfo.AttribBinding(0, 0, 0, GpuFormat.RGB32_SINT))
                     if (stage.camera) add(CreateInfo.AttribBinding(0, 1, 12, GpuFormat.R32_FLOAT))
                     add(CreateInfo.AttribBinding(0, 2, 16, GpuFormat.RG32_SINT))
-                } else emptyList(),
-                uniforms, if (terrain) 32 else 0,
+                } else sky?.attributes.orEmpty(),
+                uniforms, if (terrain) 32 else if (sky != null) SKY_CONSTANTS else 0,
                 // The camera passes share the game's reversed depth. Shadow casters are drawn from both sides.
                 when {
                     stage.camera -> DepthStencilState.DEFAULT
+                    sky != null -> background
                     terrain -> DepthStencilState(CompareOp.LESS_THAN, true)
                     else -> null
                 }, PolygonMode.FILL, stage.camera,
-                List(maxOf(1, stage.plan.targets.size)) { ColorTargetState(blend(stage.plan.blend.getOrNull(it)), mask) },
-                PrimitiveTopology.TRIANGLES, layout.subpass(0))
+                List(maxOf(1, stage.plan.targets.size)) { ColorTargetState(blend(stage.plan.blend.getOrNull(it), sky), mask) },
+                sky?.topology ?: PrimitiveTopology.TRIANGLES, layout.subpass(0))
         }
     }
 
-    private fun blend(factors: String?): Optional<BlendFunction> {
+    private fun blend(factors: String?, sky: SkyShape?): Optional<BlendFunction> {
+        if (factors == "GAME") return Optional.ofNullable(sky?.blend)
         if (factors.isNullOrEmpty()) return Optional.empty()
         val (color, destination, alpha, last) = factors.split(' ').map { BlendFactor.valueOf(it) }
         return Optional.of(BlendFunction(color, destination, alpha, last))
@@ -301,7 +327,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             // OptiFine clears the second buffer to white and the others to black.
             buffers[buffer.index] = Buffer(buffer.clear, buffer.index == 1, front, back)
         }
-        if (source.terrain != null) snapshot = Image(device, "lv-snapshot", format, w, h)
+        if (draws) snapshot = Image(device, "lv-snapshot", format, w, h)
         width = w
         height = h
         // The next capture resets camera history and clears both sides of every buffer.
@@ -398,7 +424,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun bind(pass: RenderPass, stage: Stage) {
+    private fun bind(pass: RenderPass, stage: Stage, atlas: Pair<GpuTextureView, GpuSampler>? = null) {
         pass.setUniform("LvUniforms", uniforms.slice(0, uniformSize))
         for (sampler in stage.plan.samplers) {
             val name = sampler.name
@@ -409,7 +435,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     val index = name.drop(8).toInt()
                     val buffer = buffers.getValue(index)
                     // Geometry draws into the current image, which cannot be read at the same time.
-                    val attached = stage.camera && index in stage.plan.targets
+                    val attached = (stage.camera || stage.sky) && index in stage.plan.targets
                     pass.setUniform(name, (if (attached) buffer.back else buffer.front).view, linear)
                 }
                 name == "depthtex0" -> pass.setUniform(name, depths[phase].view, nearest)
@@ -418,6 +444,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 name.startsWith("shadowcolor") ->
                     pass.setUniform(name, (shadowColors[name.drop(11).toInt()] ?: white).view, linear)
                 name == "noisetex" -> pass.setUniform(name, noise.view, repeat)
+                name == "atlas" && stage.sky -> atlas.let { pass.setUniform(name, it?.first ?: white.view, it?.second ?: nearest) }
                 name == "atlas" -> pass.setUniform(name, Minecraft.getInstance().textureManager
                     .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), if (stage.camera) terrainSampler else nearest)
                 name == "lightmap" -> pass.setUniform(name, Minecraft.getInstance().gameRenderer.levelLightmap(), linear)
@@ -477,6 +504,45 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
+    /** Replace the game's sky wherever nothing else was drawn. */
+    private fun sky(frame: SkyFrame, main: RenderTarget) {
+        // Packs expect the fog color behind their sky, not the sky the game has already drawn.
+        timed("lv/backdrop") {
+            val layout = RenderPassLayout.simple("Livermorium backdrop", formats.getValue(0), 1, GpuFormat.D32_FLOAT)
+            val descriptor = RenderPassDescriptor.builder({ "Livermorium backdrop" }, layout)
+            descriptor.withAttachment(buffers.getValue(0).front.levels[0])
+            descriptor.withAttachment(main.depthTextureView!!)
+            MemoryStack.stackPush().use { stack ->
+                val gain = plan.gain
+                val color = stack.malloc(16).putFloat(frame.fog.x * gain).putFloat(frame.fog.y * gain)
+                    .putFloat(frame.fog.z * gain).putFloat(1f).flip()
+                device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
+                    pass.setPipeline(backdropPipeline!!)
+                    pass.setUniform("source", white.view, nearest)
+                    pass.pushConstants(color)
+                    pass.draw(3, 1, 0, 0)
+                }
+            }
+        }
+        val draws = frame.draws(state.view, plan.sunRotation, dome, plan.hidden)
+        for ((textured, group) in draws.groupBy { it.shape.textured }.toSortedMap()) {
+            val stage = (if (textured) source.skyTextured else source.skyBasic)!!
+            timed(stage) {
+                stage.plan.mipmaps.forEach(::mipmaps)
+                val descriptor = RenderPassDescriptor.builder({ "Livermorium " + stage.plan.name }, layout(stage))
+                stage.plan.targets.forEach { descriptor.withAttachment(buffers.getValue(it).front.levels[0]) }
+                descriptor.withAttachment(main.depthTextureView!!)
+                device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
+                    for (draw in group) {
+                        pass.setPipeline(skyPipelines.getValue(draw.shape))
+                        bind(pass, stage, if (!textured) null else if (draw.flash) frame.flashTexture else frame.texture)
+                        SkyFrame.draw(pass, draw)
+                    }
+                }
+            }
+        }
+    }
+
     /** True when the pack draws these layers of the world in this frame. */
     fun takes(sections: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, mask: GpuTextureView?): Boolean {
         // Translucent layers come after opaque(), and only follow terrain that was taken in the same frame.
@@ -508,19 +574,24 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         begun = true
     }
 
-    /** Terrain, prepare and deferred passes, then water. Main holds only opaque geometry and the sky. */
+    /** Terrain, sky, prepare and deferred passes, then water. Main holds only opaque geometry and the sky. */
     fun opaque(main: RenderTarget, strength: Float) {
         if (!begun) begin(main, strength)
         begun = false
         phases[1].measure {
             val visible = chunks
-            if (visible != null || opaquePasses.isNotEmpty()) timed("lv/load") { load(main) }
+            val background = sky?.takeIf(source::draws)
+            sky = null
+            replaced = visible != null || background != null
+            if (replaced || opaquePasses.isNotEmpty()) timed("lv/load") { load(main) }
             visible?.let { terrain(source.terrain!!, main, it, listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)) }
+            // After terrain, so hidden parts of an expensive sky are never shaded.
+            background?.let { sky(it, main) }
             timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, listOf(ChunkSectionLayer.TRANSLUCENT))
-            if (visible != null || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
-            if (visible != null) timed("lv/snapshot") {
+            if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
+            if (replaced) timed("lv/snapshot") {
                 device.createCommandEncoder().copyTextureToTexture(main.colorTexture!!, snapshot!!.texture, 0, 0, 0, 0, 0, width, height)
             }
         }
@@ -547,7 +618,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     fun finish(main: RenderTarget) {
         if (!inFrame) return
         inFrame = false
-        val drawn = chunks != null
+        val drawn = replaced
         chunks = null
         if (latePasses.isEmpty()) return
         phases[2].measure {
@@ -575,6 +646,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         phases.forEach { it.close() }
         passes.values.forEach { it.close() }
         pipelines.values.forEach { it.close() }
+        skyPipelines.values.forEach { it.close() }
+        backdropPipeline?.close()
         copies.values.forEach { it.close() }
         if (::depthPipeline.isInitialized) depthPipeline.close()
         mergePipeline?.close()

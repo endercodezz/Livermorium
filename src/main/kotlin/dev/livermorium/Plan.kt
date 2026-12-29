@@ -27,6 +27,7 @@ internal class ItemPlan(val id: Int, val name: String)
 internal class BufferPlan(val index: Int, val format: String, val clear: Boolean)
 internal class TexturePlan(val resource: String, val prefix: String, val path: String)
 internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val terrain: PassPlan?, val water: PassPlan?,
+    val skyBasic: PassPlan?, val skyTextured: PassPlan?, val hidden: List<String>,
     val blocks: List<BlockPlan>, val items: List<ItemPlan>?, val passes: List<PassPlan>,
     val buffers: List<BufferPlan>, val textures: List<TexturePlan>, val noise: Int, val sunRotation: Float,
     val notes: List<String>)
@@ -34,8 +35,12 @@ internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val 
 internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: ByteArray)
 
 /** A plan with validated SPIR-V. Owns the native uniform layout until [close]. */
-internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?, val passes: List<Stage>,
+internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?,
+    val skyBasic: Stage?, val skyTextured: Stage?, val passes: List<Stage>,
     val images: Map<TexturePlan, ByteArray>, val notes: List<String>) : AutoCloseable {
+    /** Whether the pack draws this sky. The End has no untextured part. */
+    fun draws(sky: SkyFrame) = skyTextured != null && (sky.end || skyBasic != null)
+
     /** Pack id per block state, or -1. Needs the game's registries. */
     val blockIds by lazy { blockIds(plan.blocks) }
     val itemIds by lazy {
@@ -107,21 +112,24 @@ internal fun prepare(request: String): Prepared {
     val plan = Gson().fromJson(text, Plan::class.java)
     try {
         val tasks = ForkJoinPool.commonPool().invokeAll(
-            listOf(plan.shadow?.pass, plan.terrain, plan.water).map { Callable { it?.let { pass -> stage(pass, true) } } } +
+            listOf(plan.shadow?.pass, plan.terrain, plan.water, plan.skyBasic, plan.skyTextured).map { Callable { it?.let { pass -> stage(pass, true) } } } +
                 plan.passes.map { Callable { stage(it, false) } })
         fun result(index: Int) =
             try { tasks[index].get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
         val shadow = result(0)
         val notes = plan.notes.toMutableList()
-        // Without a working terrain program the game keeps drawing its own terrain.
+        // Without a working terrain or sky program the game keeps drawing its own.
         fun optional(index: Int, name: String?) = try { result(index) } catch (e: IllegalStateException) {
             notes += "$name: ${e.message.orEmpty().lineSequence().first().take(200)}"
             null
         }
         val terrain = optional(1, plan.terrain?.name)
         val water = optional(2, plan.water?.name)?.takeIf { terrain != null }
+        val skyBasic = optional(3, plan.skyBasic?.name)
+        val skyTextured = optional(4, plan.skyTextured?.name)
         val source = request.substringBefore('\u001f').removePrefix("zip:")
-        return Prepared(plan, shadow, terrain, water, List(plan.passes.size) { checkNotNull(result(it + 3)) },
+        return Prepared(plan, shadow, terrain, water, skyBasic, skyTextured,
+            List(plan.passes.size) { checkNotNull(result(it + 5)) },
             plan.textures.associateWith { image(Native.asset(source, it.path)) }, notes)
     } catch (e: Throwable) {
         Native.release(plan.id)
