@@ -46,5 +46,12 @@
   "livermorium.full": "Достигнут лимит паков (32)",
   "livermorium.installed": "Пак установлен. Выберите его в списке эффектов",
   "livermorium.single": "Перетащите один ZIP",
-  "livermorium.install_error": "Ошибка установки (см. журнал)"
+  "livermorium.install_error": "Ошибка установки (см. журнал)",
+  "livermorium.compatibility": "Совместимость",
+  "livermorium.missing": "Нет поддержки",
+  "livermorium.clear": "Для активного эффекта нет известных ограничений",
+  "livermorium.failed": "Ошибка запуска эффекта",
+  "livermorium.terrain": "Шейдеры ландшафта с этим рендерером",
+  "livermorium.shadows": "Тени с этим рендерером",
+  "livermorium.read_error": "Не удалось прочитать параметры"
 }

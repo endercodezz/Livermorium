@@ -73,7 +73,7 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
         load = null
         val text = job.join()
         message = when {
-            text.startsWith("Error:") -> text.take(50)
+            text.startsWith("Error:") -> ui("read_error").string
             text.isBlank() -> ui("empty").string
             else -> {
                 options = text.lines().map { it.split(' ') }

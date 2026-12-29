@@ -39,7 +39,10 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         addRenderableWidget(Button.builder(ui("scan")) { Client.inspect() }
             .bounds(x + 112, y + 24, 108, 20).build())
         addRenderableWidget(Button.builder(ui("folder")) { Client.openFolder() }
-            .bounds(x, y + 48, 220, 20).build())
+            .bounds(x, y + 48, 108, 20).build())
+        addRenderableWidget(Button.builder(ui("compatibility")) {
+            minecraft.gui.setScreen(Compatibility(this))
+        }.bounds(x + 112, y + 48, 108, 20).build()).active = Client.isReady()
         addRenderableWidget(Button.builder(ui("options")) {
             minecraft.gui.setScreen(PackSettings(this))
         }.bounds(x, y + 100, 108, 20).build()).active = Client.isReady()

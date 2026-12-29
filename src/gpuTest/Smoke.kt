@@ -31,6 +31,14 @@ object GpuSmoke {
             val russian = ClientLanguage.loadFrom(mc.resourceManager, listOf("en_us", "ru_ru"), false)
             check(russian.getOrDefault("livermorium.folder") == "Папка шейдеров")
             check(Controls.settings.category.label().string == "Livermorium")
+            for (parent in listOf(TitleScreen(), PauseScreen(true))) {
+                val settings = Settings(parent)
+                settings.init(320, 240)
+                check(settings.children().size == 8)
+                val report = Compatibility(settings)
+                report.init(320, 240)
+                check(report.children().isNotEmpty())
+            }
         }
         val index = (n-30)/60
         val step = (n-30)%60

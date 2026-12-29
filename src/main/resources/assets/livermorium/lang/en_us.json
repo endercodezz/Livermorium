@@ -46,5 +46,12 @@
   "livermorium.full": "Pack limit reached (32)",
   "livermorium.installed": "Installed. Select the pack under Effect",
   "livermorium.single": "Drop one ZIP at a time",
-  "livermorium.install_error": "Could not install pack (see log)"
+  "livermorium.install_error": "Could not install pack (see log)",
+  "livermorium.compatibility": "Compatibility",
+  "livermorium.missing": "Unsupported features",
+  "livermorium.clear": "No known limitations for the active effect",
+  "livermorium.failed": "Effect could not start",
+  "livermorium.terrain": "Pack terrain with this terrain renderer",
+  "livermorium.shadows": "Shadows with this terrain renderer",
+  "livermorium.read_error": "Cannot read options"
 }
