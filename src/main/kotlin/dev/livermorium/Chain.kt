@@ -270,8 +270,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         return pipeline(stage.plan.name, stage.vertex, stage.fragment) { shaders ->
             CreateInfo("livermorium/" + stage.plan.name, shaders,
                 if (terrain) listOf(CreateInfo.VertexBuffer(0, DynamicGpuData.CHUNK_SECTION_UBO_SIZE, 1)) else emptyList(),
-                if (terrain) listOf(CreateInfo.AttribBinding(0, 0, 0, GpuFormat.RGB32_SINT),
-                    CreateInfo.AttribBinding(0, 2, 16, GpuFormat.RG32_SINT)) else emptyList(),
+                if (terrain) buildList {
+                    add(CreateInfo.AttribBinding(0, 0, 0, GpuFormat.RGB32_SINT))
+                    if (stage.camera) add(CreateInfo.AttribBinding(0, 1, 12, GpuFormat.R32_FLOAT))
+                    add(CreateInfo.AttribBinding(0, 2, 16, GpuFormat.RG32_SINT))
+                } else emptyList(),
                 uniforms, if (terrain) 32 else 0,
                 // The camera passes share the game's reversed depth. Shadow casters are drawn from both sides.
                 when {

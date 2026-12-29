@@ -20,6 +20,10 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
 
+## Chunk fade
+
+The `fade` test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, 854×480. It creates a wall before loading the surrounding chunks, then teleports the spectator to a viewpoint 42 blocks away. With a one-second fade, the test pack drew 377 wall pixels in the first nonempty sample, 4,519 after another 300 ms and 11,716 after settling. The shader uses the per-section visibility and the game's 16–32 block distance transition. Dithering preserves depth and material data for covered pixels. Shadow casters remain solid.
+
 ## Frame comparison
 
 The scene has water, stained glass, a hand and the HUD at 854x480. A stone roof sits above the view.

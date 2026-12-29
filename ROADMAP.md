@@ -40,7 +40,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [ ] M: Draw particles, weather and clouds with pack programs.
 - [ ] M: Cast shadows from entities and the player.
 - [ ] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
-- [ ] S: Fade new chunks in, as the game and Iris do.
+- [x] S: Fade new chunks in, as the game and Iris do.
 - [x] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
 - [ ] S ★: Fill `relativeEyePosition` and `velocity`. Held light is misplaced in third person without the first.
 - [ ] S ★: Fill `endFlashIntensity` and `endFlashPosition` for the End.

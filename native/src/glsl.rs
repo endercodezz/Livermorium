@@ -644,6 +644,19 @@ pub fn link(
         ));
         location += slots;
     }
+    // The game supplies visibility per section. Match its fully visible near field.
+    let visibility = if camera {
+        outs.push_str(&format!(
+            "layout(location=1) in float lvSectionVisibility;\nlayout(location={location}) out float lvVisibility;\n"
+        ));
+        ins.push_str(&format!(
+            "layout(location={location}) in float lvVisibility;\n"
+        ));
+        location += 1;
+        "lvVisibility = mix(1.0, lvSectionVisibility, clamp(length(lvVertex.xyz) / 16.0 - 1.0, 0.0, 1.0));"
+    } else {
+        ""
+    };
     if location > 16 {
         return Err("Too many varyings".into());
     }
@@ -714,6 +727,7 @@ vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
 {}
 void main() {{
     lvLoad();
+    {visibility}
     {assign}
     lvMain();
     gl_Position.z = {clip};
@@ -728,6 +742,13 @@ void main() {{
         }
         _ => String::new(),
     };
+    // Dither coverage instead of blending arbitrary pack outputs (normals, ids, depth).
+    // Keep the pattern stable across frames and identical for water and opaque geometry.
+    let fade = if camera {
+        "if (lvVisibility < 1.0 && lvVisibility <= fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;"
+    } else {
+        ""
+    };
     // Boats hide the water inside them.
     let mask = if kind == Kind::Water {
         "if (gl_FragCoord.z <= texelFetch(lvWaterMask, ivec2(gl_FragCoord.xy), 0).r) discard;"
@@ -741,7 +762,7 @@ void main() {{
     };
     let fragment = format!(
         "#version 450\n{fragment_resources}{ins}{results}{LIBRARY}{position}{}
-void main() {{ {mask} lvMain(); {test} }}
+void main() {{ {mask} lvMain(); {test} {fade} }}
 ",
         fs.body
     );
@@ -798,6 +819,21 @@ mod tests {
         assert!(terrain.vertex.contains("gl_Position.z = lvDepthTerms.y"));
         assert!(terrain.fragment.contains("if (lvOut0.a <= 0.1) discard;"));
         assert!(terrain.fragment.contains("#define lvFragCoord vec4("));
+        assert!(
+            terrain
+                .vertex
+                .contains("layout(location=1) in float lvSectionVisibility")
+        );
+        assert!(
+            terrain
+                .vertex
+                .contains("layout(location=2) out float lvVisibility")
+        );
+        assert!(
+            terrain
+                .fragment
+                .contains("layout(location=2) in float lvVisibility")
+        );
         let water = Geometry {
             alpha_test: -1.0,
             separate_ao: true,
@@ -806,6 +842,7 @@ mod tests {
         let water = build(Kind::Water, water);
         assert!(water.vertex.contains("#define LV_SEPARATE_AO"));
         assert!(!water.fragment.contains("lvOut0.a"));
+        assert!(water.fragment.contains("lvVisibility < 1.0"));
         assert_eq!(water.samplers[1], ("watermask".into(), 4));
         let shadow = build(Kind::Shadow, Geometry::default());
         assert!(
@@ -814,6 +851,8 @@ mod tests {
                 .contains("#define lvProjection shadowProjection")
         );
         assert!(shadow.fragment.contains("#define lvFragCoord gl_FragCoord"));
+        assert!(!shadow.vertex.contains("lvSectionVisibility"));
+        assert!(!shadow.fragment.contains("lvVisibility"));
     }
 
     #[test]

@@ -23,6 +23,7 @@ import kotlin.math.abs
  * Only present in the opt-in test client, which has its own working directory.
  * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
  * "terrain" repeats the "life" events while local packs draw the terrain,
+ * "fade" measures coverage on a newly loaded wall,
  * "items" checks both hands and edits the selected ZIP in place,
  * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
  * "reference" shoots the pack scene with every effect off,
@@ -160,6 +161,7 @@ object WorldSmoke {
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
+            "fade" -> fade()
             "speed", "power" -> speed()
             "reference" -> {
                 packScene()
@@ -170,6 +172,61 @@ object WorldSmoke {
             else -> error("Unknown world test $part")
         }
         select("Off")
+    }
+
+    /** Count visible pixels on a new wall outside the 32-block transition zone. */
+    private suspend fun SequenceScope<() -> Boolean>.fade() {
+        val pack = Files.createTempFile(Path.of("."), "fade-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun shader(file: String, code: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$file"))
+                    zip.write(("#version 120\n" + code).toByteArray())
+                }
+                shader("gbuffers_terrain.vsh", "void main() { gl_Position = ftransform(); }")
+                shader("gbuffers_terrain.fsh", "void main() { gl_FragColor = vec4(1,0,1,1); }")
+                shader("final.fsh", "uniform sampler2D colortex0; varying vec2 texcoord; " +
+                    "void main() { gl_FragColor = texture2D(colortex0, texcoord); }")
+            }
+            mc.options.chunkSectionFadeInTime().set(1.0)
+            // Build before the client loads these sections. Editing an already uploaded
+            // empty section preserves its original upload time and skips the fade.
+            command("forceload add 484 532 516 548")
+            yield(after(2000))
+            command("fill 488 224 542 512 239 542 stone")
+            select("zip:" + pack.toAbsolutePath().normalize())
+            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+            command("gamemode spectator @s")
+            command("tp @s 500.5 200 500.5 0 -35")
+            yield { mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.pos.x > 490 }
+            // Readback returns the previous rendered frame on the first tick after teleport.
+            yield(after(100))
+            suspend fun SequenceScope<() -> Boolean>.coverage(name: String): Int {
+                shoot(name)
+                val pixels = shots.getValue(name)
+                val height = pixels.size / shotWidth
+                val count = (height * 2 / 5 * shotWidth until height * 3 / 5 * shotWidth).count { index ->
+                    val rgb = pixels[index]
+                    (rgb shr 16 and 255) > 180 && (rgb shr 8 and 255) < 30 && (rgb and 255) > 180
+                }
+                println("WORLD fade $name pixels=$count")
+                return count
+            }
+            var early = 0
+            for (i in 0..100) {
+                early = coverage("early")
+                if (early > 0) break
+                yield(after(40))
+            }
+            yield(after(300))
+            val middle = coverage("middle")
+            yield(after(1200))
+            val full = coverage("full")
+            check(early > 0 && early < middle && middle < full) { "Wall coverage: $early $middle $full" }
+        } finally {
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.items() {
