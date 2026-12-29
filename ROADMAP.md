@@ -101,6 +101,45 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - Introduce portable Vulkan ray queries or ray tracing pipelines behind feature gates. Budget acceleration structure builds, updates and memory. Investigate path tracing separately after establishing denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
+## 0.3.0 — Light shader pack
+
+An original pack that looks good on weak PCs. It comes before the ray tracing pack because more people can use it.
+
+The goal is 144 FPS, which leaves 6.9 ms for a whole frame. Targets at 1920x1080 in the `speed` test scene:
+
+- At most 0.8 ms added to the frame on an RTX 5060 Ti. For scale, Sunlight adds about 0.3 ms and BSL about 2.6 ms.
+- On that card with High, a steady 144 FPS: 99% of frames within 6.9 ms, and GPU load under 30% with the limit on.
+- On a card like the GTX 1650, 144 FPS with Low and 120 FPS with Medium.
+- On integrated graphics, never below 60 FPS with Low.
+
+These are goals, not results. No weak PC has been tested yet, and a slow processor can miss them without any shaders.
+
+Prepare:
+
+- [ ] S ★: Find someone with a weak PC and record the `speed` test there with effects off, Sunlight and BSL.
+- [ ] S: Choose a license for the pack. The rest of the project uses Apache 2.0.
+- [ ] S: Create `shaderpacks/livermorium-light/` with a pack that changes nothing, and test that it loads.
+- [ ] S: Give every pass a time budget, and record its real cost in [validation](docs/validation.md).
+
+Build the look, one pass at a time:
+
+- [ ] S: Warm sun, cool shade and tone mapping.
+- [ ] M: Soft shadows.
+- [ ] M: Water with waves and a sky reflection, without ray marching.
+- [ ] M: Sky and sunset colors. Needs the pack sky programs from 0.2.0.
+- [ ] S: Distance fog that matches the sky.
+- [ ] S: Glow around bright blocks at half resolution.
+- [ ] S: Waving leaves and grass.
+
+Make it fast:
+
+- [ ] M: Use the cheaper distant shadows from [0.2.0](#match-and-beat-iris-and-sodium-in-speed).
+- [ ] S: Add Low, Medium and High profiles. Low must stay close to the cost of Sunlight.
+- [ ] M: Lower quality automatically when a frame goes over budget, without visible jumps.
+- [ ] L: Render the world at a lower resolution and upscale it with FSR. Check its license first.
+
+Done when every target is measured, and the pack has comparison screenshots with vanilla and BSL.
+
 ## 0.6.0 — Livermorium reference shader pack
 
 Ship an original shader pack in this repository under `shaderpacks/livermorium/`. Use it as a visual showcase and a working example for shader authors.
