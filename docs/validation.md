@@ -42,6 +42,12 @@ The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42,
 
 On Windows 11 with the RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Windows GNU Rust, formatting, Clippy with warnings denied, 31 Rust tests and both Gradle clean builds (26.4 and 26.4.1) passed. On Minecraft 26.4.1 Vulkan the ray query probe was enabled and all 15 readbacks passed. Repeating the fade test produced 362, 4,726 and 11,716 pixels. The `terrain` test passed with BSL and Complementary Reimagined, including both resizes, resource reload, Nether and back, both transparency modes, held torches and shutdown with an active pack.
 
+## Checks after merging the ray diagnostics screen
+
+On Windows 11 with the GeForce RTX 5060 Ti, NVIDIA 610.88, JDK 25.0.1 and Minecraft 26.4.1 Vulkan, formatting, Clippy with warnings denied, 34 Rust tests and both Gradle clean builds (26.4 and 26.4.1) passed. All 15 readbacks passed with the ray query request enabled and disabled. The `image`, `life`, `items`, `uniforms`, `packs`, `terrain` and `fade` world tests passed. The fade test counted 352, 4,455 and 11,716 pixels. A temporary pack using all 16 varyings loaded and drew its terrain without the fade.
+
+Another game started using the GPU during the `profile` run, so its frame times were discarded. The long frames in Complementary still need a clean run on this card. AMD and Intel GPUs were not tested.
+
 ## Solas, Bliss and Rethinking Voxels
 
 On Windows 11, RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Minecraft 26.4.1 Vulkan, the `packs` test used the default pack options, 854×480, render distance 8, seed 42, clear weather and time 1500 in the Overworld. The JVM test also prepared each pack for the Nether and End. Those two dimensions only had compilation checks.
