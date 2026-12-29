@@ -23,6 +23,9 @@ object GpuSmoke {
         ++n
         if (n < 30) return
         if (n == 30) {
+            val vk = (RenderSystem.getDevice() as dev.livermorium.mixin.DeviceAccess).livermoriumBackend()
+                as com.mojang.renderpearl.backend.vulkan.VulkanDevice
+            println("RAY STATE ${RaySupport.check(vk)}")
             check(mc.options.keyMappings.count { it === Controls.settings } == 1)
             check(mc.options.keyMappings.count { it === Controls.toggle } == 1)
             check(ui("folder").string != "livermorium.folder")
