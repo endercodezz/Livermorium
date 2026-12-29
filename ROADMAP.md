@@ -94,6 +94,8 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 
 ## Performance and hardware
 
+See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references, Vulkan integration steps and acceptance tests.
+
 - Profile representative worlds before choosing bottlenecks. The tasks are in [0.4.0](#040--faster-game).
 - Validate jitter, motion vectors and depth reprojection first. Then evaluate DLSS Super Resolution, DLAA, FSR, XeSS and dynamic resolution against the same captures. Review the current official SDK and license for each platform before integration.
 - Evaluate frame generation and multi-frame generation only after establishing latency, UI separation, present ownership and lifetime guarantees.
