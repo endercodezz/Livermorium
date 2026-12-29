@@ -3,6 +3,8 @@ package dev.livermorium
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.TextureAtlas
 import net.minecraft.world.level.LightLayer
+import net.minecraft.world.item.BlockItem
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.material.FogType
 import org.joml.Matrix4f
 import org.joml.Matrix4fc
@@ -21,6 +23,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     private var last = started
     private var frame = 0
     private var fresh = true
+
+    fun forget() { fresh = true }
     private val lastModelView = Matrix4f()
     private val lastProjection = Matrix4f()
     private var lastX = 0.0
@@ -184,6 +188,9 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         val atlas = mc.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView()
         put("atlasSize", atlas.getWidth(0).toFloat(), atlas.getHeight(0).toFloat())
         put("alphaTestRef", 0.1f)
+        fun glow(item: ItemStack?) = (item?.item as? BlockItem)?.block?.defaultBlockState()?.lightEmission?.toFloat() ?: 0f
+        put("heldBlockLightValue", glow(mc.player?.mainHandItem))
+        put("heldBlockLightValue2", glow(mc.player?.offhandItem))
         put("lvDepthTerms", *depth)
 
         lastModelView.set(modelView)

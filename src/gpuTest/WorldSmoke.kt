@@ -200,6 +200,18 @@ object WorldSmoke {
             val lit = ratio(0.5, 2.6)
             println("WORLD $mode shadowed=$dark lit=$lit")
             check(dark in (if (WorldEffects.shadows) 0.55..0.65 else 1.0..1.08) && lit in 1.0..1.08) { "Unexpected shadow from an off-screen caster" }
+            // Pausing shows vanilla at once and resuming brings the same image back.
+            WorldEffects.pause()
+            check(WorldEffects.paused && !WorldEffects.splitsWorld)
+            yield(after(300))
+            shoot("$mode-sunlight")
+            val paused = ratio(0.5, 6.5)
+            WorldEffects.pause()
+            check(WorldEffects.splitsWorld) { "Resuming had to reload" }
+            yield(after(300))
+            shoot("$mode-sunlight")
+            println("WORLD $mode paused=$paused resumed=${ratio(0.5, 6.5)}")
+            check(paused in 0.98..1.02 && kotlin.math.abs(ratio(0.5, 6.5) - dark) < 0.02) { "Pause changed the effect" }
         }
     }
 
@@ -288,6 +300,23 @@ object WorldSmoke {
                 healthy("improved transparency $fancy")
                 shoot("${pack.fileName.toString().removeSuffix(".zip")}-$fancy")
             }
+        }
+        // A torch in either hand lights the ground at night.
+        command("time set 18000")
+        for (pack in packs) {
+            val name = pack.fileName.toString().removeSuffix(".zip")
+            WorldEffects.choose("zip:" + pack.toAbsolutePath().normalize())
+            yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
+            val light = listOf("none" to "", "main" to "weapon.mainhand", "off" to "weapon.offhand").map { (hand, slot) ->
+                command("clear @s")
+                if (slot.isNotEmpty()) command("item replace entity @s $slot with torch")
+                yield(after(2500))
+                shoot("$name-torch-$hand")
+                // Packs fade held light by two levels per block, so measure close to the player.
+                luminance("$name-torch-$hand", 0.5, 200.0, 3.5)
+            }
+            println("WORLD $name torch $light")
+            check(light.drop(1).all { it > light[0] * 1.2 }) { "$name ignores held light: $light" }
         }
         // Leave while a pack draws the terrain.
         ready = { false }

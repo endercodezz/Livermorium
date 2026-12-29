@@ -16,6 +16,8 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 - **Test Vulkan** creates and destroys a small shader module and reports total device-local heap size, not available VRAM.
 - **Scan ZIPs** reports what each pack contains in `logs/latest.log`.
 
+Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
+
 Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain).
 
 ## Shader packs
@@ -73,7 +75,7 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=pa
 
 The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, and run the packs in `.tmp/packs/`. `-PworldTest=terrain` repeats those events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
-See [architecture](docs/architecture.md), [validation](docs/validation.md), [roadmap](ROADMAP.md) and [contributor instructions](AGENTS.md).
+See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 
 ## License
 

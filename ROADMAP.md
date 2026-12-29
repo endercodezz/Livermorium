@@ -1,5 +1,7 @@
 # Roadmap
 
+Sizes: **S** is an evening, **M** is a few days, **L** is a project of its own. Good first tasks are marked with a star. An item is done when it has a test or a recorded measurement in [validation](docs/validation.md).
+
 ## 0.1.0-alpha.1
 
 The starting point is a working Fabric client, native Vulkan probe, frame interval diagnostics, bounded ZIP inspection and tested temporal input checks. These features do not replace the vanilla renderer.
@@ -15,7 +17,10 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 - [x] Load a restricted GLSL subset with literal includes, numeric defines, simple conditionals, color/depth sampling and alternating render targets. Verify the Amber composite and final passes on the GPU.
 - [x] Support general GLSL preprocessing, custom vertex programs, profiles, dimension selection, fallback rules, custom PNG textures, multiple outputs, buffer flips and a SPIR-V gate before RenderPearl's reflection.
-- [ ] Complete the properties syntax: custom buffer sizes, blend and alpha overrides, raw textures and option screens.
+- [x] Apply blend and alpha test overrides to terrain and water.
+- [ ] S: Support custom buffer sizes.
+- [ ] S: Support raw textures.
+- [ ] M: Show the option screens that packs define.
 
 ## 0.2.0 — In development, unreleased
 
@@ -24,14 +29,60 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] Run the fullscreen and shadow programs of BSL 10.1.10 and Complementary Reimagined and Unbound r5.10.1 in a world.
 - [x] Exercise effects, reload, dimension changes and fallback on Windows with 26.4 and 26.4.1.
 - [x] Run pack `gbuffers` programs for terrain, water and glass, with block ids from `block.properties`.
-- [ ] Run the remaining `gbuffers` programs: sky; entities, block entities and the hand; particles, weather and clouds.
-- [ ] Cast shadows from entities and translucent blocks. Support compute programs and 3D textures, which Photon 1.4 needs. Solas, Bliss and Rethinking Voxels remain untested.
 - [x] Compare pack output, frame time and memory with Sodium and Iris. See [validation](docs/validation.md#comparison-with-sodium-and-iris). Repeat after each large rendering change.
-- [ ] Match Iris pack images. Blocks, shadows, water and glass are close in the test scene. Sky, entities and the hand still differ.
-- [ ] Match Iris frame time in BSL, which is about 14% slower here.
-- [ ] Keep GPU load low in normal play. Measure load and power at 60 and 144 FPS limits, not only without a limit, and skip passes that cannot change the image.
-- [ ] Draw terrain faster than Sodium. This needs our own section meshing, culling and batching, which would also give shadows a source that does not depend on the game's buffers. Benchmark longer render distances first.
-- [ ] Verify saved settings and controls manually. Test Linux, AMD, Intel and non-Vulkan fallback.
+- [x] Light the ground from a torch in either hand when the pack supports it.
+
+### Match Iris in the image
+
+- [ ] M: Draw the sky, sun, moon and stars with `gbuffers_skybasic` and `gbuffers_skytextured`. This should fix the bright band at the horizon in BSL.
+- [ ] M: Draw entities and block entities with pack programs. Fill `entityId` and `blockEntityId`.
+- [ ] M: Draw the hand and held items with `gbuffers_hand`. A held torch looks dull at night today.
+- [ ] M: Draw particles, weather and clouds with pack programs.
+- [ ] M: Cast shadows from entities and the player.
+- [ ] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
+- [ ] S: Fade new chunks in, as the game and Iris do.
+- [ ] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
+- [ ] S ★: Fill `relativeEyePosition` and `velocity`. Held light is misplaced in third person without the first.
+- [ ] S ★: Fill `endFlashIntensity` and `endFlashPosition` for the End.
+- [ ] S: Compare one fixed scene with Iris by pixel. Trees must grow the same way in each run.
+
+### Match and beat Iris and Sodium in speed
+
+- [ ] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
+- [ ] S: Find why BSL is about 14% slower than in Iris.
+- [ ] S: Find the cause of the long frames in Complementary.
+- [ ] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.
+- [ ] M: Skip work that cannot change the image, such as passes whose output nothing reads.
+- [ ] M: Redraw distant shadows less often when neither the sun nor the player has moved far.
+- [ ] S: Benchmark render distances 16 and 32, flying and chunk loading.
+- [ ] L: Draw terrain faster than Sodium. This needs our own meshing, culling and batching, and would give shadows a source that does not depend on the game's buffers.
+
+### Run more packs
+
+- [ ] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
+- [ ] M: Support compute programs. Photon 1.4 needs them.
+- [ ] M: Support 3D textures and image writes. Photon also needs 3D textures.
+- [ ] M: Show shadows and pack terrain when Sodium is installed.
+
+### Make it pleasant to use
+
+- [x] Add a key that turns the current effect off and on, for quick comparison.
+- [ ] S: List the keys in the game's Controls screen, so they can be changed.
+- [ ] S ★: Add a button that opens the `shaderpacks` folder.
+- [ ] S ★: Accept a ZIP dropped onto the settings screen.
+- [ ] S: Reload the current pack when its file changes. Useful for shader authors.
+- [ ] S: List what a pack is missing on the settings screen. Today only the log has the list.
+- [ ] S: Offer a "quiet" preset with a frame limit and smaller shadow maps, for laptops.
+- [ ] S ★: Translate the settings screens, starting with Russian.
+- [ ] M: Add a split view with the effect on one side and the vanilla image on the other.
+
+### Check before a release
+
+- [ ] S: Verify saved settings and controls by hand.
+- [ ] S: Run every world test under Vulkan validation layers.
+- [ ] M: Test Linux, AMD, Intel and the fallback on other graphics backends.
+- [ ] S: Play for two hours with a pack and watch memory.
+- [ ] S: Test together with ten popular mods and publish the list.
 
 ## Performance and hardware
 

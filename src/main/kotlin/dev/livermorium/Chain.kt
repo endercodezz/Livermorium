@@ -457,6 +457,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         return true
     }
 
+    /** Start the next frame without history. */
+    fun forget() = state.forget()
+
     /** Camera state and shadow map, before the game draws the world. */
     fun begin(main: RenderTarget, strength: Float) = timed(0) {
         chunks = null
