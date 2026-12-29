@@ -26,6 +26,7 @@ import kotlin.math.abs
  * "fade" measures coverage on a newly loaded wall,
  * "items" checks both hands and edits the selected ZIP in place,
  * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
+ * "profile" correlates slow frames with JVM pauses and samples pass timings,
  * "reference" shoots the pack scene with every effect off,
  * so another shader mod can draw it.
  */
@@ -33,6 +34,7 @@ object WorldSmoke {
     private val part = System.getProperty("lv.worldTest")
     private val label = part + System.getProperty("lv.runSuffix").orEmpty()
     private var frames: ArrayList<Long>? = null
+    private var profile: FrameProfile? = null
     private val deadline = System.nanoTime() + 240_000_000_000L
     private val shots = HashMap<String, IntArray>()
     private var shotWidth = 0
@@ -42,7 +44,10 @@ object WorldSmoke {
     private val script by lazy { steps().iterator() }
 
     fun tick(mc: Minecraft) {
-        frames?.add(System.nanoTime())
+        frames?.let {
+            it.add(System.nanoTime())
+            profile?.sample(it.size)
+        }
         check(System.nanoTime() < deadline) { "WORLD TEST TIMEOUT ${WorldEffects.status} ${mc.gui.screen()}" }
         check(System.nanoTime() < stepDeadline) { "WORLD STEP TIMEOUT ${WorldEffects.status}" }
         // Opening a world renders loading frames from inside a step.
@@ -162,7 +167,7 @@ object WorldSmoke {
             "packs" -> packs()
             "terrain" -> terrain()
             "fade" -> fade()
-            "speed", "power" -> speed()
+            "speed", "power", "profile" -> speed()
             "reference" -> {
                 packScene()
                 yield(after(4000))
@@ -445,6 +450,7 @@ object WorldSmoke {
         mc.framerateLimitTracker.framerateLimit = limit
         mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        if (part == "profile" && name != "warm-up") profile = FrameProfile()
         System.gc()
         val heap = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } shr 20
         yield(after(2500))
@@ -453,6 +459,8 @@ object WorldSmoke {
         frames = ArrayList(20_000)
         yield(after(5000))
         val end = System.currentTimeMillis()
+        profile?.report(name, frames!!)
+        profile = null
         val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
         frames = null
         check(times.size > 60) { "Too few frames: ${times.size}" }
@@ -480,6 +488,18 @@ object WorldSmoke {
         println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
         val packs = listOf("bsl-shaders", "complementary-reimagined")
             .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
+        if (part == "profile") {
+            if (Client.timing) Client.toggle()
+            for (round in 0..4) {
+                if (round == 3) Client.toggle()
+                for (source in packs) {
+                    select(source)
+                    measure("${Preferences.label(source)} round $round")
+                }
+            }
+            Client.toggle()
+            return
+        }
         if (part == "power") {
             check(!Client.timing) { "Disable Frame timing before measuring GPU load" }
             for (source in listOf("Off", "Sunlight") + packs) {
