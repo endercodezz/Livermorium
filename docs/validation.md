@@ -32,6 +32,20 @@ No Vulkan validation errors or synchronization hazards appeared in these runs. T
 
 The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
 
+## Solas, Bliss and Rethinking Voxels
+
+On Windows 11, RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Minecraft 26.4.1 Vulkan, the `packs` test used the default pack options, 854×480, render distance 8, seed 42, clear weather and time 1500 in the Overworld. The JVM test also prepared each pack for the Nether and End. Those two dimensions only had compilation checks.
+
+Use the original Modrinth archives below in `.tmp/packs/`. Run the README clean build and `-PworldTest=packs`, then compare the `PACK` lines in the JVM test report with the `WORLD` lines in the client log. A passed scan includes safe rejection of unsupported packs.
+
+| Pack and version ID | Result |
+| --- | --- |
+| Solas 3.10 (`wRYuBRyE`) | The Overworld screenshot shows terrain, tree shadows, water reflections and stained glass. The pack ran shadow, terrain, water and nine fullscreen passes. It skipped 16 geometry programs, unknown samplers read black, and `heavyFog` and `lightningBoltPosition` read zero. In the Nether and End the compiler reported 14 skipped geometry programs and missing `lightningBoltPosition`. |
+| Bliss 2.1.2 (`kC2Y8q1P`) | The parser now handles a continued block list before `#endif` and an integer `hideGUI`. In all three dimensions the compiler rejected a parameter precision conflict on `tanh` in `deferred.vert`. |
+| Rethinking Voxels r0.1-beta9 (`cpD4esk9`) | Planning stopped at the unsupported `deferred1` compute program in all three dimensions. Later requirements remain untested. |
+
+Both rejected packs left the vanilla frame available. The next pack loaded in the same client. No third-party archives are included.
+
 ## Chunk fade
 
 The `fade` test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, 854×480. It creates a wall before loading the surrounding chunks, then teleports the spectator to a viewpoint 42 blocks away. With a one-second fade, the test pack drew 377 wall pixels in the first nonempty sample, 4,519 after another 300 ms and 11,716 after settling. The shader uses the per-section visibility and the game's 16–32 block distance transition. Dithering preserves depth and material data for covered pixels. Shadow casters remain solid.

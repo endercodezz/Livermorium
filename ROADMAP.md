@@ -59,7 +59,7 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 
 ### Run more packs
 
-- [ ] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
+- [x] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
 - [ ] M: Support compute programs. Photon 1.4 needs them.
 - [ ] M: Support 3D textures and image writes. Photon also needs 3D textures.
 

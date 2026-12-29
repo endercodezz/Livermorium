@@ -38,6 +38,9 @@ Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite a
 | --- | --- |
 | BSL 10.1.10 | Runs, partial |
 | Complementary Reimagined and Unbound r5.10.1 | Run, partial |
+| Solas 3.10 | Runs, partial. Some geometry, samplers and uniforms are missing |
+| Bliss 2.1.2 | Refused. The deferred vertex shader has a conflicting `tanh` declaration |
+| Rethinking Voxels r0.1-beta9 | Refused. Needs the `deferred1` compute program |
 | Photon 1.4 | Refused. Needs compute programs and 3D textures |
 
 Pack code is checked before it reaches the driver, but a pack can still contain a very long loop that hangs the GPU. Use packs you trust.
