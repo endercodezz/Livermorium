@@ -2,11 +2,11 @@
 
 Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds terrain shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
-Minecraft still draws the terrain, entities, water and sky. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. It has no upscaling, frame generation or ray tracing.
+Minecraft draws the entities, sky and, without a shader pack, the terrain and water. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. It has no upscaling, frame generation or ray tracing.
 
 ## Install and use
 
-Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. With Sodium 0.9.4 effects run, but without shadows, because Sodium keeps terrain in its own buffers. Other mods are untested. Effects need the game's Vulkan backend.
+Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. With Sodium 0.9.4 effects run, but without shadows or pack-drawn terrain, because Sodium keeps terrain in its own buffers. Other mods are untested. Effects need the game's Vulkan backend.
 
 Press **F9** on the title screen, in game or in the pause menu after loading finishes.
 
@@ -20,7 +20,7 @@ Built-in effects are Identity (no change, for testing), Depth, Monochrome and Su
 
 ## Shader packs
 
-Livermorium runs a pack's shadow, prepare, deferred, composite and final programs. It does not run `gbuffers` programs, so a pack cannot change how blocks, water, entities or the sky are drawn. Expect bloom, fog, tone mapping and similar effects. Shadows and materials that a pack computes in `gbuffers` programs do not appear, so it looks plainer than in Iris. The status shows "partial support" and the log lists what is missing.
+Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
 | --- | --- |
@@ -71,7 +71,7 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=li
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, and run the packs in `.tmp/packs/`. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, and run the packs in `.tmp/packs/`. `-PworldTest=terrain` repeats those events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), [roadmap](ROADMAP.md) and [contributor instructions](AGENTS.md).
 

@@ -6,11 +6,12 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 | Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, 20 Rust tests | Passed |
-| Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber and the local packs |
+| Cargo format, Clippy with warnings denied, 23 Rust tests | Passed |
+| Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber, a small terrain pack and the local packs |
 | GPU readback, 26.4.1 | Passed. 15 readbacks of five effects match calculated colors within one step of 255, before and after resize and reload |
 | `image` world test, 26.4 and 26.4.1 | Passed. See below |
 | `life` world test, 26.4.1 | Passed. Three resizes, three reloads, Nether and back, exit with an effect running. Minimize and fullscreen passed in one run with a visible window |
+| `terrain` world test, 26.4.1 | Passed. BSL and Complementary Reimagined survive two resizes, a reload, Nether and back, both transparency modes and exit |
 | `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon is refused with a reason |
 
 ## Frame comparison
@@ -29,13 +30,36 @@ Single readings at 854x480 with render distance 8 while another test client was 
 | --- | --- |
 | Identity | 0.04 ms |
 | Sunlight | 0.16-0.47 ms |
-| BSL, Complementary | 0.64-0.90 ms |
+| BSL, Complementary | 0.84-0.91 ms |
 
 ## Comparison with Sodium and Iris
 
 Sodium 0.9.4 and Iris 1.12.5 on Minecraft 26.4.1. Iris requires Sodium, so its rows include it. All ran on the Vulkan backend.
 
-With Sodium, the `image` and `life` tests pass and the status shows "no shadows".
+With Sodium, the `image`, `life` and `packs` tests pass. The status shows "no shadows", and the game draws the terrain instead of the pack.
+
+### Image
+
+In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. This was judged by eye. Trees grow differently in each run, so no pixel comparison was made. The sky near the horizon and the hand differ, because the game still draws them.
+
+### Frame time with pack terrain
+
+Same scene as below, 376 loaded chunks, measured in one session with one client at a time. Livermorium values average four five-second rounds, Iris three.
+
+| Setup | Mean frame | p95 |
+| --- | --- | --- |
+| Off | 0.42 ms | 0.64 ms |
+| Sunlight | 0.69 ms | 0.97 ms |
+| BSL | 2.97 ms | 3.74 ms |
+| BSL in Iris | 2.60 ms | 3.31 ms |
+| Complementary Reimagined | 3.39 ms | 5.43 ms |
+| Complementary Reimagined in Iris | 3.33 ms | 3.94 ms |
+
+BSL is about 14% slower than in Iris. Complementary has a similar mean, but its rounds range from 2.88 to 3.92 ms and the slow ones have long frames. The cause is unknown. The frame rate is unlimited here, so GPU load is high by design. Load at a normal frame limit was not measured.
+
+### Load and memory before pack terrain
+
+These runs predate terrain programs, so the pack rows for Livermorium are out of date.
 
 The `speed` test hovers over a forest with hills and water, seed 42, 1920x1080, 329 loaded chunks (about render distance 8, with fog set for 16), VSync off, hidden window. Clients ran one at a time. Values average two five-second rounds, or three for Iris. Off means Livermorium is installed with no effect.
 
@@ -52,7 +76,7 @@ The `speed` test hovers over a forest with hills and water, seed 42, 1920x1080, 
 | Complementary Reimagined, Sodium, no shadows | 1.91 ms | 2.50 ms | 95% | 131 W | 680 MB | 2.6 GB |
 | Complementary Reimagined in Iris | 3.22 ms | 4.07 ms | 98% | 151 W | 960 MB | 3.3 GB |
 
-The pack rows are not a like-for-like race. Livermorium is faster there because it skips `gbuffers` programs and draws a plainer image. In the pack scene Iris shows tree shadows, water reflections and pack lighting that Livermorium lacks. Rounds of one setup differ by up to 8%. RAM depends on JVM heap growth.
+The pack rows are not a like-for-like race, because Livermorium skipped `gbuffers` programs and drew a plainer image. Rounds of one setup differ by up to 8%. RAM depends on JVM heap growth.
 
 Longer render distances, moving cameras and chunk loading were not measured.
 
@@ -60,6 +84,6 @@ Longer render distances, moving cameras and chunk loading were not measured.
 
 - Vulkan validation layers were not installed, so no run used them.
 - Linux, AMD, Intel and non-Vulkan backends.
-- Pack images were inspected by eye. `gbuffers` programs do not run.
+- Pack images were inspected by eye. Sky, entity, hand, particle and weather programs do not run.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
 - A pack loop that never ends can still hang the GPU.
