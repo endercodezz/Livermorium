@@ -19,10 +19,14 @@ import kotlin.math.abs
 
 /**
  * Only present in the opt-in test client, which has its own working directory.
- * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs.
+ * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
+ * "speed" measures frame time over natural terrain, "reference" shoots the pack scene with every effect off,
+ * so another shader mod can draw it.
  */
 object WorldSmoke {
     private val part = System.getProperty("lv.worldTest")
+    private val label = part + System.getProperty("lv.runSuffix").orEmpty()
+    private var frames: ArrayList<Long>? = null
     private val deadline = System.nanoTime() + 240_000_000_000L
     private val shots = HashMap<String, IntArray>()
     private var shotWidth = 0
@@ -32,6 +36,7 @@ object WorldSmoke {
     private val script by lazy { steps().iterator() }
 
     fun tick(mc: Minecraft) {
+        frames?.add(System.nanoTime())
         check(System.nanoTime() < deadline) { "WORLD TEST TIMEOUT ${WorldEffects.status} ${mc.gui.screen()}" }
         check(System.nanoTime() < stepDeadline) { "WORLD STEP TIMEOUT ${WorldEffects.status}" }
         // Opening a world renders loading frames from inside a step.
@@ -78,7 +83,7 @@ object WorldSmoke {
                 shots[name] = it.pixels
                 shotWidth = it.width
                 val folder = Files.createDirectories(Path.of("../shots"))
-                it.writeToFile(folder.resolve("$part-$name.png"))
+                it.writeToFile(folder.resolve("$label-$name.png"))
             }
             done = true
         }
@@ -147,6 +152,13 @@ object WorldSmoke {
             "image" -> image()
             "life" -> life()
             "packs" -> packs()
+            "speed" -> speed()
+            "reference" -> {
+                packScene()
+                yield(after(4000))
+                shoot("plain")
+                measure("pack scene")
+            }
             else -> error("Unknown world test $part")
         }
         select("Off")
@@ -179,13 +191,13 @@ object WorldSmoke {
             shoot("$mode-depth")
             check(luminance("$mode-depth", 0.5, 200.0, 2.5) > luminance("$mode-depth", 0.5, 200.0, 20.0) + 10) { "Depth is flat" }
             select("Sunlight")
-            check(WorldEffects.casters > 0)
+            check(WorldEffects.casters > 0 == WorldEffects.shadows)
             shoot("$mode-sunlight")
             fun ratio(x: Double, z: Double) = luminance("$mode-sunlight", x, 200.0, z) / luminance("$mode-vanilla", x, 200.0, z)
             val dark = ratio(0.5, 6.5)
             val lit = ratio(0.5, 2.6)
             println("WORLD $mode shadowed=$dark lit=$lit")
-            check(dark in 0.55..0.65 && lit in 1.0..1.08) { "Unexpected shadow from an off-screen caster" }
+            check(dark in (if (WorldEffects.shadows) 0.55..0.65 else 1.0..1.08) && lit in 1.0..1.08) { "Unexpected shadow from an off-screen caster" }
         }
     }
 
@@ -193,7 +205,7 @@ object WorldSmoke {
         select("Sunlight")
         fun healthy(event: String) {
             println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
-            check(WorldEffects.status == "Active: shadow > deferred") { "$event: ${WorldEffects.status}" }
+            check(WorldEffects.status.removeSuffix(" | no shadows") == "Active: shadow > deferred") { "$event: ${WorldEffects.status}" }
         }
         for ((w, h) in listOf(640 to 480, 1100 to 620, 854 to 480)) {
             // Window.setWindowed restores the window, which would reveal a hidden one.
@@ -241,8 +253,56 @@ object WorldSmoke {
         yield { false }
     }
 
-    private suspend fun SequenceScope<() -> Boolean>.packs() {
-        if (!Client.timing) Client.toggle()
+    /** Frame times with no limiter, at a size where the GPU has real work. */
+    private suspend fun SequenceScope<() -> Boolean>.measure(name: String) {
+        mc.options.enableVsync().set(false)
+        mc.options.framerateLimit().set(260)
+        mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        System.gc()
+        val heap = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } shr 20
+        yield(after(2500))
+        println("WORLD begin $name heap=${heap}MB")
+        frames = ArrayList(20_000)
+        yield(after(5000))
+        val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
+        frames = null
+        check(times.size > 60) { "Too few frames: ${times.size}" }
+        println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} " +
+            "mean=%.3f median=%.3f p95=%.3f p99=%.3f ms gpu=%.3f".format(java.util.Locale.ROOT, times.average(),
+                times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
+    }
+
+    /** Hovers above natural terrain. A creative player on foot falls out of the scene. */
+    private suspend fun SequenceScope<() -> Boolean>.overlook(x: Int, z: Int) {
+        command("gamemode spectator @s")
+        command("tp @s $x.5 130 $z.5 0 20")
+        yield(after(6000))
+        check(abs(mc.player!!.y - 130) < 0.1) { "The player left the viewpoint: ${mc.player!!.y}" }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.speed() {
+        command("tick unfreeze")
+        overlook(1500, -1500)
+        yield(after(20_000))
+        command("tick freeze")
+        yield { mc.levelRenderer.hasRenderedAllSections() }
+        measure("warm-up")
+        shoot("terrain")
+        println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
+        val packs = listOf("bsl-shaders", "complementary-reimagined")
+            .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
+        if ("iris" in label) return repeat(3) { measure("Off round $it") }
+        // The order repeats, so drift during the run shows up as a difference between rounds.
+        repeat(2) { round ->
+            for (source in listOf("Off", "Sunlight") + packs) {
+                select(source)
+                measure("${Preferences.label(source)} round $round")
+            }
+        }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.packScene() {
         // Low sun, sky, foliage and depth variation exercise more of a pack than the flat comparison scene.
         command("tick unfreeze")
         command("time set 1500")
@@ -253,6 +313,11 @@ object WorldSmoke {
         yield(after(3000))
         command("tick freeze")
         yield(after(500))
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.packs() {
+        if (!Client.timing) Client.toggle()
+        packScene()
         shoot("vanilla")
         select("Sunlight")
         shoot("sunlight")
