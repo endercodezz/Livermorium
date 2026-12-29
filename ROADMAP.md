@@ -24,3 +24,11 @@ Test Complementary Reimagined, Complementary Unbound, BSL, Solas, Bliss, Photon 
 - Evaluate frame generation and multi-frame generation only after establishing latency, UI separation, present ownership and lifetime guarantees.
 - Introduce portable Vulkan ray queries or ray tracing pipelines behind feature gates. Budget acceleration structure builds, updates and memory. Investigate path tracing separately after establishing denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
+
+## 0.6.0 — Livermorium reference shader pack
+
+Ship an original shader pack in this repository under `shaderpacks/livermorium/`. Use it as a visual showcase and a working example for shader authors.
+
+- Target ray-traced lighting, reflections and shadows through Vulkan Ray Tracing on NVIDIA RTX and other compatible GPUs. Include a raster fallback and an experimental path tracing preset when available.
+- Supply the engine with the depth, motion vectors and temporal data needed for DLSS Super Resolution, DLAA, FSR and XeSS. Demonstrate dynamic resolution, Frame Generation and Multi Frame Generation through Livermorium on supported hardware.
+- Include source files, quality presets, integration notes and reproducible comparison scenes. Document which features each preset requires and publish results only for tested configurations.
