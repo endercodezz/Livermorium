@@ -1,6 +1,8 @@
 package dev.livermorium.mixin
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.SectionBufferBuilder
 import com.mojang.renderpearl.api.buffers.GpuBuffer
@@ -15,11 +17,13 @@ import dev.livermorium.BlockIds
 import dev.livermorium.Client
 import dev.livermorium.WorldEffects
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.CloudRenderer
 import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.LevelRenderer
 import net.minecraft.client.renderer.LevelTargetBundle
 import net.minecraft.client.renderer.RenderPassLayouts
 import net.minecraft.client.renderer.SkyRenderer
+import net.minecraft.client.renderer.WeatherEffectRenderer
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import net.minecraft.client.renderer.chunk.SectionCompiler
@@ -83,6 +87,18 @@ interface LevelAccess {
     @Accessor("targets")
     fun livermoriumTargets(): LevelTargetBundle
 
+    @Accessor("featureRenderDispatcher")
+    fun livermoriumFeatures(): FeatureRenderDispatcher
+
+    @Accessor("cloudRenderer")
+    fun livermoriumClouds(): CloudRenderer
+
+    @Invoker("shouldRenderClouds")
+    fun livermoriumCloudy(): Boolean
+
+    @Accessor("weatherEffectRenderer")
+    fun livermoriumWeather(): WeatherEffectRenderer
+
     @Invoker("executeClassicTransparency")
     fun livermoriumTransparency(chunks: ChunkSectionsToRender, fog: ChunkSectionsToRender.ImprovedFogTextures?,
         features: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, waterMask: Boolean)
@@ -108,6 +124,18 @@ abstract class LevelHooks {
     private fun begin(ci: CallbackInfo) {
         WorldEffects.update(livermoriumMain())
         livermoriumNoClouds = WorldEffects.hidesClouds
+        WorldEffects.collect(Minecraft.getInstance().gameRenderer)
+    }
+
+    @ModifyExpressionValue(method = ["render"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;")])
+    private fun batched(frame: FeatureRenderDispatcher.PreparedFrame) = frame.also(WorldEffects::prepared)
+
+    /** Objects drawn by the pack are left out of the game's own passes. */
+    @WrapOperation(method = ["executeSolid"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;executeSolid(Lcom/mojang/renderpearl/api/commands/RenderPass;)V")])
+    private fun solid(frame: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, original: Operation<Void>) {
+        original.call(frame, WorldEffects.filter(pass))
     }
 
     @Inject(method = ["shouldRenderClouds"], at = [At("HEAD")], cancellable = true)
@@ -137,7 +165,7 @@ abstract class LevelHooks {
                 RenderSystem.bindDefaultUniforms(pass)
                 pass.setUniform("WaterMaskSampler", (this as LevelAccess).livermoriumTargets().waterMask.get().colorTextureView,
                     RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST))
-                translucents(pass)
+                translucents(WorldEffects.filter(pass))
             }
         } finally { livermoriumTranslucents = null }
     }
