@@ -106,6 +106,9 @@ object WorldEffects {
         log.error("Effect disabled, retaining vanilla output", e)
     }
 
+    /** The pack draws its own clouds or wants none. */
+    val hidesClouds get() = running && "clouds" in chain!!.source.plan.hidden
+
     /** The game draws its sky for the coming main image. */
     fun sky(renderer: SkyRenderer, state: SkyRenderState, fog: Vector4f) {
         if (running) chain!!.sky = SkyFrame(renderer, state, fog)

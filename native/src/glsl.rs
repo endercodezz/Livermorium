@@ -143,6 +143,14 @@ struct LvFog { vec4 color; float density; float start; float end; float scale; }
 #define lvFog LvFog(vec4(fogColor, 1.0), 0.0, fogStart, fogEnd, 1.0 / max(fogEnd - fogStart, 1e-4))
 ";
 
+/// True when the program starts by discarding, which is how packs hide what the game draws.
+pub fn discards(source: &str) -> bool {
+    let tokens: Vec<String> = tokenize(source).into_iter().filter(|t| t != " ").collect();
+    tokens
+        .windows(7)
+        .any(|w| w == ["void", "main", "(", ")", "{", "discard", ";"])
+}
+
 /// Map a sampler uniform to the resource bound by the client.
 fn resource(name: &str) -> String {
     let alias = match name {

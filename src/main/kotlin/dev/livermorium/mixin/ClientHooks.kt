@@ -97,11 +97,21 @@ abstract class LevelHooks {
     @Unique
     private var livermoriumTranslucents: ((RenderPass) -> Unit)? = null
 
+    /** Fixed for a frame, because the game prepares clouds before it draws them. */
+    @Unique
+    private var livermoriumNoClouds = false
+
     @Unique
     private fun livermoriumMain() = Minecraft.getInstance().gameRenderer.mainRenderTarget()
 
     @Inject(method = ["render"], at = [At("HEAD")])
-    private fun begin(ci: CallbackInfo) = WorldEffects.update(livermoriumMain())
+    private fun begin(ci: CallbackInfo) {
+        WorldEffects.update(livermoriumMain())
+        livermoriumNoClouds = WorldEffects.hidesClouds
+    }
+
+    @Inject(method = ["shouldRenderClouds"], at = [At("HEAD")], cancellable = true)
+    private fun clouds(ci: CallbackInfoReturnable<Boolean>) { if (livermoriumNoClouds) ci.returnValue = false }
 
     /** Last call before the main pass opens, with either transparency mode. */
     @Inject(method = ["prepareTranslucents"], at = [At("RETURN")])

@@ -77,7 +77,7 @@ pub struct Plan {
     pub sky_basic: Option<Pass>,
     /// Sun, moon and the End sky. Without it the game draws the whole sky.
     pub sky_textured: Option<Pass>,
-    /// Parts of the sky the pack turns off or draws by itself.
+    /// Parts of the sky the pack turns off or draws by itself, clouds included.
     pub hidden: Vec<&'static str>,
     pub blocks: Vec<Block>,
     /// No file means zero for both hands. An empty file maps every item to -1.
@@ -617,6 +617,14 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     {
         geometry.remove(pass.name.as_str());
     }
+    // Packs with their own clouds turn the game's off with a property or an empty program.
+    let clouds = format!("{dir}gbuffers_clouds.fsh");
+    let own_clouds = geometry.contains("gbuffers_clouds")
+        && preprocess::run(files, &clouds, &defines, settings, Mode::Glsl)
+            .is_ok_and(|output| glsl::discards(&output.code));
+    if own_clouds {
+        geometry.remove("gbuffers_clouds");
+    }
     if !geometry.is_empty() {
         notes.push(format!("{} geometry programs", geometry.len()));
     }
@@ -742,6 +750,9 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .into_iter()
         .filter(|name| matches!(property(name), Some("false" | "off")))
         .collect();
+    if own_clouds || matches!(property("clouds"), Some("false" | "off")) {
+        hidden.push("clouds");
+    }
     // A pack that asks where the flash is shows it in its own way.
     if layout.contains("endFlashPosition") {
         hidden.push("flash");
@@ -933,6 +944,24 @@ mod tests {
         files.insert("gbuffers_basic.vsh".into(), vertex.into());
         files.insert("gbuffers_basic.fsh".into(), code.into());
         assert_eq!(run(&files, world).sky_basic.unwrap().name, "gbuffers_basic");
+    }
+
+    #[test]
+    fn hides_clouds_only_when_the_pack_does() {
+        let program = "#define CLOUDS 2 //[2 3]\nvoid main(){\n#if CLOUDS != 3\ndiscard;\n#endif\ngl_FragColor = vec4(1.0); }";
+        let files = sources(&[("final.fsh", COLOR), ("gbuffers_clouds.fsh", program)]);
+        let run = |files: &Sources, settings: &[(&str, &str)]| {
+            let world = "minecraft:overworld";
+            plan(files, world, &settings.iter().copied().collect()).unwrap()
+        };
+        let own = run(&files, &[]);
+        assert_eq!(own.hidden, ["clouds"]);
+        assert!(own.notes.is_empty());
+        let game = run(&files, &[("CLOUDS", "3")]);
+        assert!(game.hidden.is_empty());
+        assert_eq!(game.notes, ["1 geometry programs"]);
+        let off = sources(&[("final.fsh", COLOR), ("shaders.properties", "clouds=off")]);
+        assert_eq!(run(&off, &[]).hidden, ["clouds"]);
     }
 
     #[test]
