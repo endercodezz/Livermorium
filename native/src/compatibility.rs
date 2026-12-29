@@ -4,7 +4,55 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
 
-pub fn programs(files: &Sources) -> Result<Vec<(String, String)>> {
+// Numeric option lists use the conventional "#define NAME value // [a b c]" form.
+fn option(line: &str) -> Option<(&str, &str, Vec<&str>)> {
+    let (decl, comment) = line.split_once("//")?;
+    let words = decl.split_whitespace().collect::<Vec<_>>();
+    let ["#define", name, default] = words.as_slice() else {
+        return None;
+    };
+    let values = comment
+        .trim()
+        .strip_prefix('[')?
+        .split_once(']')?
+        .0
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    if !identifier(name)
+        || !values.contains(default)
+        || !(2..=20).contains(&values.len())
+        || !values
+            .iter()
+            .all(|v| v.len() <= 16 && v.parse::<f32>().is_ok_and(f32::is_finite))
+    {
+        return None;
+    }
+    Some((*name, *default, values))
+}
+
+pub fn options(files: &Sources) -> Result<String> {
+    let mut found = BTreeMap::new();
+    for (path, text) in files {
+        if !path.ends_with(".glsl") && !path.ends_with(".fsh") {
+            continue;
+        }
+        for (name, default, values) in text
+            .lines()
+            .filter(|s| s.len() < 1024 && s.contains("#define"))
+            .filter_map(option)
+        {
+            found
+                .entry(name)
+                .or_insert_with(|| format!("{name} {default} {}", values.join(" ")));
+            if found.len() > 128 {
+                return Err("Too many pack options".into());
+            }
+        }
+    }
+    Ok(found.into_values().collect::<Vec<_>>().join("\n"))
+}
+
+pub fn programs(files: &Sources, settings: &BTreeMap<&str, &str>) -> Result<Vec<(String, String)>> {
     let props: BTreeMap<_, _> = files
         .get("shaders.properties")
         .into_iter()
@@ -36,11 +84,16 @@ pub fn programs(files: &Sources) -> Result<Vec<(String, String)>> {
         }
         let rank = if stem == "final" {
             200
-        } else if let Some(s) = stem.strip_prefix("composite") {
+        } else if let Some(s) = stem
+            .strip_prefix("deferred")
+            .or_else(|| stem.strip_prefix("composite"))
+        {
+            let base = if stem.starts_with("deferred") { 0 } else { 100 };
             if s.is_empty() {
-                0
+                base
             } else {
-                s.parse::<u8>()
+                base + s
+                    .parse::<u8>()
                     .ok()
                     .filter(|v| (1..=99).contains(v))
                     .ok_or("Invalid composite suffix")?
@@ -81,13 +134,14 @@ pub fn programs(files: &Sources) -> Result<Vec<(String, String)>> {
             &mut vec![],
             &mut text,
             &mut steps,
+            None,
         )?;
         if text.len() > 65536 {
             return Err("Program exceeds 64 KiB".into());
         }
         programs.push((
             stem.to_string(),
-            translate(&text).map_err(|e| format!("{stem}: {e}"))?,
+            translate(&text, settings).map_err(|e| format!("{stem}: {e}"))?,
         ));
     }
     Ok(programs)
@@ -99,12 +153,17 @@ fn identifier(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn translate(source: &str) -> Result<String> {
+fn translate(source: &str, settings: &BTreeMap<&str, &str>) -> Result<String> {
     let mut macros = BTreeMap::new();
     let mut branches = Vec::new();
     let mut active = true;
     let mut code = String::new();
     for line in source.lines() {
+        let option = if line.contains("#define") {
+            option(line)
+        } else {
+            None
+        };
         let line = line.split("//").next().unwrap().trim();
         if line.is_empty() {
             continue;
@@ -133,7 +192,13 @@ fn translate(source: &str) -> Result<String> {
                     if identifier(name) && value.parse::<f32>().is_ok_and(f32::is_finite) =>
                 {
                     if active {
-                        macros.insert(*name, *value);
+                        let chosen = option
+                            .and_then(|(_, _, values)| {
+                                let requested = settings.get(name)?;
+                                values.into_iter().find(|v| v == requested)
+                            })
+                            .unwrap_or(value);
+                        macros.insert(*name, chosen);
                     }
                 }
                 ["define", name] if identifier(name) => {
@@ -161,7 +226,11 @@ fn translate(source: &str) -> Result<String> {
     for d in decl.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let words = d.split_whitespace().collect::<Vec<_>>();
         match words.as_slice() {
-            ["uniform", "sampler2D", "colortex0" | "depthtex0" | "gcolor"]
+            [
+                "uniform",
+                "sampler2D",
+                "colortex0" | "depthtex0" | "gcolor" | "shadowtex0",
+            ]
             | [
                 "uniform",
                 "float",
@@ -224,9 +293,9 @@ fn translate(source: &str) -> Result<String> {
             }
             "=" | ";" | "," | "." | "+" | "-" | "*" | "/" | "vec2" | "vec3" | "vec4" | "float"
             | "int" | "ivec2" | "texcoord" | "colortex0" | "depthtex0" | "strength"
-            | "frameTimeCounter" | "viewWidth" | "viewHeight" | "mix" | "clamp" | "dot" | "min"
-            | "max" | "abs" | "sin" | "cos" | "pow" | "sqrt" | "smoothstep" | "length"
-            | "normalize" | "floor" | "fract" => token,
+            | "shadowtex0" | "lvShadow" | "frameTimeCounter" | "viewWidth" | "viewHeight"
+            | "mix" | "clamp" | "dot" | "min" | "max" | "abs" | "sin" | "cos" | "pow" | "sqrt"
+            | "smoothstep" | "length" | "normalize" | "floor" | "fract" => token,
             "gcolor" => "colortex0",
             "texture2D" | "texture" | "texelFetch" => {
                 samples += 1;
@@ -293,12 +362,18 @@ mod tests {
             "imageStore(x)",
             "#extension",
         ] {
-            assert!(translate(&format!("void main(){{{token};gl_FragColor=vec4(0.0);}}")).is_err());
+            assert!(
+                translate(
+                    &format!("void main(){{{token};gl_FragColor=vec4(0.0);}}"),
+                    &BTreeMap::new()
+                )
+                .is_err()
+            );
         }
     }
     #[test]
     fn legacy_program() {
-        let s=translate("#version 120\nuniform sampler2D gcolor;\n#define TEST 0.5\n#ifdef TEST\nvoid main(){gl_FragColor=texture2D(gcolor,texcoord)*TEST;}\n#else\ninvalid\n#endif").unwrap();
+        let s=translate("#version 120\nuniform sampler2D gcolor;\n#define TEST 0.5\n#ifdef TEST\nvoid main(){gl_FragColor=texture2D(gcolor,texcoord)*TEST;}\n#else\ninvalid\n#endif",&BTreeMap::new()).unwrap();
         assert!(s.contains("fragColor = texture ( colortex0 , texcoord ) * 0.5"));
     }
 }

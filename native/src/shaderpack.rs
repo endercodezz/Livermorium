@@ -123,9 +123,16 @@ pub(crate) fn expand(
     stack: &mut Vec<String>,
     out: &mut String,
     steps: &mut usize,
+    mut inventory: Option<&mut std::collections::BTreeSet<String>>,
 ) -> Result<()> {
     if stack.len() >= 32 || stack.iter().any(|p| p == key) {
         return Err(format!("Recursive or deep include {key}"));
+    }
+    // Inventory counts declarations once per file. Execution preserves repeated includes.
+    if let Some(seen) = &mut inventory
+        && !seen.insert(key.into())
+    {
+        return Ok(());
     }
     *steps = steps.checked_sub(1).ok_or("Include budget exceeded")?;
     stack.push(key.into());
@@ -138,7 +145,14 @@ pub(crate) fn expand(
             .and_then(|s| s.split_once('"'))
             .map(|v| v.0)
         {
-            expand(files, &include_path(key, path)?, stack, out, steps)?;
+            expand(
+                files,
+                &include_path(key, path)?,
+                stack,
+                out,
+                steps,
+                inventory.as_deref_mut(),
+            )?;
         } else {
             if out.len() + line.len() + 1 > 4 << 20 {
                 return Err("Expanded source too large".into());
@@ -213,6 +227,7 @@ fn analyze(files: &Sources, dir: &str) -> Result<String> {
     let order = graph.schedule()?;
     let mut expanded = String::new();
     let mut steps = 4096;
+    let mut inventory = std::collections::BTreeSet::new();
     let mut remaining = 64usize << 20;
     let mut uniforms = 0;
     for name in &order {
@@ -220,7 +235,14 @@ fn analyze(files: &Sources, dir: &str) -> Result<String> {
             let path = format!("{dir}{name}.{ext}");
             if files.contains_key(&path) {
                 expanded.clear();
-                expand(files, &path, &mut vec![], &mut expanded, &mut steps)?;
+                expand(
+                    files,
+                    &path,
+                    &mut vec![],
+                    &mut expanded,
+                    &mut steps,
+                    Some(&mut inventory),
+                )?;
                 remaining = remaining
                     .checked_sub(expanded.len())
                     .ok_or("Inspection budget exceeded")?;
