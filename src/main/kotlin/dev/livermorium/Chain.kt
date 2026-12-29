@@ -298,7 +298,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (source.terrain != null) snapshot = Image(device, "lv-snapshot", format, w, h)
         width = w
         height = h
-        clear(all = true)
+        // The next capture resets camera history and clears both sides of every buffer.
+        state.forget()
     }
 
     private fun clear(all: Boolean) {
