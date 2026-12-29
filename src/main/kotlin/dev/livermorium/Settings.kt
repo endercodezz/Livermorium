@@ -51,7 +51,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         line(-68, "Max texture ${info.limits().maxTextureSize()} | RT pipeline extension: $rt")
         line(-55, if (Client.timing) Client.stats else "Frame timing disabled")
         line(-43, if (Client.timing) "Effect GPU %.3f ms".format(WorldEffects.gpuMs) else "")
-        line(42, WorldEffects.status)
+        line(42, if (WorldEffects.paused) "Paused, press F8 to resume" else WorldEffects.status)
         line(54, Client.result, 0xff77e8ce.toInt())
     }
 }

@@ -66,7 +66,8 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 ### Make it pleasant to use
 
-- [ ] S ★: Add a key that turns the current effect off and on, for quick comparison.
+- [x] Add a key that turns the current effect off and on, for quick comparison.
+- [ ] S: List the keys in the game's Controls screen, so they can be changed.
 - [ ] S ★: Add a button that opens the `shaderpacks` folder.
 - [ ] S ★: Accept a ZIP dropped onto the settings screen.
 - [ ] S: Reload the current pack when its file changes. Useful for shader authors.

@@ -200,6 +200,18 @@ object WorldSmoke {
             val lit = ratio(0.5, 2.6)
             println("WORLD $mode shadowed=$dark lit=$lit")
             check(dark in (if (WorldEffects.shadows) 0.55..0.65 else 1.0..1.08) && lit in 1.0..1.08) { "Unexpected shadow from an off-screen caster" }
+            // Pausing shows vanilla at once and resuming brings the same image back.
+            WorldEffects.pause()
+            check(WorldEffects.paused && !WorldEffects.splitsWorld)
+            yield(after(300))
+            shoot("$mode-sunlight")
+            val paused = ratio(0.5, 6.5)
+            WorldEffects.pause()
+            check(WorldEffects.splitsWorld) { "Resuming had to reload" }
+            yield(after(300))
+            shoot("$mode-sunlight")
+            println("WORLD $mode paused=$paused resumed=${ratio(0.5, 6.5)}")
+            check(paused in 0.98..1.02 && kotlin.math.abs(ratio(0.5, 6.5) - dark) < 0.02) { "Pause changed the effect" }
         }
     }
 

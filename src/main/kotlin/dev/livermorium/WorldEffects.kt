@@ -23,6 +23,10 @@ object WorldEffects {
     private var chain: Chain? = null
     private var ready = false
     private var dimension = ""
+    /** Keeps the effect loaded but shows the vanilla image. Not saved. */
+    var paused = false
+        private set
+    private val running get() = ready && !paused
     var selected = "Off"
         private set
     var status = "Off"
@@ -34,20 +38,29 @@ object WorldEffects {
     /** False when another mod draws terrain, so the selected effect runs with an empty shadow map. */
     var shadows = true
         private set
-    val gpuMs get() = chain?.gpuMs ?: 0f
+    val gpuMs get() = chain?.takeIf { running }?.gpuMs ?: 0f
     val casters get() = chain?.casters ?: 0
 
     /** Projection of the level being drawn, including view bobbing and nausea. */
     internal var levelProjection: Matrix4f? = null
 
     /** True when the opaque and translucent halves of the world must be drawn in separate passes. */
-    val splitsWorld get() = ready
+    val splitsWorld get() = running
 
     fun choose(name: String) {
         selected = name
+        paused = false
         strength = Preferences.read("strength", "1.0").toFloatOrNull()?.takeIf { it in 0f..1f } ?: 1f
         status = if (name == "Off") "Off" else "Waiting for world"
         dirty.set(true)
+    }
+
+    /** Call between frames. */
+    fun pause() {
+        if (selected == "Off") return
+        paused = !paused
+        // Buffers hold the last frame before the pause.
+        if (!paused) chain?.forget()
     }
 
     fun reload() = dirty.set(true)
@@ -123,21 +136,21 @@ object WorldEffects {
 
     /** Before the main world pass: capture the camera and draw the shadow map. */
     fun begin(main: RenderTarget) {
-        if (!ready) return
+        if (!running) return
         try { chain!!.begin(main, strength) } catch (e: Exception) { fail(e) }
     }
 
     /** Offered each terrain draw of the main world. True when a pack program will draw it instead. */
     fun takes(chunks: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, waterMask: GpuTextureView?) =
-        ready && chain!!.takes(chunks, layers, waterMask)
+        running && chain!!.takes(chunks, layers, waterMask)
 
     fun opaque(main: RenderTarget) {
-        if (!ready) return
+        if (!running) return
         try { chain!!.opaque(main, strength) } catch (e: Exception) { fail(e) }
     }
 
     fun finish(main: RenderTarget) {
-        if (!ready) return
+        if (!running) return
         try { chain!!.finish(main) } catch (e: Exception) { fail(e) }
     }
 }

@@ -9,6 +9,7 @@ import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
 import net.minecraft.client.gui.screens.TitleScreen
+import net.minecraft.network.chat.Component
 import org.lwjgl.system.MemoryUtil
 import org.lwjgl.util.shaderc.Shaderc.*
 import org.slf4j.LoggerFactory
@@ -56,6 +57,7 @@ object Client {
     private var active = false
     private var ready = false
     private var pressed = false
+    private var pausePressed = false
     private var width = -1
     private var height = -1
     private var last = 0L
@@ -77,7 +79,7 @@ object Client {
         if (ready) Preferences.restore()
         active = true
         if (!ready) result = "Native library unavailable (see log)"
-        log.info("Livermorium 0.2.0 | native={} | F9 settings", ready)
+        log.info("Livermorium 0.2.0 | native={} | F9 settings | F8 effect on or off", ready)
     }
 
     fun isReady() = ready
@@ -103,6 +105,17 @@ object Client {
             }
         }
         pressed = down
+        val pause = mc.isWindowActive && InputConstants.isKeyDown(InputConstants.KEY_F8)
+        if (pause && !pausePressed && ready && mc.level != null && mc.gui.screen() == null) {
+            WorldEffects.pause()
+            val name = Preferences.label(WorldEffects.selected)
+            mc.gui.hud.setOverlayMessage(Component.literal(when {
+                WorldEffects.selected == "Off" -> "No effect selected. Press F9 to choose one"
+                WorldEffects.paused -> "$name off"
+                else -> "$name on"
+            }), false)
+        }
+        pausePressed = pause
         scan?.let {
             if (it.isDone) {
                 result = it.getNow("Scan failed")

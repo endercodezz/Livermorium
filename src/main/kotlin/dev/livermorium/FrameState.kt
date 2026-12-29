@@ -23,6 +23,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     private var last = started
     private var frame = 0
     private var fresh = true
+
+    fun forget() { fresh = true }
     private val lastModelView = Matrix4f()
     private val lastProjection = Matrix4f()
     private var lastX = 0.0
