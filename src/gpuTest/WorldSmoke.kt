@@ -1,60 +1,271 @@
 package dev.livermorium
 
+import com.mojang.blaze3d.platform.NativeImage
 import net.minecraft.client.Minecraft
+import net.minecraft.client.Screenshot
 import net.minecraft.client.gui.screens.TitleScreen
+import net.minecraft.client.tutorial.TutorialSteps
 import net.minecraft.world.level.GameType
 import net.minecraft.world.level.LevelSettings
 import net.minecraft.world.level.WorldDataConfiguration
 import net.minecraft.world.level.levelgen.WorldOptions
 import net.minecraft.world.level.levelgen.presets.WorldPresets
+import org.joml.Matrix4f
+import org.joml.Vector4f
+import org.lwjgl.sdl.SDLVideo
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.math.abs
 
-/** Only present in the opt-in test client, which has its own working directory. */
+/**
+ * Only present in the opt-in test client, which has its own working directory.
+ * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs.
+ */
 object WorldSmoke {
-    private var started = false
-    private var frames = 0
-    private val deadline = System.nanoTime() + 100_000_000_000L
+    private val part = System.getProperty("lv.worldTest")
+    private val deadline = System.nanoTime() + 240_000_000_000L
+    private val shots = HashMap<String, IntArray>()
+    private var shotWidth = 0
+    private var ready: () -> Boolean = { true }
+    private var busy = false
+    private var stepDeadline = Long.MAX_VALUE
+    private val script by lazy { steps().iterator() }
 
     fun tick(mc: Minecraft) {
-        if (System.nanoTime() > deadline) {
-            error("WORLD TEST TIMEOUT " + mc.gui.screen())
+        check(System.nanoTime() < deadline) { "WORLD TEST TIMEOUT ${WorldEffects.status} ${mc.gui.screen()}" }
+        check(System.nanoTime() < stepDeadline) { "WORLD STEP TIMEOUT ${WorldEffects.status}" }
+        // Opening a world renders loading frames from inside a step.
+        if (busy || !ready()) return
+        busy = true
+        stepDeadline = System.nanoTime() + 60_000_000_000L
+        if (script.hasNext()) ready = script.next()
+        else {
+            println("WORLD $part passed")
+            ready = { false }
+            stepDeadline = Long.MAX_VALUE
+            mc.stop()
         }
-        if (!started && mc.gui.overlay() == null && mc.gui.screen() != null) {
-            started = true
-            val name = "lv-" + System.currentTimeMillis()
-            val settings = LevelSettings(name, GameType.CREATIVE, LevelSettings.DifficultySettings.DEFAULT,
-                false, WorldDataConfiguration.DEFAULT)
-            mc.createWorldOpenFlows().createFreshLevel(name, settings, WorldOptions(42L, false, false),
-                WorldPresets::createNormalWorldDimensions, TitleScreen())
-            return
+        busy = false
+    }
+
+    private val mc get() = Minecraft.getInstance()
+    private fun after(milliseconds: Long): () -> Boolean {
+        val end = System.nanoTime() + milliseconds * 1_000_000
+        return { System.nanoTime() > end }
+    }
+    private fun command(text: String) {
+        val server = checkNotNull(mc.singleplayerServer)
+        server.execute {
+            val player = server.playerList.players.first()
+            server.commands.performPrefixedCommand(player.createCommandSourceStack().withSuppressedOutput()
+                .withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS), text)
         }
-        if (mc.level == null || mc.gui.overlay() != null || !mc.gameRenderer.gameRenderState().shouldRenderLevel) return
-        when (++frames) {
-            1 -> WorldEffects.choose("Identity")
-            80 -> {
-                println("WORLD identity " + WorldEffects.status)
-                check(WorldEffects.status == "Active: final")
-                WorldEffects.choose("Sunlight")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.select(source: String) {
+        WorldEffects.choose(source)
+        yield { source == "Off" && WorldEffects.status == "Off" || WorldEffects.status.startsWith("Active") }
+        check(source == "Off" || WorldEffects.splitsWorld)
+        yield(after(700))
+        println("WORLD ${Preferences.label(source)} ${WorldEffects.status} casters=${WorldEffects.casters} gpu=${WorldEffects.gpuMs}ms")
+        check(source == "Off" || WorldEffects.status.startsWith("Active")) { WorldEffects.status }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.shoot(name: String) {
+        var done = false
+        Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget()) { image: NativeImage ->
+            image.use {
+                shots[name] = it.pixels
+                shotWidth = it.width
+                val folder = Files.createDirectories(Path.of("../shots"))
+                it.writeToFile(folder.resolve("$part-$name.png"))
             }
-            180 -> {
-                println("WORLD sunlight " + WorldEffects.status)
-                check(WorldEffects.status == "Active: shadow > deferred")
-                mc.reloadResourcePacks()
+            done = true
+        }
+        yield { done }
+    }
+
+    /** Largest channel difference and share of differing pixels. */
+    private fun compare(a: String, b: String): Pair<Int, Double> {
+        val x = shots.getValue(a)
+        val y = shots.getValue(b)
+        check(x.size == y.size)
+        var largest = 0
+        var count = 0
+        for (i in x.indices) {
+            val d = listOf(16, 8, 0).maxOf { abs((x[i] shr it and 255) - (y[i] shr it and 255)) }
+            if (d > 1) count++
+            largest = maxOf(largest, d)
+        }
+        println("WORLD compare $a $b largest=$largest share=${count.toDouble() / x.size}")
+        return largest to count.toDouble() / x.size
+    }
+
+    private fun luminance(shot: String, x: Double, y: Double, z: Double): Double {
+        val camera = mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState
+        val p = Vector4f((x - camera.pos.x).toFloat(), (y - camera.pos.y).toFloat(), (z - camera.pos.z).toFloat(), 1f)
+        Matrix4f(WorldEffects.levelProjection!!).mul(camera.viewRotationMatrix).transform(p)
+        val pixels = shots.getValue(shot)
+        val height = pixels.size / shotWidth
+        val px = ((p.x / p.w + 1) / 2 * shotWidth).toInt()
+        val py = ((1 - p.y / p.w) / 2 * height).toInt()
+        check(p.w > 0 && px in 0 until shotWidth && py in 0 until height) { "Point is off screen" }
+        return pixels[py * shotWidth + px].let { (it shr 16 and 255) * 0.3 + (it shr 8 and 255) * 0.6 + (it and 255) * 0.1 }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.scene() {
+        yield { mc.gui.overlay() == null && mc.gui.screen() != null }
+        mc.options.pauseOnLostFocus = false
+        mc.tutorial.setStep(TutorialSteps.NONE)
+        mc.options.renderDistance().set(8)
+        val name = "lv-" + System.currentTimeMillis()
+        val settings = LevelSettings(name, GameType.CREATIVE, LevelSettings.DifficultySettings.DEFAULT, true, WorldDataConfiguration.DEFAULT)
+        mc.createWorldOpenFlows().createFreshLevel(name, settings, WorldOptions(42L, false, false),
+            WorldPresets::createNormalWorldDimensions, TitleScreen())
+        yield { mc.level != null && mc.gui.overlay() == null && mc.gameRenderer.gameRenderState().shouldRenderLevel }
+        command("gamerule advance_time false")
+        command("time set 6000")
+        command("weather clear")
+        command("tp @s 0.5 200 0.5 0 -60")
+        yield(after(1500))
+        command("fill -40 197 -40 40 199 40 white_concrete")
+        command("fill 4 199 4 8 199 8 water")
+        command("fill -6 200 6 -4 202 6 red_stained_glass")
+        // Above the view, so only the light can see it.
+        command("fill -2 212 4 2 212 8 stone")
+        command("effect clear @s")
+        command("tp @s 0.5 200 0.5 0 -60")
+        yield(after(2500))
+        command("tick freeze")
+        command("tp @s 0.5 200 0.5 0 35")
+        yield(after(3000))
+    }
+
+    private fun steps(): Sequence<() -> Boolean> = sequence {
+        scene()
+        when (part) {
+            "image" -> image()
+            "life" -> life()
+            "packs" -> packs()
+            else -> error("Unknown world test $part")
+        }
+        select("Off")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.image() {
+        if (!Client.timing) Client.toggle()
+        for (improved in listOf(false, true)) {
+            mc.options.improvedTransparency().set(improved)
+            val mode = if (improved) "oit" else "classic"
+            yield(after(1500))
+            select("Off")
+            // Wait until the game itself draws the same frame twice.
+            shoot("$mode-vanilla")
+            var settle = 0
+            do {
+                yield(after(700))
+                shoot("$mode-again")
+                shots["$mode-vanilla"] = shots.getValue("$mode-again").also { shots["$mode-again"] = shots.getValue("$mode-vanilla") }
+            } while (compare("$mode-vanilla", "$mode-again").second > 0.0005 && ++settle < 15)
+            select("Identity")
+            shoot("$mode-identity")
+            select("Off")
+            shoot("$mode-again")
+            // The second vanilla frame measures what the game itself changes between frames.
+            val noise = compare("$mode-vanilla", "$mode-again").second
+            val changed = compare("$mode-vanilla", "$mode-identity").second
+            check(changed <= noise + 0.0005) { "Identity differs from vanilla: $changed, noise $noise" }
+            select("Depth")
+            shoot("$mode-depth")
+            check(luminance("$mode-depth", 0.5, 200.0, 2.5) > luminance("$mode-depth", 0.5, 200.0, 20.0) + 10) { "Depth is flat" }
+            select("Sunlight")
+            check(WorldEffects.casters > 0)
+            shoot("$mode-sunlight")
+            fun ratio(x: Double, z: Double) = luminance("$mode-sunlight", x, 200.0, z) / luminance("$mode-vanilla", x, 200.0, z)
+            val dark = ratio(0.5, 6.5)
+            val lit = ratio(0.5, 2.6)
+            println("WORLD $mode shadowed=$dark lit=$lit")
+            check(dark in 0.55..0.65 && lit in 1.0..1.08) { "Unexpected shadow from an off-screen caster" }
+        }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.life() {
+        select("Sunlight")
+        fun healthy(event: String) {
+            println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
+            check(WorldEffects.status == "Active: shadow > deferred") { "$event: ${WorldEffects.status}" }
+        }
+        for ((w, h) in listOf(640 to 480, 1100 to 620, 854 to 480)) {
+            // Window.setWindowed restores the window, which would reveal a hidden one.
+            SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
+            yield(after(600))
+            healthy("resize")
+            check(mc.window.width == w && mc.window.height == h) { "Window did not resize" }
+        }
+        // Minimizing and fullscreen need a visible window: run with -PshowWindow.
+        if (java.lang.Boolean.getBoolean("lv.showWindow")) {
+            SDLVideo.SDL_MinimizeWindow(mc.window.handle())
+            yield(after(1000))
+            println("WORLD minimized ${mc.window.isIconified}")
+            SDLVideo.SDL_RestoreWindow(mc.window.handle())
+            yield(after(1000))
+            healthy("restore")
+            for (full in listOf(true, false)) {
+                mc.window.setFullscreen(full)
+                yield(after(2500))
+                healthy("fullscreen $full")
             }
-            260 -> {
-                println("WORLD reload " + WorldEffects.status)
-                check(WorldEffects.status == "Active: shadow > deferred")
-                WorldEffects.choose("zip:" + java.nio.file.Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())
-            }
-            360 -> {
-                println("WORLD Amber " + WorldEffects.status)
-                check(WorldEffects.status == "Active: composite > final")
-                WorldEffects.choose("Off")
-            }
-            380 -> {
-                println("WORLD restored " + WorldEffects.status)
-                check(WorldEffects.status == "Off")
-                mc.stop()
-            }
+        } else println("WORLD minimize and fullscreen skipped, window is hidden")
+        repeat(3) {
+            var loaded = false
+            mc.reloadResourcePacks().thenRun { loaded = true }
+            yield { loaded && mc.gui.overlay() == null }
+            yield { WorldEffects.status.startsWith("Active") }
+            yield(after(300))
+            healthy("reload")
+        }
+        select("zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())
+        check(WorldEffects.status == "Active: composite > final")
+        for (dimension in listOf("the_nether", "overworld")) {
+            command("execute in minecraft:$dimension run tp @s 0.5 200 0.5")
+            yield { mc.level?.dimension()?.identifier()?.path == dimension && mc.gui.screen() == null }
+            yield(after(1500))
+            println("WORLD $dimension ${WorldEffects.status}")
+            check(WorldEffects.status == "Active: composite > final")
+        }
+        // Leave with an effect running, so shutdown releases live objects.
+        select("Sunlight")
+        ready = { false }
+        println("WORLD life passed")
+        mc.stop()
+        yield { false }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.packs() {
+        if (!Client.timing) Client.toggle()
+        // Low sun, sky, foliage and depth variation exercise more of a pack than the flat comparison scene.
+        command("tick unfreeze")
+        command("time set 1500")
+        command("fill -40 199 -40 40 199 40 grass_block replace white_concrete")
+        for ((x, z) in listOf(-9 to 14, -2 to 20, 9 to 17)) command("place feature oak $x 200 $z")
+        command("fill -14 200 10 -11 204 10 stone_bricks")
+        command("tp @s 0.5 200 0.5 0 5")
+        yield(after(3000))
+        command("tick freeze")
+        yield(after(500))
+        shoot("vanilla")
+        select("Sunlight")
+        shoot("sunlight")
+        val folder = Path.of("../packs")
+        check(Files.isDirectory(folder)) { "Place packs in .tmp/packs" }
+        val packs = Files.list(folder).use { it.filter { p -> p.toString().endsWith(".zip") }.sorted().toList() }
+        for (pack in packs) {
+            val name = pack.fileName.toString().removeSuffix(".zip")
+            WorldEffects.choose("zip:" + pack.toAbsolutePath().normalize())
+            yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
+            yield(after(2500))
+            println("WORLD $name ${WorldEffects.status} casters=${WorldEffects.casters} gpu=${WorldEffects.gpuMs}ms notes=${WorldEffects.notes}")
+            if (WorldEffects.status.startsWith("Active")) shoot(name)
         }
     }
 }

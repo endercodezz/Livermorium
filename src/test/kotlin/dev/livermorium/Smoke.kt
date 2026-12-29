@@ -28,21 +28,34 @@ class Smoke {
                 check("1 uniform lines" in Native.inspect(pack.toString()))
             } finally { Files.deleteIfExists(pack) }
             println("JNI smoke passed")
-            val amber = prepare("zip:build/packs/Amber.zip")
-            check(amber.map { it.name } == listOf("composite", "final"))
-            check(amber.map { it.target } == listOf(0, 1))
-            check(Native.plan("options:build/packs/Amber.zip") == "RED 0.8 0.6 0.8 1.0")
-            check("vec3 ( 0.6" in Native.plan("zip:build/packs/Amber.zip\u001fRED=0.6"))
-            check("vec3 ( 0.8" in Native.plan("zip:build/packs/Amber.zip\u001fRED=bad"))
-            check(prepare("Sunlight").map { it.name } == listOf("shadow", "deferred"))
-            val packs = temp.resolve("packs")
-            if (Files.isDirectory(packs)) Files.list(packs).use { paths ->
-                paths.filter { it.toString().endsWith(".zip") }.forEach {
-                    val report = Native.inspect(it.toString())
-                    val plan = Native.plan("zip:$it")
-                    println("Local inspection ${it.fileName} | ${report.take(180)} | ${if (plan.startsWith("Error:")) plan.take(120) else "plan available"}")
-                }
+            val amber = "zip:build/packs/Amber.zip"
+            prepare(amber).use {
+                check(it.names == listOf("composite", "final"))
+                check(it.plan.gain == 1f && it.plan.notes.isEmpty())
             }
+            check("RED 0.8 0.6 0.8 1.0" in Native.plan("options:build/packs/Amber.zip").lines())
+            for ((setting, expected) in listOf("RED=0.6" to "0.6", "RED=bad" to "0.8")) {
+                val plan = Native.plan("$amber\u001fminecraft:overworld\u001f$setting")
+                check("vec3 ( $expected" in plan)
+            }
+            prepare("Sunlight").use { check(it.names == listOf("shadow", "deferred")) }
+            for (name in listOf("Identity", "Depth", "Monochrome")) prepare(name).use { check(it.names == listOf("final")) }
+            check(Native.validate(ByteArray(64), 0).startsWith("Error:"))
+            check(runCatching { Native.uniforms(-1, FloatArray(1)) }.exceptionOrNull() is IllegalStateException)
+            check(runCatching { Native.asset("build/packs/Amber.zip", "../missing") }.isFailure)
+            localPacks(temp.resolve("packs"))
         } finally { Native.stop() }
+    }
+
+    /** Packs are not redistributed, so this part only runs where a developer placed them. */
+    private fun localPacks(folder: Path) {
+        if (!Files.isDirectory(folder)) return
+        val packs = Files.list(folder).use { paths -> paths.filter { it.toString().endsWith(".zip") }.sorted().toList() }
+        for (pack in packs) for (dimension in listOf("overworld", "the_nether", "the_end")) {
+            val report = runCatching {
+                prepare("zip:$pack\u001fminecraft:$dimension").use { "${it.names} | ${it.plan.notes}" }
+            }.getOrElse { "FAILED ${it.message.orEmpty().take(600)}" }
+            println("PACK ${pack.fileName} $dimension | $report")
+        }
     }
 }

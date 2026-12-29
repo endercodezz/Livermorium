@@ -60,9 +60,10 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
-    inputs.property("gpuTest", gpuTest)
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"" else ""
+    inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
-        filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\", \"TestHook\"") }
+        filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }
     }
     from(notices) { into("META-INF") }
     from("LICENSE") { into("META-INF") }
@@ -78,8 +79,24 @@ val examplePack = tasks.register<Zip>("examplePack") {
     destinationDirectory.set(layout.buildDirectory.dir("packs"))
 }
 tasks.assemble { dependsOn(examplePack) }
+val worldTest = providers.gradleProperty("worldTest").orNull
+// Each world test uses its own directory, so independent parts can run side by side.
+val runFolder = when {
+    !gpuTest -> ".tmp/run"
+    worldTest == null -> ".tmp/gpu-run"
+    else -> ".tmp/gpu-run-$worldTest"
+}
 if (gpuTest) tasks.named("runClient") {
     dependsOn(examplePack)
+    val options = file("$runFolder/options.txt")
+    doFirst {
+        // Test clients stay silent and skip the first-run accessibility screen.
+        val quiet = mapOf("onboardAccessibility" to "false", "narrator" to "0", "soundCategory_master" to "0.0",
+            "pauseOnLostFocus" to "false")
+        val kept = if (options.exists()) options.readLines().filter { it.substringBefore(':') !in quiet } else emptyList()
+        options.parentFile.mkdirs()
+        options.writeText((kept + quiet.map { (key, value) -> "$key:$value" }).joinToString("\n", postfix = "\n"))
+    }
 }
 
 tasks.test {
@@ -92,8 +109,9 @@ tasks.test {
 
 loom {
     runs.named("client") {
-        if (gpuTest && providers.gradleProperty("worldTest").isPresent) jvmArguments.add("-Dlv.worldTest=true")
-        runDirectory.set(layout.projectDirectory.dir(if (gpuTest) ".tmp/gpu-run" else ".tmp/run"))
+        if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")
+        if (gpuTest && providers.gradleProperty("showWindow").isPresent) jvmArguments.add("-Dlv.showWindow=true")
+        runDirectory.set(layout.projectDirectory.dir(runFolder))
         jvmArguments.add("--enable-native-access=ALL-UNNAMED")
         jvmArguments.add("-Djava.io.tmpdir=" + file(".tmp").absolutePath)
     }

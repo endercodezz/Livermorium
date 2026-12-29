@@ -15,7 +15,7 @@ object GpuSmoke {
         "zip:" + java.nio.file.Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())
 
     fun tick(mc: Minecraft) {
-        if (java.lang.Boolean.getBoolean("lv.worldTest")) return WorldSmoke.tick(mc)
+        if (System.getProperty("lv.worldTest") != null) return WorldSmoke.tick(mc)
         ++n
         if (n < 30) return
         val index = (n-30)/60
@@ -39,7 +39,9 @@ object GpuSmoke {
             if (step == 26) t.resize(48, 32)
             if (step == 35) WorldEffects.reload()
             enc.clearColorAndDepthTextures(t.colorTexture!!, Vector4f(1f,0.25f,0f,0.5f), t.depthTexture!!, 0.0625)
-            WorldEffects.render(t)
+            WorldEffects.update(t)
+            WorldEffects.opaque(t)
+            WorldEffects.finish(t)
             if (step in listOf(23,32,52)) {
                 val b = d.createBuffer({"test"}, GpuBuffer.USAGE_MAP_READ or GpuBuffer.USAGE_COPY_DST, t.width*t.height*4L)
                 enc.copyTextureToBuffer(t.colorTexture!!, b, 0L, 0)
@@ -52,9 +54,8 @@ object GpuSmoke {
                             val pixel = (0..3).map { k -> data.get(k).toInt() and 255 }
                             println("READBACK ${filters[index]} $step $state $pixel ms=$ms")
                             val expected = listOf(listOf(255,64,0), listOf(128,128,128), listOf(100,100,100),
-                                // Identity inverse and overhead sun project the vertical plane edge-on.
-                                // Bottom row is occluded: 0.94 * 0.68 times the original color.
-                                listOf(163,41,0), listOf(204,48,16))[index]
+                                // The plane faces the camera, edge-on to an overhead sun, so only ambient 0.6 is left.
+                                listOf(153,38,0), listOf(204,48,16))[index]
                             check(state.startsWith("Active") && (expected + 128).zip(pixel).all { (a,b) -> kotlin.math.abs(a-b) <= 1 })
                             checks++
                         }
