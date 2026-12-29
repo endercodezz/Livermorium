@@ -301,7 +301,8 @@ object WorldSmoke {
             }
             mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY)
             command("gamemode spectator @s")
-            for (improved in listOf(false, true)) {
+            // The game's improved transparency does not pass validation by itself.
+            for (improved in listOfNotNull(false, true.takeIf { System.getenv("VK_INSTANCE_LAYERS") == null })) {
                 mc.options.improvedTransparency().set(improved)
                 command("time set 6000")
                 command("tp @s 0.5 300 0.5 180 0")
