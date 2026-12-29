@@ -28,6 +28,10 @@ While a world is open, saving or replacing the selected ZIP reloads it automatic
 
 Packs can assign IDs to held items in `shaders/item.properties`. The uniforms `heldItemId` and `heldItemId2` report the main and off hand respectively. Both default to 0 without that file. With it, empty hands and unmapped items report -1.
 
+For third-person lighting, subtract `relativeEyePosition` (vec3) from the camera position to find the camera entity's interpolated eyes in world space. `velocity` (float) gives the distance the camera moved in blocks since the previous frame. It is zero when camera history resets.
+
+In the End, `endFlashIntensity` (float) follows the brightness of the sky flash. `endFlashPosition` (vec3) points toward it in view space at a distance of 100 units. Both are zero outside the End.
+
 Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
@@ -77,10 +81,11 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=image
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=life
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=items
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=uniforms
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, check held item IDs and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks pixel values. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 

@@ -20,6 +20,14 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
 
+## Camera motion and End flashes
+
+The `uniforms` world test passed on Windows 11 with Minecraft 26.4.1, JDK 25.0.5.1, Rust 1.100.1 (Windows GNU), GeForce RTX 5070 Ti, NVIDIA 617.42 and Vulkan. It ran in a hidden 854×480 window with seed 42, render distance 8 and frozen ticks.
+
+A temporary ZIP colors the frame according to the uniforms it receives. The first-person frame was red. Switching to the rear camera at 35° pitch gave a positive Y offset, a negative Z offset and four blocks of travel (green). The next frame reported zero travel (blue). Moving back to first person while the pack was paused gave zero travel on resume (red).
+
+The test finds a tick with flash intensity above 0.6 using Minecraft's `EndFlashState`, sets the End clock to that tick and faces the flash. The frame was yellow, indicating that intensity matched within 0.001 and the view-space position was within 0.1 of `(0, 0, -100)`. Returning to the Overworld gave zero for both flash uniforms (red).
+
 ## Frame comparison
 
 The scene has water, stained glass, a hand and the HUD at 854x480. A stone roof sits above the view.
