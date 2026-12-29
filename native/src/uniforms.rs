@@ -175,7 +175,8 @@ impl Layout {
         let mut source = Source::Missing;
         for (known, known_kind) in SCHEMA {
             if *known == name {
-                if *known_kind != kind {
+                // Bliss declares this HUD flag as an integer. Both forms use a 32-bit 0 or 1.
+                if *known_kind != kind && !(name == "hideGUI" && kind == "int") {
                     return Err(format!("Uniform {name} must be {known_kind}"));
                 }
                 source = Source::Client(position);
@@ -504,6 +505,21 @@ mod tests {
                 vec![value; shape(kind).unwrap().0]
             })
             .collect()
+    }
+
+    #[test]
+    fn packs_hud_flag_as_bool_or_int() {
+        for kind in ["bool", "int"] {
+            let mut layout = Layout::default();
+            layout.declare("hideGUI", kind).unwrap();
+            for hidden in [0_i32, 1] {
+                let block = layout
+                    .write(&client(&[("hideGUI", hidden as f32)]))
+                    .unwrap();
+                assert_eq!(&block[..4], &hidden.to_le_bytes());
+            }
+        }
+        assert!(Layout::default().declare("hideGUI", "float").is_err());
     }
 
     #[test]
