@@ -36,7 +36,7 @@ The limits above also apply to packs that are rendered. The inspection report ne
 
 ## Pack planning
 
-Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, terrain, water, prepare, deferred, composite and final programs. `ids.rs` reads `block.properties` and `item.properties`. A worker resolves the names against the game registries when loading the pack. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites both stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
+Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, terrain, water, prepare, deferred, composite and final programs. `ids.rs` reads `block.properties`, `item.properties` and `entity.properties`. A worker resolves the names against the game registries when loading the pack. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites both stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
 
 Kotlin receives a JSON plan, compiles it with shaderc on worker threads and passes each module to `spirv.rs`. That gate allows a short list of capabilities, one entry point, descriptor set zero and the declared bindings. It forbids image writes, atomics and extensions. RenderPearl then validates and reflects the module. The gate does not bound loops.
 
@@ -49,12 +49,12 @@ All work uses the game's device, queue and encoder on the render thread. No devi
 1. `LevelRenderer.render` starts. The chain builds one pipeline per frame until it is ready, so loading does not stall one long frame.
 2. The game draws opaque geometry and the sky. While an effect is active, classic transparency is held back and the main pass ends. Improved transparency already uses its own pass.
 3. The chain draws the shadow map before the main pass. After it, a pack's terrain program draws the visible sections into the pack's buffers, tested against the game's depth. The chain converts reversed-Z depth to the 0..1 depth packs expect, runs prepare and deferred passes, draws water and glass, and writes the result back.
-4. The game draws the remaining translucent objects, clouds and weather in a new pass that loads the same targets.
+4. The game draws whatever the pack has no program for in a new pass that loads the same targets.
 5. Whatever the game added since step 3 is merged into the pack's own image, which keeps its wider range. Before the hand and HUD, composite and final passes run on the finished world.
 
 With effects off, the game keeps its original single pass.
 
-The shadow map reads the game's own chunk buffers with indirect draws. It includes compiled sections outside the camera view. Sections the game has not compiled yet are missing. Entities, block entities, water and other translucent blocks do not cast shadows. This path needs multi-draw indirect terrain.
+The shadow map reads the game's own chunk buffers with indirect draws. It includes compiled sections outside the camera view. Sections the game has not compiled yet are missing. This path needs multi-draw indirect terrain.
 
 Each color buffer has a front and a back image. A pass writes back images, then the listed buffers swap. Buffers that a pack does not clear keep their content between frames. Resize recreates all images. A dimension change or reload replaces the chain. A camera jump of more than 32 blocks clears history. Chunk buffers are borrowed for the current frame only. The chain owns everything else, and RenderPearl delays destruction until submitted frames finish.
 
@@ -68,7 +68,23 @@ The game always draws its own sky. When a pack has sky programs, the chain then 
 
 The End flash is left out when a pack reads `endFlashPosition`, since such a pack shows it in its own way. The game's clouds are left out when a pack sets `clouds=off` or its `gbuffers_clouds` program starts with `discard`.
 
-Known gaps are the remaining `gbuffers` programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes, more than four color attachments and separate translucent shadow depth.
+### Objects, hand, particles and weather
+
+The chain does not build this geometry. The game batches it as usual, then its own drawing code runs once against a recorder instead of a render pass. The recorder keeps each draw's pipeline state, texture, transforms and borrowed buffer slices for the current frame. The chain replays them with the pack's programs, and the game's later pass skips the draws a pack program took. A draw without a program stays with the game.
+
+The game can write many objects into one draw, so each vertex carries a tag in the unused byte of its normal. A table of 255 tags per frame maps it to `entityId` and `blockEntityId`. Objects beyond that limit get no id. No call to Rust is made per object.
+
+The hand is collected before the world is drawn. Packs find it by its depth, so its projection squeezes depth toward the camera as OptiFine does. `depthtex2` holds the depth without the hand. Text on a held map has no pack program, and in that case the game draws the whole hand.
+
+Pipelines for every state the game declares are built while the chain loads. Others are built when first seen. If a translucent program cannot run, the opaque one for the same objects is used. Complementary writes five images from its translucent entity program, and the game allows four.
+
+### Shadows of objects and colored light
+
+Entities and block entities in view reuse the recorded draws. Up to 256 entities outside the view are extracted and batched separately each frame, along with the player in first person. Block entities outside the view cast no shadow. The game's round shadow is hidden when the pack draws real ones.
+
+The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
+
+Known gaps are block breaking, beacon beam, lightning and line programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
 
 ## Renderer contracts for subsequent work
 

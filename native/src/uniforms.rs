@@ -35,6 +35,7 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("cloudHeight", "float"),
     ("bedrockLevel", "int"),
     ("biome", "int"),
+    ("biome_precipitation", "int"),
     ("fogColor", "vec3"),
     ("fogStart", "float"),
     ("fogEnd", "float"),
@@ -68,6 +69,10 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("heldItemId2", "int"),
     // Reversed depth terms, then the near and far planes. Packs cannot name it.
     ("lvDepthTerms", "vec4"),
+    // View bobbing, which the game keeps in its projection and packs expect in the view.
+    ("lvBobbing", "mat4"),
+    // The hand's projection with the depth range of MC_HAND_DEPTH.
+    ("lvHandProjection", "mat4"),
 ];
 
 /// Float count, std140 size and std140 alignment.
@@ -448,11 +453,12 @@ impl Node {
                 let up = args.get(1).map_or(1.0, |n| n.evaluate(context));
                 let down = args.get(2).map_or(up, |n| n.evaluate(context));
                 let current = context.states[*state].unwrap_or(target);
+                // Packs give the half-life in tenths of a second.
                 let half_life = if target > current { up } else { down };
                 let next = if half_life <= 0.0 {
                     target
                 } else {
-                    target + (current - target) * (-context.frame_time / half_life).exp2()
+                    target + (current - target) * (-context.frame_time / (half_life * 0.1)).exp2()
                 };
                 context.states[*state] = Some(next);
                 next
@@ -626,7 +632,7 @@ mod tests {
     #[test]
     fn smooth_uses_half_life() {
         let mut layout = Layout::with_custom(
-            [("uniform.float.s", "smooth(1, rainStrength, 1, 1)")].into_iter(),
+            [("uniform.float.s", "smooth(1, rainStrength, 10, 10)")].into_iter(),
             &mut Vec::new(),
         );
         layout.declare("s", "float").unwrap();

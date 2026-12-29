@@ -1,5 +1,6 @@
 //! Turn an untrusted pack into a validated plan of shadow and fullscreen passes.
-//! Terrain, water and the sky run pack programs. Other geometry stays with the game and is reported.
+//! Terrain, water, the sky, entities, particles, weather and the hand run pack programs.
+//! Other geometry stays with the game and is reported.
 use crate::glsl::{self, Geometry, Kind};
 use crate::ids::{self, Block};
 use crate::preprocess::{self, Mode};
@@ -68,8 +69,65 @@ pub struct Shadow {
     pub distance: f32,
 }
 
+/// What the game draws from its own vertex batches, and the programs that can draw it.
+/// Later programs are used when earlier ones are missing.
+const FEATURES: [(&str, Kind, &[&str]); 14] = [
+    ("entity", Kind::Feature, &["gbuffers_entities"]),
+    (
+        "entity_blended",
+        Kind::Feature,
+        &["gbuffers_entities_translucent", "gbuffers_entities"],
+    ),
+    (
+        "block",
+        Kind::Feature,
+        &["gbuffers_block", "gbuffers_terrain"],
+    ),
+    (
+        "block_blended",
+        Kind::Feature,
+        &[
+            "gbuffers_block_translucent",
+            "gbuffers_block",
+            "gbuffers_terrain",
+        ],
+    ),
+    ("particle", Kind::Feature, &["gbuffers_particles"]),
+    (
+        "particle_blended",
+        Kind::Feature,
+        &["gbuffers_particles_translucent", "gbuffers_particles"],
+    ),
+    ("weather", Kind::Feature, &["gbuffers_weather"]),
+    ("clouds", Kind::Clouds, &["gbuffers_clouds"]),
+    ("eyes", Kind::Feature, &["gbuffers_spidereyes"]),
+    ("glint", Kind::Feature, &["gbuffers_armor_glint"]),
+    ("hand", Kind::Hand, &["gbuffers_hand"]),
+    (
+        "hand_blended",
+        Kind::Hand,
+        &["gbuffers_hand_water", "gbuffers_hand"],
+    ),
+    ("hand_eyes", Kind::Hand, &["gbuffers_spidereyes"]),
+    ("hand_glint", Kind::Hand, &["gbuffers_armor_glint"]),
+];
+
+/// One program for one or more kinds of features.
+pub struct Feature {
+    pub uses: Vec<&'static str>,
+    kind: Kind,
+    pub pass: Pass,
+}
+
 pub struct Plan {
     pub shadow: Option<Shadow>,
+    pub features: Vec<Feature>,
+    /// The shadow program for features. Missing when they should not cast shadows.
+    pub caster: Option<Pass>,
+    /// Which features and translucent blocks the pack wants in its shadow map.
+    pub casts: Vec<&'static str>,
+    /// Entity names and their pack ids. No file means no ids.
+    pub entities: Vec<(String, u16)>,
     pub terrain: Option<Pass>,
     /// Translucent terrain. Only present together with "terrain".
     pub water: Option<Pass>,
@@ -383,7 +441,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     };
     let props = read("shaders.properties")?.unwrap_or_default();
     let mut blocks = ids::blocks(&read("block.properties")?.unwrap_or_default());
-    let items = read("item.properties")?.map(|entries| ids::items(&entries));
+    let items = read("item.properties")?.map(|entries| ids::names("item.", &entries));
+    let entities = read("entity.properties")?
+        .map(|entries| ids::names("entity.", &entries))
+        .unwrap_or_default();
     options.extend(base.map(|(k, v)| (k.to_owned(), v.to_owned())));
     let property = |key: &str| {
         props
@@ -451,6 +512,12 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         if !files.contains_key(path) {
             return Ok(None);
         }
+        // MC_HAND_DEPTH describes how the hand's depth was stored until 1.21.10. Packs that test the
+        // version expect another scheme later, which the shared depth buffer cannot hold as well.
+        let mut defines = defines.clone();
+        if path.contains("gbuffers_hand") {
+            defines[0].1 = "12110";
+        }
         let output = preprocess::run(files, path, &defines, settings, Mode::Glsl)?;
         total += output.code.len();
         if total > 64 << 20 {
@@ -484,6 +551,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .filter(|v| (0.0..=1.0).contains(v))
                 .or(Some(0.1)),
             None if matches!(kind, Kind::Water | Kind::Sky) => Some(-1.0),
+            // Glints are dark where they should not show, not transparent.
+            None if stem == "gbuffers_armor_glint" => Some(-1.0),
             None if kind == Kind::Terrain => None,
             None => Some(0.1),
         };
@@ -494,7 +563,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         };
         let linked = glsl::link(&code, &fragment.code, kind, shape, layout)?;
         let mut targets = Vec::new();
-        if kind == Kind::Shadow {
+        if kind.shadow() {
             // Shadow maps have two color images. Outputs meant for others are dropped.
             targets = fragment.targets.unwrap_or_else(|| vec![0, 1]);
             targets.truncate(linked.outputs);
@@ -524,13 +593,16 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .any(|(name, _)| glsl::color_index(name) == Some(*m))
         });
         let mut blend = vec![String::new(); targets.len()];
-        if matches!(kind, Kind::Water | Kind::Sky) {
+        if matches!(
+            kind,
+            Kind::Water | Kind::Sky | Kind::Feature | Kind::Clouds | Kind::Hand
+        ) {
             let common = property(&format!("blend.{stem}")).and_then(blending);
             let common = common.unwrap_or_else(|| {
-                if kind == Kind::Sky {
-                    "GAME".into()
-                } else {
+                if kind == Kind::Water {
                     "SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA".into()
+                } else {
+                    "GAME".into()
                 }
             });
             for (target, slot) in targets.iter().zip(&mut blend) {
@@ -610,24 +682,82 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     if sky_textured.is_none() {
         sky_basic = None;
     }
-    for pass in terrain
-        .iter()
-        .chain(&water)
-        .chain(&sky_basic)
-        .chain(&sky_textured)
-    {
-        geometry.remove(pass.name.as_str());
-    }
     // Packs with their own clouds turn the game's off with a property or an empty program.
     let clouds = format!("{dir}gbuffers_clouds.fsh");
     let own_clouds = geometry.contains("gbuffers_clouds")
         && preprocess::run(files, &clouds, &defines, settings, Mode::Glsl)
             .is_ok_and(|output| glsl::discards(&output.code));
+    // Vertex batches fall back through the general programs, like the other geometry.
+    let mut features: Vec<Feature> = Vec::new();
+    let mut failed: Vec<(&str, Kind)> = Vec::new();
+    for (name, kind, stems) in FEATURES {
+        if kind == Kind::Clouds && own_clouds {
+            continue;
+        }
+        let general = if name == "eyes" || name == "glint" || kind == Kind::Hand && name != "hand" {
+            &solid[2..]
+        } else {
+            &solid[1..]
+        };
+        // The game adds a glint inside its own programs. Without one from the pack it is left out.
+        let general = if name.ends_with("glint") {
+            &[]
+        } else {
+            general
+        };
+        // A translucent variant that does not work falls back to the plain program of the same pack.
+        let mut candidates: Vec<_> = stems.iter().filter_map(|s| chain(&[*s])).collect();
+        if candidates.is_empty() {
+            candidates.extend(chain(general));
+        }
+        for stem in candidates {
+            if let Some(known) = features
+                .iter_mut()
+                .find(|f| f.pass.name == stem && f.kind == kind)
+            {
+                known.uses.push(name);
+                break;
+            }
+            if failed.contains(&(stem, kind)) {
+                continue;
+            }
+            match build(stem, kind, &mut layout) {
+                Ok(pass) => {
+                    features.push(Feature {
+                        uses: vec![name],
+                        kind,
+                        pass,
+                    });
+                    break;
+                }
+                Err(e) => {
+                    failed.push((stem, kind));
+                    let note = format!("{stem}: {e}");
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+            }
+        }
+    }
+    for pass in terrain
+        .iter()
+        .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
+        .chain(features.iter().map(|f| &f.pass))
+    {
+        geometry.remove(pass.name.as_str());
+    }
     if own_clouds {
         geometry.remove("gbuffers_clouds");
     }
+    for (stem, _) in &failed {
+        geometry.remove(stem);
+    }
     if !geometry.is_empty() {
-        notes.push(format!("{} geometry programs", geometry.len()));
+        let names: Vec<_> = geometry.into_iter().collect();
+        notes.push(format!("programs without geometry: {}", names.join(", ")));
     }
     let samples = |name: &str| {
         passes
@@ -636,13 +766,37 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             .chain(&water)
             .chain(&sky_basic)
             .chain(&sky_textured)
+            .chain(features.iter().map(|f| &f.pass))
             .any(|p| p.samplers.iter().any(|(s, _)| s.starts_with(name)))
     };
     let mut shadow_pass = None;
+    let mut caster = None;
+    let on = |key: &str, default: bool| match property(key) {
+        Some("false" | "off") => false,
+        Some("true" | "on") => true,
+        _ => default,
+    };
+    let mut casts = Vec::new();
     // Without a shadow program the map stays empty, which reads as fully lit.
     if samples("shadow") && shadow_program {
         shadow_pass =
             Some(build("shadow", Kind::Shadow, &mut layout).map_err(|e| format!("shadow: {e}"))?);
+        let everyone = on("shadowEntities", true);
+        for (name, wanted) in [
+            ("entity", everyone),
+            ("player", on("shadowPlayer", everyone)),
+            ("block", on("shadowBlockEntities", everyone)),
+            ("translucent", on("shadowTranslucent", true)),
+        ] {
+            if wanted {
+                casts.push(name);
+            }
+        }
+        if casts.iter().any(|c| *c != "translucent") {
+            caster = build("shadow", Kind::Caster, &mut layout)
+                .map_err(|e| notes.push(format!("shadows of entities: {e}")))
+                .ok();
+        }
     }
 
     let number = |name: &str, default: f32, low: f32, high: f32| {
@@ -653,6 +807,13 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             .unwrap_or(default)
             .clamp(low, high)
     };
+    // Sections may write fewer colors than features. One map needs one layout.
+    if let (Some(first), Some(second)) = (&shadow_pass, &caster)
+        && first.targets != second.targets
+    {
+        notes.push("shadows of entities".into());
+        caster = None;
+    }
     let shadow = shadow_pass.map(|pass| Shadow {
         pass,
         size: number("shadowMapResolution", 1024.0, 256.0, 8192.0) as u32,
@@ -665,6 +826,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .chain(&water)
         .chain(&sky_basic)
         .chain(&sky_textured)
+        .chain(features.iter().map(|f| &f.pass))
     {
         used.extend(&pass.targets);
         used.extend(&pass.flips);
@@ -727,6 +889,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             .chain(&water)
             .chain(&sky_basic)
             .chain(&sky_textured)
+            .chain(features.iter().map(|f| &f.pass))
             .any(|p| p.name.starts_with(prefix) && p.samplers.iter().any(|(s, _)| *s == resource))
         {
             continue;
@@ -743,6 +906,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .chain(&water)
         .chain(&sky_basic)
         .chain(&sky_textured)
+        .chain(features.iter().map(|f| &f.pass))
         .any(|p| p.samplers.iter().any(|(s, _)| s == "missing"))
     {
         notes.push("unknown samplers read black".into());
@@ -762,12 +926,16 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     if !missing.is_empty() {
         notes.push(format!("uniforms read zero: {}", missing.join(", ")));
     }
-    // Block ids matter only to programs that see terrain vertices.
-    if shadow.is_none() && terrain.is_none() {
+    // Block ids matter only to programs that see blocks.
+    if shadow.is_none() && terrain.is_none() && features.is_empty() {
         blocks.clear();
     }
     Ok(Plan {
         shadow,
+        features,
+        caster,
+        casts,
+        entities,
         terrain,
         water,
         sky_basic,
@@ -895,7 +1063,10 @@ mod tests {
         assert_eq!(first.terrain.unwrap().targets, [0, 3]);
         assert_eq!(first.water.unwrap().name, "gbuffers_terrain");
         assert_eq!(first.blocks.len(), 2);
-        assert_eq!(first.notes, ["1 geometry programs"]);
+        assert_eq!(
+            first.notes,
+            ["gbuffers_entities: fragment: Incomplete shader source"]
+        );
 
         files.insert("gbuffers_water.vsh".into(), vertex.into());
         files.insert("gbuffers_water.fsh".into(), solid.into());
@@ -918,6 +1089,52 @@ mod tests {
         let broken = run(&files);
         assert!(broken.terrain.is_none() && broken.water.is_none());
         assert!(broken.notes[0].starts_with("gbuffers_terrain:"));
+    }
+
+    #[test]
+    fn shares_programs_between_features() {
+        let vertex = "varying vec2 uv; void main(){ gl_Position = ftransform(); uv = gl_MultiTexCoord0.st; }";
+        let color = "varying vec2 uv; uniform sampler2D texture; void main(){ gl_FragData[0] = texture2D(texture, uv); }";
+        let lit = "varying vec2 uv; uniform sampler2D shadowtex0; void main(){ gl_FragData[0] = texture2D(shadowtex0, uv); }";
+        let mut files = sources(&[
+            ("final.fsh", COLOR),
+            ("gbuffers_textured.vsh", vertex),
+            ("gbuffers_textured.fsh", color),
+            ("gbuffers_entities.vsh", vertex),
+            ("gbuffers_entities.fsh", lit),
+            ("shadow.vsh", vertex),
+            ("shadow.fsh", color),
+            ("entity.properties", "entity.12=creeper minecraft:pig"),
+            (
+                "shaders.properties",
+                "shadowEntities=false\nshadowPlayer=true",
+            ),
+        ]);
+        let run = |files: &Sources| plan(files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        let first = run(&files);
+        let uses = |plan: &Plan, name: &str| {
+            let found = plan.features.iter().find(|f| f.uses.contains(&name));
+            found.map(|f| f.pass.name.clone())
+        };
+        assert_eq!(uses(&first, "entity").unwrap(), "gbuffers_entities");
+        assert_eq!(uses(&first, "entity_blended").unwrap(), "gbuffers_entities");
+        assert_eq!(uses(&first, "weather").unwrap(), "gbuffers_textured");
+        assert_eq!(uses(&first, "hand").unwrap(), "gbuffers_textured");
+        assert_eq!(uses(&first, "glint"), None);
+        // Entities, everything else, clouds and the hand.
+        assert_eq!(first.features.len(), 4);
+        assert_eq!(first.features[0].pass.blend, ["GAME"]);
+        assert_eq!(first.casts, ["player", "translucent"]);
+        assert!(first.caster.is_some());
+        assert_eq!(first.entities.len(), 2);
+        assert!(first.notes.is_empty(), "{:?}", first.notes);
+
+        // A broken program leaves its features to the game.
+        files.insert("gbuffers_entities.fsh".into(), "not a shader".into());
+        let broken = run(&files);
+        assert_eq!(uses(&broken, "entity"), None);
+        assert!(uses(&broken, "particle").is_some());
+        assert_eq!(broken.notes.len(), 1, "{:?}", broken.notes);
     }
 
     #[test]
@@ -948,7 +1165,10 @@ mod tests {
         files.remove("gbuffers_skybasic.fsh");
         let half = run(&files, world);
         assert!(half.sky_basic.is_none() && half.sky_textured.is_none());
-        assert_eq!(half.notes, ["1 geometry programs"]);
+        assert_eq!(
+            half.notes,
+            ["programs without geometry: gbuffers_skytextured"]
+        );
         assert!(run(&files, "minecraft:the_end").sky_textured.is_some());
 
         files.insert("gbuffers_basic.vsh".into(), vertex.into());
@@ -968,8 +1188,8 @@ mod tests {
         assert_eq!(own.hidden, ["clouds"]);
         assert!(own.notes.is_empty());
         let game = run(&files, &[("CLOUDS", "3")]);
-        assert!(game.hidden.is_empty());
-        assert_eq!(game.notes, ["1 geometry programs"]);
+        assert!(game.hidden.is_empty() && game.notes.is_empty());
+        assert_eq!(game.features[0].pass.name, "gbuffers_clouds");
         let off = sources(&[("final.fsh", COLOR), ("shaders.properties", "clouds=off")]);
         assert_eq!(run(&off, &[]).hidden, ["clouds"]);
     }

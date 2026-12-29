@@ -29,6 +29,8 @@ import kotlin.math.abs
  * "sky" checks coverage and direction of pack skies,
  * "items" checks both hands and edits the selected ZIP in place,
  * "uniforms" checks camera motion and a flash in the End,
+ * "features" checks entities, block entities, the hand and their shadows,
+ * "cast" shoots them with every local pack,
  * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
  * "profile" correlates slow frames with JVM pauses and samples pass timings,
  * "reference" shoots the pack scene with every effect off,
@@ -154,16 +156,19 @@ object WorldSmoke {
         return largest to count.toDouble() / x.size
     }
 
-    private fun luminance(shot: String, x: Double, y: Double, z: Double): Double {
+    private fun luminance(shot: String, x: Double, y: Double, z: Double) = shots.getValue(shot)[index(x, y, z)]
+        .let { (it shr 16 and 255) * 0.3 + (it shr 8 and 255) * 0.6 + (it and 255) * 0.1 }
+
+    /** Pixel that shows a point of the world. */
+    private fun index(x: Double, y: Double, z: Double): Int {
         val camera = mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState
         val p = Vector4f((x - camera.pos.x).toFloat(), (y - camera.pos.y).toFloat(), (z - camera.pos.z).toFloat(), 1f)
         Matrix4f(WorldEffects.levelProjection!!).mul(camera.viewRotationMatrix).transform(p)
-        val pixels = shots.getValue(shot)
-        val height = pixels.size / shotWidth
+        val height = shots.values.last().size / shotWidth
         val px = ((p.x / p.w + 1) / 2 * shotWidth).toInt()
         val py = ((1 - p.y / p.w) / 2 * height).toInt()
         check(p.w > 0 && px in 0 until shotWidth && py in 0 until height) { "Point is off screen" }
-        return pixels[py * shotWidth + px].let { (it shr 16 and 255) * 0.3 + (it shr 8 and 255) * 0.6 + (it and 255) * 0.1 }
+        return py * shotWidth + px
     }
 
     private suspend fun SequenceScope<() -> Boolean>.scene() {
@@ -207,6 +212,8 @@ object WorldSmoke {
             "terrain" -> terrain()
             "fade" -> fade()
             "sky" -> sky()
+            "features" -> features()
+            "cast" -> cast()
             "speed", "power", "profile" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
@@ -214,6 +221,10 @@ object WorldSmoke {
                 yield(after(4000))
                 shoot("plain")
                 shootScene("scene")
+                castScene()
+                yield(after(3000))
+                castShots("cast") {}
+                // Last, because it changes the size of the window.
                 measure("pack scene")
             }
             else -> error("Unknown world test $part")
@@ -738,6 +749,144 @@ object WorldSmoke {
         yield(after(3000))
         command("tick freeze")
         yield(after(500))
+    }
+
+    /** Entities, block entities, an item in the hand and tinted glass in the light of a low sun. */
+    private suspend fun SequenceScope<() -> Boolean>.castScene() {
+        command("tick unfreeze")
+        command("time set 3000")
+        command("fill -8 200 2 8 204 9 air")
+        val still = "NoAI:1b,Silent:1b,PersistenceRequired:1b"
+        command("summon pig -3.5 200 6.5 {$still,Rotation:[150f,0f]}")
+        command("summon spider 3.5 200 7.5 {$still,Rotation:[160f,0f]}")
+        command("summon slime 5.5 200 5.5 {$still,Size:1,Rotation:[180f,0f]}")
+        command("summon armor_stand 0.5 200 7.5 {ShowArms:1b,Rotation:[180f,0f],equipment:{" +
+            listOf("head" to "helmet", "chest" to "chestplate", "legs" to "leggings", "feet" to "boots").joinToString(",") { (slot, item) ->
+                "$slot:{id:diamond_$item,count:1,components:{enchantment_glint_override:true}}" } + "}}")
+        command("setblock -1 200 5 chest[facing=north]")
+        command("setblock 2 200 5 oak_sign[rotation=8]")
+        command("setblock -2 200 8 red_banner[rotation=8]")
+        command("fill -7 200 5 -7 202 7 red_stained_glass")
+        command("fill -8 200 9 -6 202 9 blue_stained_glass")
+        command("item replace entity @s weapon.mainhand with diamond_sword[enchantment_glint_override=true]")
+        command("tp @s 0.5 200 0.5 0 12")
+        yield(after(2500))
+        command("tick freeze")
+        yield(after(1000))
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.cast() {
+        packScene()
+        castScene()
+        shoot("vanilla")
+        val packs = Files.list(Path.of("../packs")).use { it.filter { p -> p.toString().endsWith(".zip") }.sorted().toList() }
+        for (pack in packs) {
+            val name = pack.fileName.toString().removeSuffix(".zip")
+            WorldEffects.choose("zip:" + pack.toAbsolutePath().normalize())
+            yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
+            yield(after(4000))
+            println("WORLD $name ${WorldEffects.status} gpu=${WorldEffects.gpuMs}ms notes=${WorldEffects.notes}")
+            if (!WorldEffects.status.startsWith("Active")) continue
+            castShots(name) { resemble("$name$it", "reference-iris-$name-cast$it") }
+        }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.castShots(name: String, compare: (String) -> Unit) {
+        shoot(name)
+        compare("")
+        command("tp @s 0.5 200 -2.5 0 25")
+        yield(after(1500))
+        shoot("$name-low")
+        compare("-low")
+        mc.options.cameraType = CameraType.THIRD_PERSON_FRONT
+        yield(after(1500))
+        shoot("$name-player")
+        compare("-player")
+        mc.options.cameraType = CameraType.FIRST_PERSON
+        command("weather rain")
+        command("tick unfreeze")
+        yield(after(6500))
+        shoot("$name-rain")
+        compare("-rain")
+        command("weather clear")
+        command("tp @s 0.5 200 0.5 0 12")
+        // Rain fades over five seconds of game time, and the next pack must not see any.
+        yield(after(6000))
+        command("tick freeze")
+    }
+
+    /** Every kind of object in a color of its own, chosen by the ids a pack gives it. */
+    private suspend fun SequenceScope<() -> Boolean>.features() {
+        val pack = Files.createTempFile(Path.of("."), "features-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun file(name: String, text: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$name"))
+                    zip.write(text.toByteArray())
+                }
+                fun shader(name: String, code: String) {
+                    file("$name.vsh", "#version 120\nvarying vec2 uv; void main() { gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }")
+                    file("$name.fsh", "#version 120\nuniform sampler2D tex; varying vec2 uv; uniform int entityId, blockEntityId;\n" +
+                        "void main() { vec4 t = texture2D(tex, uv); vec3 c = vec3(1.0); $code gl_FragColor = vec4(c, t.a); }")
+                }
+                shader("gbuffers_terrain", "c = vec3(0.5);")
+                shader("gbuffers_entities", "c = entityId == 11 ? vec3(1.0, 0.0, 0.0) : entityId == 12 ? vec3(1.0, 1.0, 0.0) : vec3(0.0);")
+                shader("gbuffers_block", "c = blockEntityId == 21 ? vec3(0.0, 1.0, 0.0) : vec3(0.0);")
+                shader("gbuffers_clouds", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
+                shader("gbuffers_weather", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
+                shader("gbuffers_hand", "c = vec3(0.0, 0.0, 1.0);")
+                file("final.fsh", "#version 120\nuniform sampler2D colortex0; varying vec2 texcoord; void main() { gl_FragColor = texture2D(colortex0, texcoord); }")
+                file("entity.properties", "entity.11=pig\nentity.12=minecraft:slime")
+                file("block.properties", "block.21=chest")
+            }
+            castScene()
+            select("zip:" + pack.toAbsolutePath().normalize())
+            shoot("colors")
+            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+            fun expect(name: String, x: Double, y: Double, z: Double, color: Int) {
+                val found = shots.getValue("colors")[index(x, y, z)] and 0xffffff
+                println("WORLD $name %06x".format(found))
+                check(listOf(0, 8, 16).all { abs((found shr it and 255) - (color shr it and 255)) < 12 }) { "$name has the wrong color" }
+            }
+            expect("pig", -3.5, 200.6, 6.5, 0xff0000)
+            expect("slime", 5.5, 200.25, 5.5, 0xffff00)
+            expect("armor stand", 0.5, 201.2, 7.4, 0x000000)
+            expect("chest", -0.5, 200.4, 5.05, 0x00ff00)
+            check(shots.getValue("colors").count { it and 0xffff00 == 0 && it and 0xff > 240 } > 2000) { "The hand is missing" }
+            command("tick unfreeze")
+            // Clouds are at 192.33, below the scene.
+            command("tp @s 60.5 190 0.5 0 -10")
+            command("gamemode spectator")
+            yield(after(2000))
+            shoot("clouds")
+            check(shots.getValue("clouds").count { it and 0xf8f8f8 == 0xf800f8 } > 5000) { "The clouds are missing" }
+            command("gamemode creative")
+            command("weather rain")
+            command("tick unfreeze")
+            command("tp @s 0.5 200 0.5 0 -20")
+            yield(after(4000))
+            shoot("rain")
+            fun share(color: Int) = shots.getValue("rain").count { p -> listOf(0, 8, 16).all { abs((p shr it and 255) - (color shr it and 255)) < 12 } }
+            println("WORLD rain ${share(0x00ffff)} pixels")
+            check(share(0x00ffff) > 1000) { "The rain is missing" }
+            command("weather clear")
+        } finally { Files.deleteIfExists(pack) }
+        // The pig stands behind the camera and its shadow falls in front of it.
+        command("kill @e[type=!player]")
+        command("fill -8 200 2 8 204 9 air")
+        command("time set 1000")
+        command("item replace entity @s weapon.mainhand with air")
+        command("tp @s 0.5 200 0.5 90 45")
+        yield(after(2500))
+        select("Sunlight")
+        shoot("lit")
+        command("summon ghast 6.5 203 0.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
+        command("tick unfreeze")
+        yield(after(1500))
+        shoot("shaded")
+        val dark = shots.getValue("lit").zip(shots.getValue("shaded").toList()).count { (a, b) -> (a shr 8 and 255) - (b shr 8 and 255) > 24 }
+        println("WORLD shadow from behind covers $dark pixels")
+        check(dark > shots.getValue("lit").size / 200) { "An entity behind the camera casts no shadow" }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.packs() {

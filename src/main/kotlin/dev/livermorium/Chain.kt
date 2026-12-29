@@ -9,6 +9,13 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer
 import com.mojang.renderpearl.api.commands.RenderPass
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor
 import com.mojang.renderpearl.api.device.GpuDevice
+import com.mojang.blaze3d.vertex.VertexFormat
+import com.mojang.blaze3d.pipeline.RenderPipeline
+import net.minecraft.client.renderer.pipeline.variant.BlockRenderPipelineVariant
+import net.minecraft.client.renderer.pipeline.variant.EntityRenderPipelineVariant
+import net.minecraft.client.renderer.pipeline.variant.ItemRenderPipelineVariant
+import net.minecraft.client.renderer.pipeline.variant.ParticleRenderPipelineVariant
+import net.minecraft.client.renderer.pipeline.RenderPipelines
 import com.mojang.renderpearl.api.pipeline.*
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline.CreateInfo
 import com.mojang.renderpearl.api.textures.AddressMode
@@ -107,6 +114,41 @@ private class Buffer(val clear: Boolean, val white: Boolean, var front: Image, v
     override fun close() { front.close(); back.close() }
 }
 
+/** What the game batched this frame, in its own drawing order. */
+internal class FrameDraws {
+    var hand = emptyList<FeatureDraw>()
+    var solid = emptyList<FeatureDraw>()
+    /** Translucent draws on both sides of the translucent terrain. */
+    var before = emptyList<FeatureDraw>()
+    var after = emptyList<FeatureDraw>()
+    /** Clouds, then rain and snow. */
+    var weather = emptyList<FeatureDraw>()
+    /** Objects only the light sees: the player in first person and entities behind the camera. */
+    var unseen = emptyList<FeatureDraw>()
+    /** Improved transparency keeps translucent objects with the game. */
+    var sorted = false
+}
+
+/** Matches LvFeature in glsl.rs. */
+private const val FEATURE_CONSTANTS = 12
+
+private val HELD = setOf(Use.HAND, Use.HAND_BLENDED, Use.HAND_EYES, Use.HAND_GLINT)
+
+/** Values of MC_RENDER_STAGE_* in pipeline.rs. */
+private fun stage(use: Use) = when (use) {
+    Use.ENTITY, Use.ENTITY_BLENDED, Use.EYES, Use.GLINT, Use.SPOT -> 11
+    Use.BLOCK, Use.BLOCK_BLENDED -> 12
+    Use.HAND, Use.HAND_EYES, Use.HAND_GLINT -> 16
+    Use.PARTICLE, Use.PARTICLE_BLENDED -> 19
+    Use.CLOUDS -> 20
+    Use.WEATHER -> 21
+    Use.HAND_BLENDED -> 23
+}
+
+/** Fixed pipeline state the game chose for a batch, combined with a pack program. */
+private data class FeatureShape(val stage: Stage, val format: VertexFormat?, val cull: Boolean, val blend: Optional<BlendFunction>,
+    val depth: DepthStencilState)
+
 /**
  * GPU objects for one prepared plan. Created, used and closed on the render thread.
  * RenderPearl delays destruction until submitted frames finish.
@@ -123,6 +165,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private lateinit var depthPipeline: CompiledRenderPipeline
     private var mergePipeline: CompiledRenderPipeline? = null
     private var backdropPipeline: CompiledRenderPipeline? = null
+    private val featurePipelines = HashMap<FeatureShape, CompiledRenderPipeline>()
     private val skyPipelines = HashMap<SkyShape, CompiledRenderPipeline>()
     private val buffers = HashMap<Int, Buffer>()
     private val depths = ArrayList<Image>()
@@ -162,6 +205,14 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val shadowColors = plan.shadow?.let { shadow -> shadow.pass.targets.associateWith {
         own(Image(device, "lv-shadow-color$it", GpuFormat.RGBA8_UNORM, shadow.size, shadow.size)) } }.orEmpty()
     private val shadowDepth = plan.shadow?.let { own(Image(device, "lv-shadow-depth", GpuFormat.D32_FLOAT, it.size, it.size)) }
+    /** The shadow map before glass and water, which packs compare with the full one to tint light. */
+    private val solidShadow = plan.shadow?.takeIf { "translucent" in plan.casts }?.let {
+        own(Image(device, "lv-solid-shadow", GpuFormat.D32_FLOAT, it.size, it.size)) }
+    private val tags = if (source.features.isEmpty() && source.caster == null) null else own(device.createBuffer(
+        { "Livermorium tags" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, Features.TAGS * 16L))
+    private val readsHandless = plan.passes.plus(source.features.values.map { it.plan }).plus(listOfNotNull(plan.terrain, plan.water))
+        .any { pass -> pass.samplers.any { it.name == "depthtex2" } }
+    private var draws = FrameDraws()
     private val custom = ArrayList<Pair<TexturePlan, Image>>()
     private val noise: Image
     /** Sections drawn into the most recent shadow map. */
@@ -172,11 +223,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (timer.used) name to timer.ms else null
     }
 
-    private val draws = source.terrain != null || source.skyTextured != null
+    private val replaces = source.terrain != null || source.skyTextured != null
     private val dome = if (source.skyBasic == null) null else own(SkyFrame.dome(device))
 
     private val Stage.sky get() = this === source.skyBasic || this === source.skyTextured
     private val Stage.camera get() = this === source.terrain || this === source.water
+    private val featureStages = source.features.values.toSet()
+    private val Stage.feature get() = this in featureStages || this === source.caster
     private val Stage.late get() = plan.name.startsWith("composite") || plan.name == "final"
     private fun <T : AutoCloseable> own(item: T): T = item.also { owned += it }
 
@@ -225,17 +278,102 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             skyPipelines[it] = compile(shape(it)!!, it)
             return shapes.size
         }
+        val batches = common.filter { it !in featurePipelines }
+        batches.firstOrNull()?.let {
+            featurePipelines[it] = compile(it)
+            return batches.size
+        }
         if (!::depthPipeline.isInitialized) {
             depthPipeline = utility("depth", utilities.depth, GpuFormat.R32_FLOAT)
             for (format in formats.values.toSet()) copies[format to false] = utility("copy", utilities.copy, format)
             copies[format to true] = utility("output", utilities.copy, format, ColorTargetState.WRITE_COLOR)
             if (source.skyTextured != null) backdropPipeline = utility("backdrop", utilities.copy, formats.getValue(0),
                 depth = background)
-            if (draws) mergePipeline = utility("merge", utilities.merge, formats.getValue(0),
+            if (replaces) mergePipeline = utility("merge", utilities.merge, formats.getValue(0),
                 samplers = listOf("source", "before", "after"))
         }
         return 0
     }
+
+    /** Everything the game itself declares, so nothing compiles while the player looks around. */
+    private val common by lazy {
+        val pipelines = EntityRenderPipelineVariant.values().map { RenderPipelines.entity(RenderPipelines.EntityParameters(it, null)) } +
+            ItemRenderPipelineVariant.values().map { RenderPipelines.item(RenderPipelines.ItemParameters(it, null)) } +
+            BlockRenderPipelineVariant.values().map { RenderPipelines.block(RenderPipelines.BlockParameters(it, null)) } +
+            ParticleRenderPipelineVariant.values().map { RenderPipelines.particle(RenderPipelines.ParticleParameters(it, null)) } +
+            listOf(true, false).map { RenderPipelines.clouds(RenderPipelines.CloudParameters(it)) }
+        pipelines.flatMapTo(LinkedHashSet()) { pipeline ->
+            listOf(false, true).mapNotNull { Features.classify(pipeline, it) }.distinct().flatMap { use ->
+                listOf(use, use.held()).distinct().flatMap { shapes(it, pipeline).map { (shape) -> shape } } +
+                    listOfNotNull(caster(use, pipeline))
+            }
+        }.toList()
+    }
+
+    /** The draw itself, then the shimmer of enchanted items, which the game folds into the same draw. */
+    private fun shapes(use: Use, pipeline: RenderPipeline): List<Pair<FeatureShape, Boolean>> = buildList {
+        val format = pipeline.getVertexFormatBinding(0)
+        if (format == null && use != Use.CLOUDS) return@buildList
+        val shine = use == Use.GLINT || use == Use.HAND_GLINT
+        // Only where the item itself was drawn, not on the transparent parts of its texture.
+        val shimmer = DepthStencilState(CompareOp.EQUAL, false)
+        source.features[use.plan]?.let { add(FeatureShape(it, format, pipeline.isCull,
+            pipeline.colorTargetStates.firstOrNull()?.blendFunction() ?: Optional.empty(),
+            if (shine) shimmer else pipeline.depthStencilState ?: DepthStencilState(CompareOp.ALWAYS_PASS, false)) to shine) }
+        if (shine || "GLINT" !in pipeline.shaderDefines.flags) return@buildList
+        val held = use in HELD
+        source.features[(if (held) Use.HAND_GLINT else Use.GLINT).plan]?.let {
+            add(FeatureShape(it, format, pipeline.isCull, Optional.of(BlendFunction.GLINT), shimmer) to true) }
+    }
+
+    /** Null for anything that casts no shadow. Decals and shimmer lie on a surface that already does. */
+    private fun caster(use: Use, pipeline: RenderPipeline): FeatureShape? {
+        val stage = source.caster ?: return null
+        val wanted = when (use) {
+            Use.ENTITY, Use.ENTITY_BLENDED -> true
+            Use.BLOCK, Use.BLOCK_BLENDED -> "block" in plan.casts
+            else -> false
+        }
+        if (!wanted || pipeline.depthStencilState?.writeDepth != true) return null
+        return FeatureShape(stage, pipeline.getVertexFormatBinding(0) ?: return null, false, Optional.empty(),
+            DepthStencilState(CompareOp.LESS_THAN, true))
+    }
+
+    private fun compile(shape: FeatureShape): CompiledRenderPipeline {
+        val stage = shape.stage
+        val uniforms = mutableListOf(CreateInfo.Uniform("LvUniforms", 0, UNIFORM_BINDING, UniformType.UNIFORM_BUFFER, null),
+            CreateInfo.Uniform("lvTags", 0, TERRAIN_BINDING, UniformType.TEXEL_BUFFER,
+                if (shape.format == null) GpuFormat.R8_SINT else GpuFormat.RGBA32_SINT),
+            CreateInfo.Uniform("LvTransform", 0, BLOCK_BINDING, UniformType.UNIFORM_BUFFER, null))
+        stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
+        // A part the format lacks reads the position, and lvParts tells the shader to ignore it.
+        fun attribute(location: Int, name: String, format: GpuFormat) =
+            CreateInfo.AttribBinding(0, location, shape.format?.getElement(name)?.offset() ?: 0, format)
+        val attributes = if (shape.format == null) emptyList() else listOf(attribute(0, "Position", GpuFormat.RGB32_FLOAT), attribute(1, "Color", GpuFormat.RGBA8_UNORM),
+            attribute(2, "UV0", GpuFormat.RG32_FLOAT), attribute(3, "UV1", GpuFormat.RG16_SINT), attribute(4, "UV2", GpuFormat.RG16_SINT),
+            attribute(5, "Normal", GpuFormat.RGBA8_SNORM), attribute(6, "Normal", GpuFormat.RGBA8_UINT))
+        return pipeline(stage.plan.name, stage.vertex, stage.fragment) { shaders ->
+            CreateInfo("livermorium/" + stage.plan.name, shaders,
+                listOfNotNull(shape.format?.let { CreateInfo.VertexBuffer(0, it.vertexSize, 0) }), attributes, uniforms, FEATURE_CONSTANTS, shape.depth, PolygonMode.FILL,
+                shape.cull, List(maxOf(1, stage.plan.targets.size)) {
+                    ColorTargetState(blend(stage.plan.blend.getOrNull(it), shape.blend), ColorTargetState.WRITE_ALL)
+                }, PrimitiveTopology.QUADS, layout(stage).subpass(0))
+        }
+    }
+
+    /** True when a pack program draws this kind of object, so the game must not. */
+    fun takes(use: Use): Boolean = when {
+        !Casters.available -> false
+        use == Use.SPOT -> source.caster != null && "entity" in plan.casts
+        // Without the pack's terrain its other buffers stay empty, and it would light these objects wrongly.
+        source.terrain == null -> false
+        draws.sorted && (use == Use.ENTITY_BLENDED || use == Use.BLOCK_BLENDED || use == Use.PARTICLE_BLENDED || use == Use.EYES ||
+            use == Use.WEATHER || use == Use.CLOUDS) -> false
+        else -> use.plan in source.features
+    }
+
+    /** Accept a new frame of recorded draws. They must stay valid until [opaque] returns. */
+    fun record(frame: FrameDraws) { draws = frame }
 
     private fun shape(shape: SkyShape) = if (shape.textured) source.skyTextured else source.skyBasic
 
@@ -269,10 +407,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     private fun layout(stage: Stage): RenderPassLayout {
         val name = "Livermorium " + stage.plan.name
-        if (stage === source.shadow) return RenderPassLayout.simple(name, GpuFormat.RGBA8_UNORM,
+        if (stage === source.shadow || stage === source.caster) return RenderPassLayout.simple(name, GpuFormat.RGBA8_UNORM,
             stage.plan.targets.size, GpuFormat.D32_FLOAT)
         val targets = stage.plan.targets.map { formats.getValue(it) }
-        if (stage.camera || stage.sky) return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray(), GpuFormat.D32_FLOAT)
+        if (stage.camera || stage.sky || stage.feature) return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray(), GpuFormat.D32_FLOAT)
         if (targets.isEmpty()) return RenderPassLayout.simple(name, format, 1)
         return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray())
     }
@@ -308,13 +446,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     terrain -> DepthStencilState(CompareOp.LESS_THAN, true)
                     else -> null
                 }, PolygonMode.FILL, stage.camera,
-                List(maxOf(1, stage.plan.targets.size)) { ColorTargetState(blend(stage.plan.blend.getOrNull(it), sky), mask) },
+                List(maxOf(1, stage.plan.targets.size)) { ColorTargetState(blend(stage.plan.blend.getOrNull(it), Optional.ofNullable(sky?.blend)), mask) },
                 sky?.topology ?: PrimitiveTopology.TRIANGLES, layout.subpass(0))
         }
     }
 
-    private fun blend(factors: String?, sky: SkyShape?): Optional<BlendFunction> {
-        if (factors == "GAME") return Optional.ofNullable(sky?.blend)
+    private fun blend(factors: String?, game: Optional<BlendFunction>): Optional<BlendFunction> {
+        if (factors == "GAME") return game
         if (factors.isNullOrEmpty()) return Optional.empty()
         val (color, destination, alpha, last) = factors.split(' ').map { BlendFactor.valueOf(it) }
         return Optional.of(BlendFunction(color, destination, alpha, last))
@@ -325,7 +463,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         releaseTargets()
         // The renderer does not round a level up to one pixel, so stop at the shorter side.
         val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
-        repeat(2) { depths += Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
+        repeat(if (readsHandless) 3 else 2) { depths += Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
             fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index), w, h,
                 if (buffer.index in mipmapped) levels else 1)
@@ -334,7 +472,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             // OptiFine clears the second buffer to white and the others to black.
             buffers[buffer.index] = Buffer(buffer.clear, buffer.index == 1, front, back)
         }
-        if (draws) snapshot = Image(device, "lv-snapshot", format, w, h)
+        if (replaces) snapshot = Image(device, "lv-snapshot", format, w, h)
         width = w
         height = h
         // The next capture resets camera history and clears both sides of every buffer.
@@ -442,16 +580,18 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     val index = name.drop(8).toInt()
                     val buffer = buffers.getValue(index)
                     // Geometry draws into the current image, which cannot be read at the same time.
-                    val attached = (stage.camera || stage.sky) && index in stage.plan.targets
+                    val attached = (stage.camera || stage.sky || stage.feature) && index in stage.plan.targets
                     pass.setUniform(name, (if (attached) buffer.back else buffer.front).view, linear)
                 }
                 name == "depthtex0" -> pass.setUniform(name, depths[phase].view, nearest)
                 name == "depthtex1" -> pass.setUniform(name, depths[0].view, nearest)
+                name == "depthtex2" -> pass.setUniform(name, depths[2].view, nearest)
+                name == "shadowtex1" && solidShadow != null -> pass.setUniform(name, solidShadow.view, nearest)
                 name.startsWith("shadowtex") -> pass.setUniform(name, (shadowDepth ?: white).view, nearest)
                 name.startsWith("shadowcolor") ->
                     pass.setUniform(name, (shadowColors[name.drop(11).toInt()] ?: white).view, linear)
                 name == "noisetex" -> pass.setUniform(name, noise.view, repeat)
-                name == "atlas" && stage.sky -> atlas.let { pass.setUniform(name, it?.first ?: white.view, it?.second ?: nearest) }
+                name == "atlas" && (stage.sky || stage.feature) -> atlas.let { pass.setUniform(name, it?.first ?: white.view, it?.second ?: nearest) }
                 name == "atlas" -> pass.setUniform(name, Minecraft.getInstance().textureManager
                     .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), if (stage.camera) terrainSampler else nearest)
                 name == "lightmap" -> pass.setUniform(name, Minecraft.getInstance().gameRenderer.levelLightmap(), linear)
@@ -474,16 +614,115 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun shadow(stage: Stage) = timed(stage) {
-        val terrain = if (Casters.available) Casters.collect(state.shadowView, source.plan.shadow!!.distance,
-            state.block, state.offset) else null
-        casters = terrain?.count ?: 0
-        val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
-        stage.plan.targets.forEach { descriptor.withAttachment(shadowColors.getValue(it).view, Vector4f(1f)) }
-        descriptor.withAttachment(shadowDepth!!.view, 1f)
-        device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
-            if (terrain == null) return@use
-            geometry(pass, stage)
-            terrain.draw(pass)
+        fun collect(layers: List<ChunkSectionLayer>) = if (!Casters.available) null else
+            Casters.collect(layers, state.shadowView, source.plan.shadow!!.distance, state.block, state.offset)
+        fun pass(clear: Boolean, body: (RenderPass) -> Unit) {
+            val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
+            for (target in stage.plan.targets) shadowColors.getValue(target).view.let {
+                if (clear) descriptor.withAttachment(it, Vector4f(1f)) else descriptor.withAttachment(it)
+            }
+            shadowDepth!!.view.let { if (clear) descriptor.withAttachment(it, 1f) else descriptor.withAttachment(it) }
+            device.createCommandEncoder().createRenderPass(descriptor.build()).use(body)
+        }
+        val solid = collect(Casters.opaque)
+        val clear = if (solidShadow == null) null else collect(Casters.translucent)
+        casters = solid?.count ?: 0
+        // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
+        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before).filter {
+            "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
+        val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
+        // Growing the shared indices or compiling is not possible inside a pass.
+        prepare(shapes)
+        pass(true) {
+            if (solid != null) {
+                geometry(it, stage)
+                solid.draw(it)
+            }
+            features(it, shapes)
+        }
+        if (solidShadow != null) {
+            device.createCommandEncoder().copyTextureToTexture(shadowDepth!!.texture, solidShadow.texture, 0, 0, 0, 0, 0,
+                solidShadow.width, solidShadow.height)
+            if (clear != null) pass(false) {
+                geometry(it, stage)
+                clear.draw(it)
+            }
+        }
+    }
+
+    /** A recorded draw with the pipeline state it needs. */
+    private class Batch(val shape: FeatureShape, val draw: FeatureDraw, val shine: Boolean)
+
+    private fun batches(draws: List<FeatureDraw>) = draws.filter { it.use != Use.SPOT }.flatMap { draw ->
+        shapes(draw.use, draw.pipeline).map { (shape, shine) -> Batch(shape, draw, shine) } }
+
+    private fun prepare(batches: List<Batch>) {
+        for (batch in batches) if (batch.shape !in featurePipelines) featurePipelines[batch.shape] = compile(batch.shape)
+        batches.filter { it.draw.indices == null }.maxOfOrNull { it.draw.count }?.let {
+            RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).getBuffer(it)
+        }
+    }
+
+    /** Draw batches inside an open pass whose attachments fit their stages. */
+    private fun features(pass: RenderPass, batches: List<Batch>) {
+        val shared = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
+        var last: FeatureShape? = null
+        MemoryStack.stackPush().use { stack ->
+            val strength = Minecraft.getInstance().options.glintStrength().get().toFloat()
+            val constants = stack.malloc(FEATURE_CONSTANTS)
+            for (batch in batches) {
+                val draw = batch.draw
+                val texture = if (batch.shine) draw.glint ?: draw.texture else draw.texture
+                if (batch.shape != last || draw.cells != null) {
+                    pass.setPipeline(featurePipelines.getValue(batch.shape))
+                    bind(pass, batch.shape.stage, texture)
+                    pass.setUniform("lvTags", draw.cells ?: tags!!.slice())
+                    last = batch.shape
+                } else if (batch.shape.stage.plan.samplers.any { it.name == "atlas" })
+                    pass.setUniform("atlas", texture?.first ?: white.view, texture?.second ?: nearest)
+                pass.setUniform("LvTransform", draw.transforms)
+                constants.putInt(0, parts(batch)).putInt(4, stage(draw.use)).putFloat(8, if (batch.shine) strength else -1f)
+                pass.pushConstants(constants)
+                if (draw.vertices != null) pass.setVertexBuffer(0, draw.vertices)
+                if (draw.indices == null) pass.setIndexBuffer(shared.buffer, shared.type()) else pass.setIndexBuffer(draw.indices, draw.type)
+                pass.drawIndexed(draw.count, 1, draw.first, draw.base, 0)
+            }
+        }
+    }
+
+    /** Bits of lvParts in feature.glsl. */
+    private fun parts(batch: Batch): Int {
+        val flags = batch.draw.pipeline.shaderDefines.flags
+        val format = batch.shape.format ?: return 0
+        var parts = 0
+        if (format.contains("UV0")) parts = parts or 1
+        if (format.contains("Color")) parts = parts or 2
+        if (format.contains("UV1") && "NO_OVERLAY" !in flags && !batch.shine) parts = parts or 4
+        if (format.contains("UV2") && "EMISSIVE" !in flags) parts = parts or 8
+        if (format.contains("Normal")) parts = parts or 16
+        if (batch.shine || "APPLY_TEXTURE_MATRIX" in flags) parts = parts or 32
+        return parts
+    }
+
+    /** Draw objects into the pack's buffers in the game's order, tested against the game's depth. */
+    private fun objects(list: List<FeatureDraw>, main: RenderTarget) {
+        val batches = batches(list)
+        if (batches.isEmpty()) return
+        prepare(batches)
+        var first = 0
+        while (first < batches.size) {
+            val stage = batches[first].shape.stage
+            var end = first + 1
+            while (end < batches.size && batches[end].shape.stage === stage) end++
+            val group = batches.subList(first, end)
+            timed(stage) {
+                stage.plan.mipmaps.forEach(::mipmaps)
+                val descriptor = RenderPassDescriptor.builder({ "Livermorium " + stage.plan.name }, layout(stage))
+                stage.plan.targets.forEach { descriptor.withAttachment(buffers.getValue(it).front.levels[0]) }
+                descriptor.withAttachment(main.depthTextureView!!)
+                device.createCommandEncoder().createRenderPass(descriptor.build()).use { features(it, group) }
+            }
+            first = end
         }
     }
 
@@ -576,6 +815,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     fun begin(main: RenderTarget, strength: Float) = phases[0].measure {
         if (Client.timing) passes.values.forEach { it.used = false }
         chunks = null
+        tags?.let {
+            val data = MemoryUtil.memAlloc(Features.TAGS * 16)
+            try {
+                data.asIntBuffer().put(Features.table)
+                device.createCommandEncoder().writeToBuffer(it.slice(), data)
+            } finally { MemoryUtil.memFree(data) }
+        }
         resize(main.width, main.height)
         val jump = state.capture(main.width, main.height, strength)
         val block = state.pack(plan.id)
@@ -600,17 +846,26 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             sky = null
             replaced = visible != null || background != null
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/load") { load(main) }
-            visible?.let { terrain(source.terrain!!, main, it, listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)) }
+            visible?.let { terrain(source.terrain!!, main, it, Casters.opaque) }
+            val objects = if (visible != null) draws else FrameDraws()
+            objects(objects.solid, main)
+            if (readsHandless) timed("lv/world depth") { copyDepth(main, 2) }
+            val (blended, held) = objects.hand.partition { it.use == Use.HAND_BLENDED }
+            objects(held, main)
             // After terrain, so hidden parts of an expensive sky are never shaded.
             background?.let { sky(it, main) }
             timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
-            if (visible != null && source.water != null) terrain(source.water, main, visible, listOf(ChunkSectionLayer.TRANSLUCENT))
+            if (!objects.sorted) objects(objects.before, main)
+            if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
+            if (!objects.sorted) objects(objects.after + objects.weather, main)
+            objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
             if (replaced) timed("lv/snapshot") {
                 device.createCommandEncoder().copyTextureToTexture(main.colorTexture!!, snapshot!!.texture, 0, 0, 0, 0, 0, width, height)
             }
         }
+        draws = FrameDraws()
         inFrame = true
     }
 
@@ -663,6 +918,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         passes.values.forEach { it.close() }
         pipelines.values.forEach { it.close() }
         skyPipelines.values.forEach { it.close() }
+        featurePipelines.values.forEach { it.close() }
         backdropPipeline?.close()
         copies.values.forEach { it.close() }
         if (::depthPipeline.isInitialized) depthPipeline.close()

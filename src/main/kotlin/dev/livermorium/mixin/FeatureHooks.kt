@@ -1,0 +1,216 @@
+package dev.livermorium.mixin
+
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation
+import com.mojang.blaze3d.pipeline.PipelineCache
+import com.mojang.blaze3d.pipeline.RenderPipeline
+import com.mojang.blaze3d.vertex.BufferBuilder
+import com.mojang.blaze3d.vertex.PoseStack
+import com.mojang.renderpearl.api.commands.CommandEncoder
+import com.mojang.renderpearl.api.commands.RenderPass
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
+import com.mojang.renderpearl.api.pipeline.RenderPassLayout
+import com.mojang.renderpearl.api.textures.GpuTextureView
+import dev.livermorium.Features
+import dev.livermorium.Tagged
+import dev.livermorium.WorldEffects
+import net.minecraft.client.Camera
+import net.minecraft.client.DeltaTracker
+import net.minecraft.client.renderer.GameRenderer
+import net.minecraft.client.renderer.culling.Frustum
+import net.minecraft.client.renderer.extract.LevelExtractor
+import net.minecraft.client.renderer.state.level.LevelRenderState
+import net.minecraft.world.entity.Entity
+import net.minecraft.client.renderer.StagedVertexBuffer
+import net.minecraft.client.renderer.SubmitNodeCollector
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher
+import net.minecraft.client.renderer.entity.state.EntityRenderState
+import net.minecraft.client.renderer.feature.BlockModelFeatureRenderer
+import net.minecraft.client.renderer.feature.CustomFeatureRenderer
+import net.minecraft.client.renderer.feature.FeatureFrameContext
+import net.minecraft.client.renderer.feature.ItemFeatureRenderer
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer
+import net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer
+import net.minecraft.client.renderer.rendertype.PreparedRenderType
+import net.minecraft.client.renderer.rendertype.RenderType
+import net.minecraft.client.renderer.state.level.CameraRenderState
+import net.minecraft.client.renderer.state.level.PlayerRenderState
+import net.minecraft.world.level.block.state.BlockState
+import org.lwjgl.system.MemoryUtil
+import org.spongepowered.asm.mixin.Mixin
+import org.spongepowered.asm.mixin.Unique
+import org.spongepowered.asm.mixin.gen.Accessor
+import org.spongepowered.asm.mixin.gen.Invoker
+import org.spongepowered.asm.mixin.injection.At
+import org.spongepowered.asm.mixin.injection.Inject
+import org.spongepowered.asm.mixin.injection.ModifyArg
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
+import java.util.function.Supplier
+
+/** Every submitted object holds a copy of its pose, so the copy remembers which object it was. */
+@Mixin(PoseStack.Pose::class)
+abstract class PoseHooks : Tagged {
+    @Unique
+    private var livermoriumObject = 0
+
+    override var livermoriumTag: Int
+        get() = livermoriumObject
+        set(value) { livermoriumObject = value }
+
+    @Inject(method = ["copy"], at = [At("RETURN")])
+    private fun copied(ci: CallbackInfoReturnable<PoseStack.Pose>) = Features.copied(ci.returnValue)
+}
+
+@Mixin(EntityRenderDispatcher::class)
+abstract class EntityHooks {
+    @Inject(method = ["submit"], at = [At("HEAD")])
+    private fun begin(state: EntityRenderState, camera: CameraRenderState, x: Double, y: Double, z: Double, poses: PoseStack,
+        output: SubmitNodeCollector, ci: CallbackInfo) = WorldEffects.submitting(state)
+
+    @Inject(method = ["submit"], at = [At("RETURN")])
+    private fun end(state: EntityRenderState, camera: CameraRenderState, x: Double, y: Double, z: Double, poses: PoseStack,
+        output: SubmitNodeCollector, ci: CallbackInfo) = Features.done()
+}
+
+/** Entities outside the view can still cast a shadow into it. */
+@Mixin(LevelExtractor::class)
+abstract class ExtractHooks {
+    @Inject(method = ["extractVisibleEntities"], at = [At("HEAD")])
+    private fun begin(camera: Camera, frustum: Frustum, delta: DeltaTracker, output: LevelRenderState, ci: CallbackInfo) =
+        WorldEffects.extracting()
+
+    @WrapOperation(method = ["extractVisibleEntities"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/extract/LevelExtractor;isEntityVisible(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDDFJ)Z")])
+    private fun hidden(extractor: LevelExtractor, entity: Entity, frustum: Frustum, x: Double, y: Double, z: Double, partial: Float,
+        fade: Long, original: Operation<Boolean>): Boolean {
+        val visible = original.call(extractor, entity, frustum, x, y, z, partial, fade)
+        if (!visible) WorldEffects.unseen(entity, partial, x, y, z)
+        return visible
+    }
+
+    @Inject(method = ["extractVisibleEntities"], at = [At("RETURN")])
+    private fun end(camera: Camera, frustum: Frustum, delta: DeltaTracker, output: LevelRenderState, ci: CallbackInfo) =
+        WorldEffects.extracted(delta.getGameTimeDeltaPartialTick(true))
+}
+
+@Mixin(BlockEntityRenderState::class)
+interface BlockEntityAccess {
+    @Accessor("blockState") fun livermoriumBlock(): BlockState
+}
+
+@Mixin(BlockEntityRenderDispatcher::class)
+abstract class BlockEntityHooks {
+    @Inject(method = ["submit"], at = [At("HEAD")])
+    private fun begin(state: BlockEntityRenderState, poses: PoseStack, output: SubmitNodeCollector, camera: CameraRenderState,
+        ci: CallbackInfo) = Features.block((state as BlockEntityAccess).livermoriumBlock())
+
+    @Inject(method = ["submit"], at = [At("RETURN")])
+    private fun end(state: BlockEntityRenderState, poses: PoseStack, output: SubmitNodeCollector, camera: CameraRenderState,
+        ci: CallbackInfo) = Features.done()
+}
+
+@Mixin(ModelFeatureRenderer::class)
+abstract class ModelHooks {
+    @Inject(method = ["prepareModel"], at = [At("HEAD")])
+    private fun begin(submit: ModelFeatureRenderer.Submit<*>, ci: CallbackInfo) = Features.building(submit.pose())
+}
+
+@Mixin(ItemFeatureRenderer::class)
+abstract class ItemHooks {
+    @Inject(method = ["prepareSubmit"], at = [At("HEAD")])
+    private fun begin(submit: ItemFeatureRenderer.Submit, ci: CallbackInfo) = Features.building(submit.pose())
+}
+
+@Mixin(BlockModelFeatureRenderer::class)
+abstract class BlockModelHooks {
+    @WrapOperation(method = ["buildGroup"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/feature/BlockModelFeatureRenderer\$Submit;renderType()Lnet/minecraft/client/renderer/rendertype/RenderType;")])
+    private fun begin(submit: BlockModelFeatureRenderer.Submit, original: Operation<RenderType>): RenderType {
+        Features.building(submit.pose())
+        return original.call(submit)
+    }
+}
+
+@Mixin(CustomFeatureRenderer::class)
+abstract class CustomHooks {
+    @WrapOperation(method = ["buildGroup"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/feature/CustomFeatureRenderer\$Submit;renderType()Lnet/minecraft/client/renderer/rendertype/RenderType;")])
+    private fun begin(submit: CustomFeatureRenderer.Submit, original: Operation<RenderType>): RenderType {
+        Features.building(submit.pose())
+        return original.call(submit)
+    }
+}
+
+@Mixin(RenderTypeFeatureRenderer::class)
+abstract class BatchHooks {
+    @Inject(method = ["prepareGroup"], at = [At("HEAD")])
+    private fun begin(context: FeatureFrameContext, submits: List<*>, ordered: Boolean, ci: CallbackInfo) = Features.building(null)
+
+    @Inject(method = ["prepareGroup"], at = [At("RETURN")])
+    private fun end(context: FeatureFrameContext, submits: List<*>, ordered: Boolean, ci: CallbackInfo) = Features.building(null)
+}
+
+@Mixin(targets = ["net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer\$Group"])
+abstract class GroupHooks {
+    @ModifyExpressionValue(method = ["getOrAddDraw"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/rendertype/RenderType;prepare()Lnet/minecraft/client/renderer/rendertype/PreparedRenderType;")])
+    private fun prepared(type: PreparedRenderType) = type.also(Features::prepared)
+}
+
+@Mixin(PreparedRenderType::class)
+abstract class DrawHooks {
+    @Inject(method = ["draw"], at = [At("HEAD")])
+    private fun begin(info: StagedVertexBuffer.ExecuteInfo, pass: RenderPass, pipeline: RenderPipeline, ci: CallbackInfo) {
+        @Suppress("CAST_NEVER_SUCCEEDS")
+        Features.drawing(this as PreparedRenderType)
+    }
+
+    @Inject(method = ["draw"], at = [At("RETURN")])
+    private fun end(info: StagedVertexBuffer.ExecuteInfo, pass: RenderPass, pipeline: RenderPipeline, ci: CallbackInfo) =
+        Features.drawing(null)
+}
+
+/** Compiled pipelines do not say what they were made from. The game looks each one up right before it binds it. */
+@Mixin(PipelineCache::class)
+abstract class PipelineHooks {
+    @Inject(method = ["get(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout\$Subpass;)Lcom/mojang/renderpearl/api/pipeline/CompiledRenderPipeline;"],
+        at = [At("HEAD")])
+    private fun found(pipeline: RenderPipeline, subpass: RenderPassLayout.Subpass, ci: CallbackInfoReturnable<CompiledRenderPipeline>) =
+        Features.compiled(pipeline)
+}
+
+/** The last byte of a packed normal is padding. */
+@Mixin(BufferBuilder::class)
+abstract class NormalHooks {
+    @ModifyArg(method = ["setNormal(FFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;", "addVertex(FFFIFFIIFFF)V"], index = 0,
+        at = [At("INVOKE", target = "Lcom/mojang/blaze3d/vertex/BufferBuilder;putNormals(JFFF)V")])
+    private fun tag(address: Long): Long {
+        MemoryUtil.memPutByte(address + 3, Features.current.toByte())
+        return address
+    }
+}
+
+@Mixin(GameRenderer::class)
+interface HandAccess {
+    @Invoker("renderItemInHand")
+    fun livermoriumHand(camera: CameraRenderState, player: PlayerRenderState, depth: GpuTextureView)
+}
+
+/** A pack draws the hand together with the world. The game's own hand comes after every pack pass. */
+@Mixin(GameRenderer::class)
+abstract class HandHooks {
+    @WrapOperation(method = ["renderItemInHand"], at = [At("INVOKE", target =
+        "Lcom/mojang/renderpearl/api/commands/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;Lcom/mojang/renderpearl/api/textures/GpuTextureView;[Lcom/mojang/renderpearl/api/textures/GpuTextureView;)Lcom/mojang/renderpearl/api/commands/RenderPass;")])
+    private fun pass(encoder: CommandEncoder, label: Supplier<String>, layout: RenderPassLayout, color: GpuTextureView,
+        more: Array<GpuTextureView>, original: Operation<RenderPass>): RenderPass =
+        WorldEffects.handPass { original.call(encoder, label, layout, color, more) }
+
+    @Inject(method = ["renderItemInHand"], at = [At("HEAD")], cancellable = true)
+    private fun skip(camera: CameraRenderState, player: PlayerRenderState, depth: GpuTextureView, ci: CallbackInfo) {
+        if (WorldEffects.handDone) ci.cancel()
+    }
+}

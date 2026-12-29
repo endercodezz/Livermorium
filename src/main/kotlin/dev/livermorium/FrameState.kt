@@ -17,6 +17,9 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sqrt
 
+/** MC_HAND_DEPTH in pipeline.rs. */
+private const val HAND_DEPTH = 0.125f
+
 /** Camera, sky and history values for one plan. Render thread only. */
 internal class FrameState(private val rotation: Float, private val shadowDistance: Float,
     private val itemIds: Map<Item, Int>?) {
@@ -44,6 +47,9 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     val shadowProjection: Matrix4f = Matrix4f().ortho(-shadowDistance, shadowDistance, -shadowDistance, shadowDistance, 0.05f, 256f)
     /** Terms that turn reversed-Z depth back into a view distance, then the near and far planes. */
     val depth = floatArrayOf(0f, 0.05f, 0.05f, 256f)
+    /** View bobbing and nausea, which the game folds into the projection. */
+    private val bobbing = Matrix4f()
+    private val handProjection = Matrix4f()
     val block = IntArray(3)
     val offset = FloatArray(3)
 
@@ -87,11 +93,17 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         if (camera.initialized) {
             val pure = camera.projectionMatrix
             WorldEffects.levelProjection?.let { modelView.set(pure).invert().mul(it) }
+            bobbing.set(modelView)
             modelView.mul(camera.viewRotationMatrix)
             depth[0] = pure.m22()
             depth[1] = pure.m32()
             projection.set(pure)
             projection.m22(-(far + near) / (far - near)).m32(-2 * far * near / (far - near))
+            // Packs find the hand by its depth, which OptiFine squeezes toward the camera.
+            val window = game.windowRenderState
+            handProjection.setPerspective(Math.toRadians(camera.hudFov.toDouble()).toFloat(),
+                window.width.toFloat() / maxOf(window.height, 1), near, far)
+            handProjection.m22(projection.m22() * HAND_DEPTH).m32(projection.m32() * HAND_DEPTH)
         }
         depth[2] = near
         depth[3] = far
@@ -131,7 +143,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         val light = LightLayer.entries.associateWith { level?.getBrightness(it, camera.blockPos)?.times(16f) ?: 0f }
         val eyeNow = floatArrayOf(light.getValue(LightLayer.BLOCK), light.getValue(LightLayer.SKY))
         for (i in 0..1) eye[i] = if (jump) eyeNow[i] else eyeNow[i] + (eye[i] - eyeNow[i]) * exp(-elapsed / 3)
-        val biome = level?.getBiome(camera.blockPos)?.unwrapKey()?.orElse(null)?.identifier()?.path.orEmpty()
+        val climate = level?.getBiome(camera.blockPos)
+        val biome = climate?.unwrapKey()?.orElse(null)?.identifier()?.path.orEmpty()
 
         put("viewWidth", width.toFloat())
         put("viewHeight", height.toFloat())
@@ -167,6 +180,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         put("cloudHeight", state.cloudHeight)
         put("bedrockLevel", (level?.minY ?: 0).toFloat())
         put("biome", biomeHash(biome))
+        // None, rain, snow.
+        put("biome_precipitation", climate?.value()?.getPrecipitationAt(camera.blockPos, level.seaLevel)?.ordinal?.toFloat() ?: 0f)
         val fog = camera.fogData.color
         put("fogColor", fog.x, fog.y, fog.z)
         val fluid = camera.fogType != FogType.ATMOSPHERIC && camera.fogType != FogType.NONE
@@ -223,6 +238,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         put("heldItemId", held(main))
         put("heldItemId2", held(off))
         put("lvDepthTerms", *depth)
+        put("lvBobbing", bobbing)
+        put("lvHandProjection", handProjection)
 
         lastModelView.set(modelView)
         lastProjection.set(projection)

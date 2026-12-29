@@ -3,6 +3,7 @@ package dev.livermorium
 import com.google.gson.Gson
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
+import net.minecraft.world.entity.EntityType
 import net.minecraft.world.item.Item
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.state.BlockState
@@ -22,12 +23,15 @@ internal class PassPlan(val name: String, val vertex: String, val fragment: Stri
     val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>,
     val blend: List<String>)
 internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float)
+/** One program and the kinds of [Use] it draws. */
+internal class FeaturePlan(val uses: List<String>, val pass: PassPlan)
 internal class BlockPlan(val id: Int, val name: String, val states: List<String>)
 internal class ItemPlan(val id: Int, val name: String)
 internal class BufferPlan(val index: Int, val format: String, val clear: Boolean)
 internal class TexturePlan(val resource: String, val prefix: String, val path: String)
 internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val terrain: PassPlan?, val water: PassPlan?,
-    val skyBasic: PassPlan?, val skyTextured: PassPlan?, val hidden: List<String>,
+    val skyBasic: PassPlan?, val skyTextured: PassPlan?, val features: List<FeaturePlan>, val caster: PassPlan?,
+    val casts: List<String>, val entities: List<ItemPlan>, val hidden: List<String>,
     val blocks: List<BlockPlan>, val items: List<ItemPlan>?, val passes: List<PassPlan>,
     val buffers: List<BufferPlan>, val textures: List<TexturePlan>, val noise: Int, val sunRotation: Float,
     val notes: List<String>)
@@ -36,7 +40,7 @@ internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: By
 
 /** A plan with validated SPIR-V. Owns the native uniform layout until [close]. */
 internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?,
-    val skyBasic: Stage?, val skyTextured: Stage?, val passes: List<Stage>,
+    val skyBasic: Stage?, val skyTextured: Stage?, val features: Map<String, Stage>, val caster: Stage?, val passes: List<Stage>,
     val images: Map<TexturePlan, ByteArray>, val notes: List<String>) : AutoCloseable {
     /** Whether the pack draws this sky. The End has no untextured part. */
     fun draws(sky: SkyFrame) = skyTextured != null && (sky.end || skyBasic != null)
@@ -54,6 +58,16 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?,
             ids
         }
     }
+    val entityIds by lazy {
+        val ids = HashMap<EntityType<*>, Int>()
+        for (entry in plan.entities) {
+            val name = Identifier.tryParse(entry.name) ?: continue
+            BuiltInRegistries.ENTITY_TYPE.getOptional(name).ifPresent { ids.putIfAbsent(it, entry.id) }
+        }
+        ids
+    }
+    /** Packs may give the player's own model an id of its own. */
+    val playerId by lazy { plan.entities.firstOrNull { it.name.removePrefix("minecraft:") == "current_player" }?.id }
     val names get() = listOfNotNull(shadow).plus(passes).map { it.plan.name }
     override fun close() = Native.release(plan.id)
 }
@@ -112,7 +126,8 @@ internal fun prepare(request: String): Prepared {
     val plan = Gson().fromJson(text, Plan::class.java)
     try {
         val tasks = ForkJoinPool.commonPool().invokeAll(
-            listOf(plan.shadow?.pass, plan.terrain, plan.water, plan.skyBasic, plan.skyTextured).map { Callable { it?.let { pass -> stage(pass, true) } } } +
+            (listOf(plan.shadow?.pass, plan.terrain, plan.water, plan.skyBasic, plan.skyTextured, plan.caster) +
+                plan.features.map { it.pass }).map { Callable { it?.let { pass -> stage(pass, true) } } } +
                 plan.passes.map { Callable { stage(it, false) } })
         fun result(index: Int) =
             try { tasks[index].get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
@@ -127,9 +142,14 @@ internal fun prepare(request: String): Prepared {
         val water = optional(2, plan.water?.name)?.takeIf { terrain != null }
         val skyBasic = optional(3, plan.skyBasic?.name)
         val skyTextured = optional(4, plan.skyTextured?.name)
+        val caster = optional(5, "shadows of entities")?.takeIf { shadow != null }
+        val features = HashMap<String, Stage>()
+        plan.features.forEachIndexed { i, feature ->
+            optional(6 + i, feature.pass.name)?.let { stage -> feature.uses.forEach { features[it] = stage } }
+        }
         val source = request.substringBefore('\u001f').removePrefix("zip:")
-        return Prepared(plan, shadow, terrain, water, skyBasic, skyTextured,
-            List(plan.passes.size) { checkNotNull(result(it + 5)) },
+        return Prepared(plan, shadow, terrain, water, skyBasic, skyTextured, features, caster,
+            List(plan.passes.size) { checkNotNull(result(it + 6 + plan.features.size)) },
             plan.textures.associateWith { image(Native.asset(source, it.path)) }, notes)
     } catch (e: Throwable) {
         Native.release(plan.id)

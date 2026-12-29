@@ -35,11 +35,14 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 ### Match Iris in the image
 
 - [x] M: Draw the sky, sun, moon and stars with `gbuffers_skybasic` and `gbuffers_skytextured`. Hide the game's clouds when a pack replaces them, which were the bright band at the horizon in BSL.
-- [ ] M: Draw entities and block entities with pack programs. Fill `entityId` and `blockEntityId`.
-- [ ] M: Draw the hand and held items with `gbuffers_hand`. A held torch looks dull at night today.
-- [ ] M: Draw particles, weather and clouds with pack programs.
-- [ ] M: Cast shadows from entities and the player.
-- [ ] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
+- [x] M: Draw entities and block entities with pack programs. Fill `entityId` and `blockEntityId`.
+- [x] M: Draw the hand and held items with `gbuffers_hand`.
+- [x] M: Draw particles, weather and clouds with pack programs.
+- [x] M: Cast shadows from entities and the player.
+- [x] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
+- [ ] S: Cast shadows from chests and other block entities outside the view.
+- [ ] S: Draw held maps, block breaking, lightning and beacon beams with pack programs.
+- [ ] M: Give packs translucent objects, weather and clouds while improved transparency is on.
 - [x] S: Fade new chunks in, as the game and Iris do.
 - [x] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
 - [x] S ★: Fill `relativeEyePosition` and `velocity` for third-person lighting and camera motion.
@@ -176,6 +179,13 @@ Latency and frame generation:
 - [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
 - [ ] M: Multi Frame Generation on RTX 50.
 - [ ] S: Show rendered FPS, displayed FPS and latency separately, so generated frames never hide a slow game.
+
+Very heavy packs at a comfortable frame rate. This is a main direction for the mod: run shaders that are too slow on their own, and let upscaling and frame generation make up the difference.
+
+- [ ] M: Pick two or three of the heaviest packs as targets and record their frame rate without help. Some need [compute programs](#run-more-packs) first.
+- [ ] M: Draw the pack below screen resolution and upscale it, to raise the real frame rate first. Input lag follows real frames, so frame generation alone would look smooth but feel slow.
+- [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
+- [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 
 Ray-traced light. The first steps are in [performance and hardware](#performance-and-hardware):
 

@@ -7,7 +7,18 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.SkyRenderer
+import net.minecraft.client.renderer.SubmitNodeStorage
+import net.minecraft.client.renderer.entity.state.AvatarRenderState
+import net.minecraft.client.renderer.entity.state.EntityRenderState
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
+import net.minecraft.client.renderer.state.level.CameraRenderState
+import net.minecraft.world.entity.Entity
+import com.mojang.blaze3d.vertex.PoseStack
+import com.mojang.renderpearl.api.commands.RenderPass
+import dev.livermorium.mixin.HandAccess
+import dev.livermorium.mixin.LevelAccess
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import net.minecraft.client.renderer.state.level.SkyRenderState
@@ -17,6 +28,12 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Entities behind the camera are read every frame, so a crowded farm must not stall it. */
+private const val MAX_UNSEEN = 256
+
+/** Objects that can cast a shadow even when the pack has no program for their image. */
+private val SOLID = setOf(Use.ENTITY, Use.ENTITY_BLENDED, Use.BLOCK, Use.BLOCK_BLENDED)
 
 /** Owns the selected effect and decides when its passes run inside the game's frame. */
 object WorldEffects {
@@ -54,6 +71,106 @@ object WorldEffects {
 
     /** Projection of the level being drawn, including view bobbing and nausea. */
     internal var levelProjection: Matrix4f? = null
+
+    private var draws = FrameDraws()
+    private var frame: FeatureRenderDispatcher.PreparedFrame? = null
+    /** States of objects outside the view that may still cast a shadow into it, and the player last. */
+    private val unseen = ArrayList<EntityRenderState>()
+    private val storage = SubmitNodeStorage()
+    /** Set while the game's hand code runs early, to collect the hand for the pack. */
+    private var hand: Recorder? = null
+    private var handTaken = false
+    /** The pack has already drawn the hand of this frame. */
+    val handDone get() = running && handTaken && hand == null
+
+    private fun casts(what: String) = running && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
+
+    /** Offered each entity the game leaves out of the main image, while it reads the world for the next frame. */
+    fun unseen(entity: Entity, partial: Float, x: Double, y: Double, z: Double) {
+        if (!casts("entity") || entity === Minecraft.getInstance().player || !entity.shouldRender(x, y, z)) return
+        val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
+        if (entity.distanceToSqr(x, y, z) > reach * reach || unseen.size >= MAX_UNSEEN) return
+        unseen += Minecraft.getInstance().levelRenderer.entityRenderDispatcher().extractEntity(entity, partial)
+    }
+
+    /** The game does not extract the player it looks through. */
+    fun extracted(partial: Float) {
+        val mc = Minecraft.getInstance()
+        val player = mc.player ?: return
+        if (!casts("player") || player.isSpectator) return
+        val shown = mc.gameRenderer.mainCamera().let { it.isDetached || it.entity() !== player || player.isSleeping }
+        if (!shown || !casts("entity")) unseen += mc.levelRenderer.entityRenderDispatcher().extractEntity(player, partial)
+    }
+
+    fun extracting() = unseen.clear()
+
+    fun submitting(state: EntityRenderState) = Features.entity(state.entityType,
+        state is AvatarRenderState && state.id == Minecraft.getInstance().player?.id)
+
+    /** Before the game batches the world: collect the hand and what only the light sees. */
+    fun collect(renderer: GameRenderer) {
+        draws = FrameDraws()
+        frame = null
+        handTaken = false
+        Features.begin(chain?.source?.takeIf { running })
+        if (!running) return unseen.clear()
+        try {
+            val state = renderer.gameRenderState().levelRenderState
+            draws.sorted = renderer.useImprovedTransparency()
+            chain!!.record(draws)
+            if (chain!!.takes(Use.HAND)) {
+                val recorder = Recorder.idle(true, chain!!::takes)
+                hand = recorder
+                try {
+                    (renderer as HandAccess).livermoriumHand(state.cameraRenderState, state.playerRenderState,
+                        renderer.mainRenderTarget().depthTextureView!!)
+                } finally { hand = null }
+                // A held map has text that no pack program draws. The game then draws the whole hand.
+                if (recorder.draws.isNotEmpty() && !recorder.passed) {
+                    draws.hand = recorder.draws
+                    handTaken = true
+                }
+            }
+            if (unseen.isNotEmpty()) draws.unseen = shadows(state.cameraRenderState)
+        } catch (e: Exception) { fail(e) } finally { unseen.clear() }
+    }
+
+    private fun shadows(camera: CameraRenderState): List<FeatureDraw> {
+        val renderer = Minecraft.getInstance().levelRenderer
+        val poses = PoseStack()
+        for (state in unseen) renderer.entityRenderDispatcher().submit(state, camera, state.x - camera.pos.x, state.y - camera.pos.y,
+            state.z - camera.pos.z, poses, storage)
+        val recorder = Recorder.idle { true }
+        (renderer as LevelAccess).livermoriumFeatures().prepareFrame(storage).use {
+            it.executeSolid(recorder)
+            it.executeTranslucent(recorder)
+        }
+        return recorder.draws
+    }
+
+    fun handPass(original: () -> RenderPass): RenderPass = hand ?: original()
+
+    /** The game batched the world. Its draws are read again when the main pass is about to open. */
+    internal fun prepared(frame: FeatureRenderDispatcher.PreparedFrame) { this.frame = frame }
+
+    /** Hides from [pass] what the pack draws itself. */
+    fun filter(pass: RenderPass): RenderPass = if (running) Recorder(pass, false, chain!!::takes) else pass
+
+    private fun recordWorld() {
+        val frame = frame ?: return
+        this.frame = null
+        fun record(body: (RenderPass) -> Unit) = Recorder.idle { it == Use.SPOT || chain!!.takes(it) || it in SOLID }.also(body).draws
+        draws.solid = record(frame::executeSolid)
+        draws.before = if (draws.sorted) emptyList() else record(frame::executeTranslucent)
+        if (draws.sorted) return
+        draws.after = record(frame::executeTranslucentAfterTerrain)
+        val access = Minecraft.getInstance().levelRenderer as LevelAccess
+        draws.weather = record {
+            val state = Minecraft.getInstance().gameRenderer.gameRenderState()
+            if (access.livermoriumCloudy()) access.livermoriumClouds().render(state.optionsRenderState.cloudStatus, it)
+            access.livermoriumWeather().render(state.levelRenderState.weatherRenderState, it, null)
+        }
+    }
 
     /** True when the opaque and translucent halves of the world must be drawn in separate passes. */
     val splitsWorld get() = running
@@ -138,6 +255,7 @@ object WorldEffects {
                     try {
                         plan.blockIds
                         plan.itemIds
+                        plan.entityIds
                         plan to Utilities()
                     } catch (e: Throwable) {
                         plan.close()
@@ -187,7 +305,10 @@ object WorldEffects {
     /** Before the main world pass: capture the camera and draw the shadow map. */
     fun begin(main: RenderTarget) {
         if (!running) return
-        try { chain!!.begin(main, strength) } catch (e: Exception) { fail(e) }
+        try {
+            recordWorld()
+            chain!!.begin(main, strength)
+        } catch (e: Exception) { fail(e) }
     }
 
     /** Offered each terrain draw of the main world. True when a pack program will draw it instead. */

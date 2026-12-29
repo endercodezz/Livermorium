@@ -6,7 +6,7 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 | Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, 31 Rust tests | Passed |
+| Cargo format, Clippy with warnings denied, 39 Rust tests | Passed |
 | Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber, a small terrain pack and the local packs |
 | Pack import, JVM | Verified byte-for-byte installation, duplicate protection, invalid ZIP rejection and cleanup in a temporary directory |
 | Menu, 26.4.1 GPU client | Verified both key mappings, English and Russian resources, and settings and compatibility screen initialization at 320 × 240 with title and pause parents. Physical key presses, OS file drops and opening the file manager were not tested manually. |
@@ -78,6 +78,35 @@ The `sky` and `packs` tests ran under Khronos validation with synchronization ch
 
 At 1920x1080 in the `profile` scene, rounds 1 to 4 averaged 2.83 ms per frame with BSL and 2.90 ms with Complementary Reimagined. The first round was slower for both, at 3.18 and 3.60 ms. The view looks down at terrain, so little sky was visible. A frame full of sky was not measured.
 
+## Pack objects, weather and colored shadows
+
+Windows 11, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, 854x480.
+
+The `features` test uses a temporary pack that paints each object by its id. A pig, a slime, an armor stand without an id and a chest had the expected colors. The hand, clouds and rain were drawn by the pack. With Sunlight, a ghast behind the camera cast a shadow into the view.
+
+The `cast` test loads each local pack in a scene with entities, a chest, stained glass, water and a held item. It takes four shots: by day, with a low sun, in third person and in rain. With BSL and Complementary Reimagined they are compared with Iris in the same way as [the fixed scene](#image). Each cell is the mean difference and the share of pixels above 16.
+
+| Pack | Shot | Sky and trees | Ground |
+| --- | --- | --- | --- |
+| BSL | Day | 14.77, 36.44% | 3.77, 5.51% |
+| BSL | Low sun | 6.41, 10.97% | 2.00, 2.30% |
+| BSL | Third person | 0.59, 0.24% | 8.51, 11.13% |
+| BSL | Rain | 7.50, 3.59% | 8.12, 11.22% |
+| Complementary Reimagined | Day | 5.92, 5.01% | 4.29, 5.40% |
+| Complementary Reimagined | Low sun | 4.48, 3.99% | 2.73, 3.38% |
+| Complementary Reimagined | Third person | 1.45, 0.06% | 4.84, 5.47% |
+| Complementary Reimagined | Rain | 9.01, 15.94% | 5.07, 7.65% |
+
+- The player has a random default skin in each run, which raises the third-person numbers. Raindrops also fall in different places.
+- The BSL day sky differs because of its moving clouds, as in the fixed scene.
+- Rain in Complementary was too bright at first. In Iris, `smooth()` in `shaders.properties` counts its half-life in tenths of a second, measured by watching its output. Matching that lowered the ground difference from 17.60 to 5.07.
+
+The `image`, `life`, `items`, `uniforms`, `packs`, `terrain`, `fade` and `sky` tests also passed.
+
+The `features` and `cast` tests ran under Khronos validation with synchronization checks and logged no errors. All 15 readbacks passed.
+
+At 1920x1080 in the `profile` scene, rounds 1 to 4 averaged 2.94 ms per frame with BSL and 3.07 ms with Complementary Reimagined, against 2.83 and 2.90 ms before this change. The scene is mostly terrain. A crowd of entities was not measured.
+
 ## Camera motion and End flashes
 
 The `uniforms` world test passed on Windows 11 with Minecraft 26.4.1, JDK 25.0.5.1, Rust 1.100.1 (Windows GNU), GeForce RTX 5070 Ti, NVIDIA 617.42 and Vulkan. It ran in a hidden 854×480 window with seed 42, render distance 8 and frozen ticks.
@@ -114,7 +143,7 @@ With Sodium, the `image`, `life` and `packs` tests pass. The status shows "no sh
 
 ### Image
 
-In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. The hand differs, because the game still draws it.
+In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. Objects, the hand and weather are compared [separately](#pack-objects-weather-and-colored-shadows).
 
 The `packs` and `reference` tests build the same trees in every run and take one shot without the HUD and hand. `packs` compares its shot with the Iris one. The table shows the largest channel difference per pixel, from 0 to 255: its mean, and the share of pixels above 16. It was measured on the RTX 5060 Ti at 854x480 with the same texture filtering and cloud range. "Repeat" compares runs of Livermorium with each other and shows the larger of two results, one of them with Vulkan validation on.
 
@@ -127,7 +156,7 @@ The `packs` and `reference` tests build the same trees in every run and take one
 
 - The BSL sky differs because its clouds are in another position. They move with time, and the two mods probably start that clock at different moments. This was not confirmed.
 - Leaves seen from the side keep their gaps, as in Iris. Runs differ mostly at the edges of leaves.
-- The bottom of the pool lacks a blue tint and stained glass casts no shadow, because translucent blocks do not cast shadows yet.
+- This table predates colored shadows, which add a tint to the pool and below stained glass.
 
 ### Frame time with pack terrain
 
@@ -233,8 +262,8 @@ Longer render distances, moving cameras and chunk loading were not measured.
 
 ## Not verified
 
-- Validation layers have only been exercised for the runs listed under Vulkan ray query and Pack sky.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky and Pack objects.
 - Linux, AMD, Intel and non-Vulkan backends.
-- Pack images were inspected by eye. Entity, hand, particle and weather programs do not run. The End flash with a pack that does not read its position was not tested.
+- Entity, hand, particle and weather programs were only compared with Iris in one scene. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
 - A pack loop that never ends can still hang the GPU.
