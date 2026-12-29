@@ -21,6 +21,8 @@ pub enum Kind {
     /// Opaque or translucent terrain drawn from the camera.
     Terrain,
     Water,
+    /// Sky shapes, sun, moon and stars drawn behind everything else.
+    Sky,
 }
 
 /// How terrain vertices and the fixed-function alpha test behave.
@@ -89,6 +91,31 @@ void lvLoad() {
 }
 "
 );
+
+/// Values that change between the draws of one sky program, visible to both stages.
+const SKY_DRAW: &str = "layout(push_constant) uniform LvSky { mat4 lvModelView; vec4 lvTint; int lvParts; int lvStage; };
+#define renderStage lvStage
+";
+
+/// The client binds the position again for parts a shape lacks, and lvParts leaves them out.
+const SKY: &str = "
+layout(location=0) in vec3 lvPosition;
+layout(location=1) in vec2 lvUv;
+layout(location=2) in vec4 lvPaint;
+#define lvProjection gbufferProjection
+vec4 lvVertex; vec4 lvTexCoord; vec4 lvColor;
+const vec3 lvNormal = vec3(0.0, 1.0, 0.0);
+const vec4 lvLightCoord = vec4(240.0, 240.0, 0.0, 1.0);
+const vec4 lv_mc_Entity = vec4(-1.0);
+const vec4 lv_mc_midTexCoord = vec4(0.5, 0.5, 0.0, 1.0);
+const vec4 lv_at_midBlock = vec4(0.0);
+const vec4 lv_at_tangent = vec4(1.0, 0.0, 0.0, 1.0);
+void lvLoad() {
+    lvVertex = vec4(lvPosition, 1.0);
+    lvTexCoord = vec4((lvParts & 1) != 0 ? lvUv : vec2(0.0), 0.0, 1.0);
+    lvColor = (lvParts & 2) != 0 ? lvTint * lvPaint : lvTint;
+}
+";
 
 /// Packs expect window depth from near 0 to far 1. The game's target holds reversed depth.
 const DEPTH: &str = "
@@ -539,8 +566,16 @@ pub fn link(
     layout: &mut Layout,
 ) -> Result<Linked> {
     let mut budget = MAX_TOKENS;
-    let vs = parse(vertex, true, &mut budget).map_err(|e| format!("vertex: {e}"))?;
+    let mut vs = parse(vertex, true, &mut budget).map_err(|e| format!("vertex: {e}"))?;
     let mut fs = parse(fragment, false, &mut budget).map_err(|e| format!("fragment: {e}"))?;
+    let draw = if kind == Kind::Sky {
+        for stage in [&mut vs, &mut fs] {
+            stage.uniforms.retain(|(name, _)| name != "renderStage");
+        }
+        SKY_DRAW
+    } else {
+        ""
+    };
 
     let mut samplers: Vec<(String, u32)> = Vec::new();
     let mut declare = |stage: &Stage, own: &[(&str, &str)]| -> Result<String> {
@@ -598,6 +633,8 @@ pub fn link(
         Ok(text + &aliases)
     };
     let camera = matches!(kind, Kind::Terrain | Kind::Water);
+    // These share the game's reversed depth target.
+    let world = camera || kind == Kind::Sky;
     const DEPTH_TERMS: &[(&str, &str)] = &[("lvDepthTerms", "vec4")];
     const LIGHT: &[(&str, &str)] = &[("shadowModelView", "mat4"), ("shadowProjection", "mat4")];
     const CAMERA: &[(&str, &str)] = &[
@@ -609,12 +646,13 @@ pub fn link(
         Kind::Fullscreen => &[],
         Kind::Shadow => LIGHT,
         Kind::Terrain | Kind::Water => CAMERA,
+        Kind::Sky => &[("gbufferProjection", "mat4")],
     };
     let vertex_resources = declare(&vs, own)?;
     if kind == Kind::Water {
         fs.samplers.push(("lvWaterMask".into(), "watermask".into()));
     }
-    let fragment_resources = declare(&fs, if camera { DEPTH_TERMS } else { &[] })?;
+    let fragment_resources = declare(&fs, if world { DEPTH_TERMS } else { &[] })?;
 
     // The fragment stage decides interpolation. Unread vertex outputs become globals.
     let (mut outs, mut ins) = (String::new(), String::new());
@@ -701,6 +739,7 @@ pub fn link(
         Kind::Fullscreen => {
             format!("{FULLSCREEN}const vec4 lvLightCoord = vec4(0.0, 240.0, 0.0, 1.0);\n")
         }
+        Kind::Sky => SKY.into(),
         _ => {
             let view = if camera { "gbuffer" } else { "shadow" };
             format!(
@@ -719,13 +758,14 @@ pub fn link(
         }
     };
     // The camera pass shares the game's reversed depth target, so rebuild its exact depth.
-    let clip = if camera {
-        "lvDepthTerms.y - lvDepthTerms.x * gl_Position.w"
-    } else {
-        "(gl_Position.z + gl_Position.w) * 0.5"
+    let clip = match kind {
+        Kind::Terrain | Kind::Water => "lvDepthTerms.y - lvDepthTerms.x * gl_Position.w",
+        // Exactly the cleared depth, so only untouched background passes the test.
+        Kind::Sky => "0.0",
+        _ => "(gl_Position.z + gl_Position.w) * 0.5",
     };
     let vertex = format!(
-        "#version 450\n{vertex_resources}{outs}{input}{LIBRARY}
+        "#version 450\n{draw}{vertex_resources}{outs}{input}{LIBRARY}
 const mat4 lvLightMatrix = mat4(1.0/256.0,0,0,0, 0,1.0/256.0,0,0, 0,0,1.0/256.0,0, 1.0/32.0,1.0/32.0,1.0/32.0,1);
 const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),lvLightMatrix,lvLightMatrix,mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));
 vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
@@ -760,13 +800,13 @@ void main() {{
     } else {
         ""
     };
-    let position = if camera {
+    let position = if world {
         DEPTH
     } else {
         "#define lvFragCoord gl_FragCoord\n"
     };
     let fragment = format!(
-        "#version 450\n{fragment_resources}{ins}{results}{LIBRARY}{position}{}
+        "#version 450\n{draw}{fragment_resources}{ins}{results}{LIBRARY}{position}{}
 void main() {{ {mask} lvMain(); {test} {fade} }}
 ",
         fs.body
@@ -858,6 +898,27 @@ mod tests {
         assert!(shadow.fragment.contains("#define lvFragCoord gl_FragCoord"));
         assert!(!shadow.vertex.contains("lvSectionVisibility"));
         assert!(!shadow.fragment.contains("lvVisibility"));
+    }
+
+    #[test]
+    fn links_sky_with_values_per_draw() {
+        let vertex = "uniform int renderStage; varying vec4 c; void main(){ gl_Position = ftransform(); c = renderStage == 6 ? vec4(0.0) : gl_Color; }";
+        let fragment = "uniform int renderStage; uniform sampler2D tex; varying vec4 c; void main(){ gl_FragColor = renderStage == 4 ? texture2D(tex, c.xy) : c; }";
+        let mut layout = Layout::default();
+        let shape = Geometry {
+            alpha_test: -1.0,
+            ..Geometry::default()
+        };
+        let sky = link(vertex, fragment, Kind::Sky, shape, &mut layout).unwrap();
+        for stage in [&sky.vertex, &sky.fragment] {
+            assert!(stage.contains("uniform LvSky"));
+            assert!(!stage.contains("int renderStage;"));
+        }
+        assert!(sky.vertex.contains("gl_Position.z = 0.0;"));
+        assert!(!sky.vertex.contains("lvSectionVisibility"));
+        assert!(!sky.fragment.contains("discard"));
+        assert_eq!(sky.samplers, [("atlas".into(), 3)]);
+        assert_eq!(layout.missing().count(), 0);
     }
 
     #[test]

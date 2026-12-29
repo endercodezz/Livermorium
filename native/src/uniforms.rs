@@ -202,6 +202,10 @@ impl Layout {
         Ok(offset)
     }
 
+    pub fn contains(&self, name: &str) -> bool {
+        self.slots.contains_key(name)
+    }
+
     pub fn missing(&self) -> impl Iterator<Item = &str> {
         self.slots
             .iter()
