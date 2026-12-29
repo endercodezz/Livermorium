@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.livermorium"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 repositories { mavenCentral() }
 dependencies {
     testImplementation("junit:junit:4.13.2")
@@ -71,8 +71,18 @@ tasks.processResources {
 }
 
 tasks.jar { archiveClassifier.set("$platform-x86_64") }
+val examplePack = tasks.register<Zip>("examplePack") {
+    from("examples/amber")
+    archiveFileName.set("Amber.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("packs"))
+}
+tasks.assemble { dependsOn(examplePack) }
+if (gpuTest) tasks.named("runClient") {
+    dependsOn(examplePack)
+}
 
 tasks.test {
+    dependsOn(examplePack)
     dependsOn(tasks.jar)
     classpath = files(tasks.jar, sourceSets.test.get().output, configurations.testRuntimeClasspath)
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xcheck:jni")

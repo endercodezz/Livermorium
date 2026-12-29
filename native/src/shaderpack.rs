@@ -6,9 +6,38 @@ use std::{
     path::Path,
 };
 type Result<T> = std::result::Result<T, String>;
-type Sources = BTreeMap<String, String>;
+pub(crate) type Sources = BTreeMap<String, String>;
 
 pub fn inspect(path: &str) -> Result<String> {
+    let files = load(path)?;
+    let mut reports = Vec::new();
+    for dir in ["", "world0/", "world-1/", "world1/"] {
+        if files.keys().any(|k| {
+            k.strip_prefix(dir)
+                .is_some_and(|s| !s.contains('/') && s.ends_with(".fsh"))
+        }) {
+            let count = files
+                .keys()
+                .filter(|k| {
+                    k.starts_with(dir) && k.ends_with(".fsh") && !k[dir.len()..].contains('/')
+                })
+                .count();
+            let report = analyze(&files, dir)
+                .unwrap_or_else(|e| format!("partial ({count} fragments): {e}"));
+            reports.push(format!(
+                "{} {}",
+                if dir.is_empty() { "root" } else { dir },
+                report
+            ));
+        }
+    }
+    if reports.is_empty() {
+        return Err("No root or world fragment programs".into());
+    }
+    Ok(reports.join(" | "))
+}
+
+pub(crate) fn load(path: &str) -> Result<Sources> {
     let file = File::open(Path::new(path)).map_err(|e| e.to_string())?;
     if file.metadata().map_err(|e| e.to_string())?.len() > 64 << 20 {
         return Err("Archive exceeds 64 MiB".into());
@@ -16,7 +45,7 @@ pub fn inspect(path: &str) -> Result<String> {
     read_pack(file)
 }
 
-fn read_pack(reader: impl Read + Seek) -> Result<String> {
+fn read_pack(reader: impl Read + Seek) -> Result<Sources> {
     let mut zip = zip::ZipArchive::new(reader).map_err(|e| e.to_string())?;
     if zip.len() > 4096 {
         return Err("Too many entries".into());
@@ -66,7 +95,7 @@ fn read_pack(reader: impl Read + Seek) -> Result<String> {
             return Err("Duplicate source".into());
         }
     }
-    analyze(&files)
+    Ok(files)
 }
 
 fn include_path(parent: &str, child: &str) -> Result<String> {
@@ -88,7 +117,7 @@ fn include_path(parent: &str, child: &str) -> Result<String> {
 }
 
 // Literal includes only. Conditional branches are deliberately not evaluated.
-fn expand(
+pub(crate) fn expand(
     files: &Sources,
     key: &str,
     stack: &mut Vec<String>,
@@ -122,7 +151,7 @@ fn expand(
     Ok(())
 }
 
-fn analyze(files: &Sources) -> Result<String> {
+fn analyze(files: &Sources, dir: &str) -> Result<String> {
     let properties: BTreeMap<_, _> = files
         .get("shaders.properties")
         .into_iter()
@@ -134,7 +163,7 @@ fn analyze(files: &Sources) -> Result<String> {
         .collect();
     let mut passes = Vec::new();
     for key in files.keys() {
-        let Some(stem) = key.strip_suffix(".fsh") else {
+        let Some(stem) = key.strip_prefix(dir).and_then(|s| s.strip_suffix(".fsh")) else {
             continue;
         };
         if stem.contains('/') {
@@ -184,18 +213,24 @@ fn analyze(files: &Sources) -> Result<String> {
     let order = graph.schedule()?;
     let mut expanded = String::new();
     let mut steps = 4096;
+    let mut remaining = 64usize << 20;
+    let mut uniforms = 0;
     for name in &order {
         for ext in ["vsh", "fsh"] {
-            let path = format!("{name}.{ext}");
+            let path = format!("{dir}{name}.{ext}");
             if files.contains_key(&path) {
+                expanded.clear();
                 expand(files, &path, &mut vec![], &mut expanded, &mut steps)?;
+                remaining = remaining
+                    .checked_sub(expanded.len())
+                    .ok_or("Inspection budget exceeded")?;
+                uniforms += expanded
+                    .lines()
+                    .filter(|l| l.trim_start().starts_with("uniform "))
+                    .count();
             }
         }
     }
-    let uniforms = expanded
-        .lines()
-        .filter(|l| l.trim_start().starts_with("uniform "))
-        .count();
     Ok(format!(
         "{} fragment stages, {} properties, {} uniform lines | {}",
         order.len(),
@@ -213,7 +248,7 @@ mod tests {
         assert_eq!(include_path("a/b.fsh", "../lib/a").unwrap(), "lib/a");
         assert!(include_path("a", "../b").is_err());
         let files = Sources::from([("final.fsh".into(), "#include \"/final.fsh\"".into())]);
-        assert!(analyze(&files).unwrap_err().contains("Recursive"));
+        assert!(analyze(&files, "").unwrap_err().contains("Recursive"));
     }
     #[test]
     fn transparency_boundary() {
@@ -228,7 +263,7 @@ mod tests {
         .map(|s| (format!("{s}.fsh"), String::new()))
         .collect();
         assert!(
-            analyze(&files)
+            analyze(&files, "")
                 .unwrap()
                 .ends_with("gbuffers_terrain > deferred > gbuffers_water > final")
         );
@@ -253,7 +288,7 @@ mod tests {
             writer.write_all(value.as_bytes()).unwrap();
         }
         assert_eq!(
-            read_pack(writer.finish().unwrap()).unwrap(),
+            analyze(&read_pack(writer.finish().unwrap()).unwrap(), "").unwrap(),
             "3 fragment stages, 1 properties, 1 uniform lines | composite2 > composite10 > final"
         );
     }

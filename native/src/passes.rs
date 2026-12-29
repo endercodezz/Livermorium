@@ -14,6 +14,11 @@ layout(location=0) out vec4 fragColor;
 "#;
 
 pub fn plan(source: &str) -> Result<String, String> {
+    if let Some(path) = source.strip_prefix("zip:") {
+        return schedule(crate::compatibility::programs(&crate::shaderpack::load(
+            path,
+        )?)?);
+    }
     let body = match source {
         "Identity" => "fragColor = texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0);",
         "Depth" => {

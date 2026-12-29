@@ -1,3 +1,4 @@
+mod compatibility;
 mod core;
 mod passes;
 mod shaderpack;

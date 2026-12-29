@@ -66,7 +66,7 @@ object Client {
             .onFailure { log.error("Native engine unavailable", it) }.isSuccess
         active = true
         if (!ready) result = "Native library unavailable (see log)"
-        log.info("Livermorium 0.1.0-alpha.2 | native={} | F9 settings", ready)
+        log.info("Livermorium 0.1.0-alpha.3 | native={} | F9 settings", ready)
     }
 
     fun toggle() {
