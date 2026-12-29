@@ -4,6 +4,7 @@ mod ids;
 mod passes;
 mod pipeline;
 mod preprocess;
+mod ray;
 mod shaderpack;
 mod spirv;
 mod uniforms;
@@ -34,7 +35,7 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    4
+    5
 }
 
 /// Byte results have no room for a message, so failures raise a Java exception.
@@ -139,6 +140,28 @@ extern "system" fn Java_dev_livermorium_Native_submit(
             .map_err(|_| "Stats lock")?
             .get_or_insert_with(Default::default)
             .submit(width, height, reset != 0, &batch[..n]))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_trace(
+    env: JNIEnv,
+    _: JObject,
+    handles: JLongArray,
+    code: JByteArray,
+) -> jstring {
+    response(env, |env| {
+        if env.get_array_length(&handles).map_err(|e| e.to_string())? != 6
+            || env.get_array_length(&code).map_err(|e| e.to_string())? > 65536
+        {
+            return Err("Invalid ray probe batch".into());
+        }
+        let mut args = [0; 6];
+        env.get_long_array_region(&handles, 0, &mut args)
+            .map_err(|e| e.to_string())?;
+        let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
+        // Synchronous render-thread call with the internal shader only.
+        unsafe { ray::trace(args, &bytes) }
     })
 }
 
