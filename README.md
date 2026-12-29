@@ -1,8 +1,8 @@
 # Livermorium 0.2.0 (in development)
 
-Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds terrain shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
+Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
-Minecraft draws the entities and, without a shader pack, the sky, terrain and water. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Ray queries are available for diagnostics only. The world renderer still uses rasterization and has no upscaling or frame generation.
+Without a shader pack, Minecraft draws the world itself. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Ray queries are available for diagnostics only. The world renderer still uses rasterization and has no upscaling or frame generation.
 
 ## Install and use
 
@@ -20,7 +20,7 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
 
-Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain).
+Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain, entities and the player).
 
 ## Shader packs
 
@@ -32,7 +32,7 @@ For third-person lighting, subtract `relativeEyePosition` (vec3) from the camera
 
 In the End, `endFlashIntensity` (float) follows the brightness of the sky flash. `endFlashPosition` (vec3) points toward it in view space at a distance of 100 units. Both are zero outside the End.
 
-Livermorium runs a pack's shadow, terrain, water, sky, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. The pack also draws the sky, sun, moon and stars, and can hide the game's clouds. Minecraft still draws the entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
+Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, hand, particle, weather, cloud, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties` and `entity.properties`. Entities and the player cast shadows, and stained glass and water tint the light when the pack supports it. Minecraft still draws text, lines, block breaking, lightning, beacon beams and a hand that holds a map. With improved transparency it also draws translucent objects, weather and clouds. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
 | --- | --- |
