@@ -64,12 +64,12 @@ object Client {
     private val samples = LongArray(60)
     private var count = 0
     private val invalidate = java.util.concurrent.atomic.AtomicBoolean(true)
-    private var scan: CompletableFuture<String>? = null
+    private var scan: CompletableFuture<Component>? = null
     var timing = false
         private set
     var stats = "Timing off"
         private set
-    var result = "No tests run"
+    var result: Component = ui("idle")
         private set
 
     fun start() {
@@ -78,7 +78,7 @@ object Client {
             .onFailure { log.error("Native engine unavailable", it) }.isSuccess
         if (ready) Preferences.restore()
         active = true
-        if (!ready) result = "Native library unavailable (see log)"
+        if (!ready) result = ui("native")
         log.info("Livermorium 0.2.0 | native={} | F9 settings | F8 effect on or off", ready)
     }
 
@@ -91,7 +91,7 @@ object Client {
             Files.writeString(config, "timing=$next\n")
             timing = next
             invalidate.set(true)
-        }.onFailure { result = "Cannot save settings" }
+        }.onFailure { result = ui("save_error") }
     }
 
     fun frame() {
@@ -108,17 +108,17 @@ object Client {
         val pause = mc.isWindowActive && InputConstants.isKeyDown(InputConstants.KEY_F8)
         if (pause && !pausePressed && ready && mc.level != null && mc.gui.screen() == null) {
             WorldEffects.pause()
-            val name = Preferences.label(WorldEffects.selected)
-            mc.gui.hud.setOverlayMessage(Component.literal(when {
-                WorldEffects.selected == "Off" -> "No effect selected. Press F9 to choose one"
-                WorldEffects.paused -> "$name off"
-                else -> "$name on"
-            }), false)
+            val name = effectName(WorldEffects.selected)
+            mc.gui.hud.setOverlayMessage(when {
+                WorldEffects.selected == "Off" -> ui("choose", "F9")
+                WorldEffects.paused -> ui("off", name)
+                else -> ui("on", name)
+            }, false)
         }
         pausePressed = pause
         scan?.let {
             if (it.isDone) {
-                result = it.getNow("Scan failed")
+                result = it.join()
                 scan = null
             }
         }
@@ -157,14 +157,14 @@ object Client {
         runCatching { com.mojang.blaze3d.Blaze3D.openPath(Files.createDirectories(Preferences.folder)) }
             .onFailure {
                 log.warn("Cannot open shaderpacks", it)
-                result = "Cannot open shaderpacks"
+                result = ui("folder_error")
             }
     }
 
     fun inspect() {
         if (!ready || scan != null) return
         val folder = Preferences.folder
-        result = "Scanning..."
+        result = ui("scanning")
         scan = CompletableFuture.supplyAsync {
             Files.createDirectories(folder)
             var failures = 0
@@ -177,24 +177,24 @@ object Client {
                         1
                     }.toList().size
             }
-            "Scanned $total ZIPs | $failures errors (see log)"
+            ui("scanned", total, failures)
         }.exceptionally {
             log.error("Scan failed", it)
-            "Scan failed (see log)"
+            ui("scan_error")
         }
     }
 
     fun probe() {
         if (!ready) return
-        result = runCatching {
+        result = Component.literal(runCatching {
             val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()
             val vk = (backend as? VulkanDevice)?.vkDevice() ?: error("Vulkan backend unavailable")
             val physical = vk.physicalDevice
             Native.probe(longArrayOf(vk.address(), physical.address(),
                 physical.capabilities.vkGetPhysicalDeviceMemoryProperties,
                 vk.capabilities.vkCreateShaderModule, vk.capabilities.vkDestroyShaderModule), compileDiagnosticShader())
-        }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" }
-        log.info("Vulkan probe | {}", result)
+        }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" })
+        log.info("Vulkan probe | {}", result.string)
     }
 
     fun stop() {

@@ -56,11 +56,11 @@ object Preferences {
     }
 }
 
-class PackSettings(private val parent: Screen) : Screen(Component.literal("Effect options")) {
+class PackSettings(private val parent: Screen) : Screen(ui("title")) {
     private val source = WorldEffects.selected
     private var page = 0
     private var options = emptyList<List<String>>()
-    private var message = "Reading options..."
+    private var message = ui("reading").string
     private var load: CompletableFuture<String>? = CompletableFuture.supplyAsync {
         if (source.startsWith("zip:")) Native.plan("options:" + source.drop(4))
         else if (source in listOf("Identity", "Off")) "" else "strength 1.0 0.25 0.5 0.75 1.0"
@@ -74,7 +74,7 @@ class PackSettings(private val parent: Screen) : Screen(Component.literal("Effec
         val text = job.join()
         message = when {
             text.startsWith("Error:") -> text.take(50)
-            text.isBlank() -> "No adjustable options"
+            text.isBlank() -> ui("empty").string
             else -> {
                 options = text.lines().map { it.split(' ') }
                 ""
@@ -91,7 +91,8 @@ class PackSettings(private val parent: Screen) : Screen(Component.literal("Effec
         options.drop(page * 5).take(5).forEachIndexed { index, row ->
             val name = row[0]
             val domain = row.drop(2)
-            fun label() = Component.literal(font.plainSubstrByWidth("$name = " + Preferences.read(name, row[1]), 212))
+            val display = if (source in Preferences.builtIns && name == "strength") ui("strength").string else name
+            fun label() = Component.literal(font.plainSubstrByWidth("$display = " + Preferences.read(name, row[1]), 212))
             addRenderableWidget(Button.builder(label()) {
                 val now = domain.indexOf(Preferences.read(name, row[1]))
                 Preferences.save(name, domain[(now + 1) % domain.size])
@@ -100,7 +101,7 @@ class PackSettings(private val parent: Screen) : Screen(Component.literal("Effec
             }.bounds(x, y + 22 * index, 220, 20).build())
         }
         if (options.size > 5) {
-            addRenderableWidget(Button.builder(Component.literal("Page " + (page + 1) + " / " + (options.size+4)/5)) {
+            addRenderableWidget(Button.builder(ui("page", page + 1, (options.size+4)/5)) {
                 page = (page + 1) % ((options.size+4)/5)
                 rebuildWidgets()
             }.bounds(x, y + 114, 220, 20).build())

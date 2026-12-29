@@ -31,6 +31,12 @@ object WorldEffects {
         private set
     var status = "Off"
         private set
+    val displayStatus: String get() = when (status) {
+        "Off" -> ui("Off").string
+        "Waiting for world" -> ui("waiting").string
+        "Preparing" -> ui("preparing").string
+        else -> status
+    }
     /** What the selected pack asks for that this version does not run. */
     var notes = emptyList<String>()
         private set

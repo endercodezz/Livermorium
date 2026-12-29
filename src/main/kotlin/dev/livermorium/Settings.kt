@@ -6,8 +6,13 @@ import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 
+internal fun ui(key: String, vararg args: Any) = Component.translatable("livermorium.$key", *args)
+
+internal fun effectName(source: String) =
+    if (source in Preferences.builtIns) ui(source) else Component.literal(Preferences.label(source))
+
 class Settings(private val parent: Screen?) : Screen(Component.literal("Livermorium")) {
-    private fun label() = Component.literal("Frame timing: " + if (Client.timing) "ON" else "OFF")
+    private fun label() = ui("timing", Component.translatable(if (Client.timing) "options.on" else "options.off"))
 
     override fun onClose() {
         net.minecraft.client.Minecraft.getInstance().gui.setScreen(parent)
@@ -17,7 +22,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         val x = width / 2 - 110
         val y = height / 2 - 15
         val effects = Preferences.builtIns + Preferences.packs()
-        fun effect() = Component.literal(font.plainSubstrByWidth("Effect: " + Preferences.label(WorldEffects.selected), 208))
+        fun effect() = Component.literal(font.plainSubstrByWidth(ui("effect", effectName(WorldEffects.selected)).string, 208))
         addRenderableWidget(Button.builder(effect()) {
             WorldEffects.choose(effects[(effects.indexOf(WorldEffects.selected) + 1) % effects.size])
             Preferences.save("", "")
@@ -27,13 +32,13 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             Client.toggle()
             it.message = label()
         }.bounds(x, y, 220, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Test Vulkan")) { Client.probe() }
+        addRenderableWidget(Button.builder(ui("test")) { Client.probe() }
             .bounds(x, y + 24, 108, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Scan ZIPs")) { Client.inspect() }
+        addRenderableWidget(Button.builder(ui("scan")) { Client.inspect() }
             .bounds(x + 112, y + 24, 108, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Open shaderpacks")) { Client.openFolder() }
+        addRenderableWidget(Button.builder(ui("folder")) { Client.openFolder() }
             .bounds(x, y + 48, 220, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Options")) {
+        addRenderableWidget(Button.builder(ui("options")) {
             minecraft.gui.setScreen(PackSettings(this))
         }.bounds(x, y + 100, 108, 20).build()).active = Client.isReady()
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
@@ -50,10 +55,10 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         line(-99, info.backendName() + "  /  " + info.name())
         line(-87, info.driverInfo())
         val rt = info.underlyingExtensions().contains("VK_KHR_ray_tracing_pipeline")
-        line(-75, "Max texture ${info.limits().maxTextureSize()} | RT pipeline extension: $rt")
-        line(-63, if (Client.timing) Client.stats else "Frame timing disabled")
-        line(-51, if (Client.timing) "Effect GPU %.3f ms".format(WorldEffects.gpuMs) else "")
-        line(58, if (WorldEffects.paused) "Paused, press F8 to resume" else WorldEffects.status)
-        line(70, Client.result, 0xff77e8ce.toInt())
+        line(-75, ui("limits", info.limits().maxTextureSize(), Component.translatable(if (rt) "gui.yes" else "gui.no")).string)
+        line(-63, if (Client.timing) Client.stats else ui("disabled").string)
+        line(-51, if (Client.timing) ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else "")
+        line(58, if (WorldEffects.paused) ui("paused", "F8").string else WorldEffects.displayStatus)
+        line(70, Client.result.string, 0xff77e8ce.toInt())
     }
 }
