@@ -31,10 +31,35 @@ Single readings at 854x480 with render distance 8 while another test client was 
 | Sunlight | 0.16-0.47 ms |
 | BSL, Complementary | 0.64-0.90 ms |
 
+## Comparison with Sodium and Iris
+
+Sodium 0.9.4 and Iris 1.12.5 on Minecraft 26.4.1. Iris requires Sodium, so its rows include it. All ran on the Vulkan backend.
+
+With Sodium, the `image` and `life` tests pass and the status shows "no shadows".
+
+The `speed` test hovers over a forest with hills and water, seed 42, 1920x1080, 329 loaded chunks (about render distance 8, with fog set for 16), VSync off, hidden window. Clients ran one at a time. Values average two five-second rounds, or three for Iris. Off means Livermorium is installed with no effect.
+
+| Setup | Mean frame | p95 | GPU load | GPU power | Process VRAM | Process RAM |
+| --- | --- | --- | --- | --- | --- | --- |
+| Off | 0.53 ms | 0.74 ms | 80% | 105 W | 500 MB | 2.4 GB |
+| Off, Sodium | 0.45 ms | 0.61 ms | 84% | 114 W | 440 MB | 2.6 GB |
+| Sunlight | 0.90 ms | 1.27 ms | 79% | 108 W | 580 MB | 2.4 GB |
+| Sunlight, Sodium, no shadows | 0.60 ms | 0.84 ms | 91% | 122 W | 510 MB | 2.6 GB |
+| BSL | 2.31 ms | 2.92 ms | 94% | 134 W | 680 MB | 2.5 GB |
+| BSL, Sodium, no shadows | 2.11 ms | 2.75 ms | 96% | 129 W | 610 MB | 2.6 GB |
+| BSL in Iris | 3.11 ms | 3.92 ms | 98% | 145 W | 850 MB | 2.8 GB |
+| Complementary Reimagined | 2.31 ms | 2.91 ms | 93% | 130 W | 720 MB | 2.5 GB |
+| Complementary Reimagined, Sodium, no shadows | 1.91 ms | 2.50 ms | 95% | 131 W | 680 MB | 2.6 GB |
+| Complementary Reimagined in Iris | 3.22 ms | 4.07 ms | 98% | 151 W | 960 MB | 3.3 GB |
+
+The pack rows are not a like-for-like race. Livermorium is faster there because it skips `gbuffers` programs and draws a plainer image. In the pack scene Iris shows tree shadows, water reflections and pack lighting that Livermorium lacks. Rounds of one setup differ by up to 8%. RAM depends on JVM heap growth.
+
+Longer render distances, moving cameras and chunk loading were not measured.
+
 ## Not verified
 
 - Vulkan validation layers were not installed, so no run used them.
 - Linux, AMD, Intel and non-Vulkan backends.
-- Pack images were inspected by eye. They were not compared with Iris, and `gbuffers` programs do not run.
-- Settings screens were not tested by hand. Other mods, long sessions and memory growth were not tested.
+- Pack images were inspected by eye. `gbuffers` programs do not run.
+- Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
 - A pack loop that never ends can still hang the GPU.

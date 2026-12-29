@@ -25,7 +25,10 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] Exercise effects, reload, dimension changes and fallback on Windows with 26.4 and 26.4.1.
 - [ ] Run pack `gbuffers` programs for terrain, water, entities and sky. Without them packs cannot show their own materials or shadows.
 - [ ] Cast shadows from entities and translucent blocks. Support compute programs and 3D textures, which Photon 1.4 needs. Solas, Bliss and Rethinking Voxels remain untested.
-- [ ] Compare pack output with a reference renderer. Verify saved settings and controls manually. Test Linux, AMD, Intel and non-Vulkan fallback.
+- [x] Compare pack output, frame time and memory with Sodium and Iris. See [validation](docs/validation.md#comparison-with-sodium-and-iris). Repeat after each large rendering change.
+- [ ] Match Iris pack images. Pack lighting, shadows, water and sky are missing without `gbuffers` programs.
+- [ ] Draw terrain faster than Sodium. This needs our own section meshing, culling and batching, which would also give shadows a source that does not depend on the game's buffers. Benchmark longer render distances first.
+- [ ] Verify saved settings and controls manually. Test Linux, AMD, Intel and non-Vulkan fallback.
 
 ## Performance and hardware
 

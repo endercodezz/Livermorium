@@ -6,7 +6,7 @@ Minecraft still draws the terrain, entities, water and sky. Livermorium adds a s
 
 ## Install and use
 
-Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Third-party mod compatibility is unverified. Effects need the game's Vulkan backend.
+Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. With Sodium 0.9.4 effects run, but without shadows, because Sodium keeps terrain in its own buffers. Other mods are untested. Effects need the game's Vulkan backend.
 
 Press **F9** on the title screen, in game or in the pause menu after loading finishes.
 
