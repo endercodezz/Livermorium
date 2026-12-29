@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.textures.GpuTexture
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
+import com.mojang.renderpearl.api.textures.GpuTextureView
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
@@ -127,8 +128,8 @@ object WorldEffects {
     }
 
     /** Offered each terrain draw of the main world. True when a pack program will draw it instead. */
-    fun takes(chunks: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>) =
-        ready && chain!!.takes(chunks, layers)
+    fun takes(chunks: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, waterMask: GpuTextureView?) =
+        ready && chain!!.takes(chunks, layers, waterMask)
 
     fun opaque(main: RenderTarget) {
         if (!ready) return

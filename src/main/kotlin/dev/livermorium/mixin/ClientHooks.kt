@@ -151,8 +151,10 @@ abstract class TerrainHooks {
         lightmap: GpuTextureView, fog: ChunkSectionsToRender.ImprovedFogTextures?, wireframe: Boolean, stage: OitStage?,
         waterMask: Boolean, ci: CallbackInfo) {
         if (wireframe) return
+        val mask = if (!waterMask) null else (Minecraft.getInstance().levelRenderer as LevelAccess).livermoriumTargets()
+            .waterMask.get().colorTextureView
         @Suppress("CAST_NEVER_SUCCEEDS")
-        if (WorldEffects.takes(this as ChunkSectionsToRender, layers)) ci.cancel()
+        if (WorldEffects.takes(this as ChunkSectionsToRender, layers, mask)) ci.cancel()
     }
 }
 

@@ -125,6 +125,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var inFrame = false
     /** Terrain the game prepared this frame and a pack program draws. */
     private var chunks: ChunkSectionsToRender.DrawIndirect? = null
+    private var waterMask: GpuTextureView? = null
     /** The main target as the game last saw it, before it draws translucent objects. */
     private var snapshot: Image? = null
     private val owned = ArrayList<AutoCloseable>()
@@ -155,7 +156,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         private set
     val gpuMs get() = times.sum()
 
-    private val Stage.camera get() = this === source.terrain
+    private val Stage.camera get() = this === source.terrain || this === source.water
     private val Stage.late get() = plan.name.startsWith("composite") || plan.name == "final"
     private fun <T : AutoCloseable> own(item: T): T = item.also { owned += it }
 
@@ -193,7 +194,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     /** Driver compilation is synchronous, so build one pipeline per call. Returns the number left. */
     fun build(): Int {
-        val waiting = listOfNotNull(source.shadow, source.terrain).plus(source.passes).filter { it !in pipelines }
+        val waiting = listOfNotNull(source.shadow, source.terrain, source.water).plus(source.passes).filter { it !in pipelines }
         val next = waiting.firstOrNull()
         if (next != null) {
             pipelines[next] = compile(next)
@@ -268,9 +269,15 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     terrain -> DepthStencilState(CompareOp.LESS_THAN, true)
                     else -> null
                 }, PolygonMode.FILL, stage.camera,
-                List(maxOf(1, stage.plan.targets.size)) { ColorTargetState(Optional.empty(), mask) },
+                List(maxOf(1, stage.plan.targets.size)) { ColorTargetState(blend(stage.plan.blend.getOrNull(it)), mask) },
                 PrimitiveTopology.TRIANGLES, layout.subpass(0))
         }
+    }
+
+    private fun blend(factors: String?): Optional<BlendFunction> {
+        if (factors.isNullOrEmpty()) return Optional.empty()
+        val (color, destination, alpha, last) = factors.split(' ').map { BlendFactor.valueOf(it) }
+        return Optional.of(BlendFunction(color, destination, alpha, last))
     }
 
     private fun resize(w: Int, h: Int) {
@@ -382,6 +389,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), if (stage.camera) terrainSampler else nearest)
                 name == "lightmap" -> pass.setUniform(name, Minecraft.getInstance().gameRenderer.levelLightmap(), linear)
                 name == "normals" -> pass.setUniform(name, flat.view, nearest)
+                name == "watermask" -> pass.setUniform(name, waterMask ?: black.view, nearest)
                 else -> pass.setUniform(name, black.view, nearest)
             }
         }
@@ -437,10 +445,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     /** True when the pack draws these layers of the world in this frame. */
-    fun takes(sections: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>): Boolean {
-        if (ChunkSectionLayer.TRANSLUCENT in layers) return false
+    fun takes(sections: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, mask: GpuTextureView?): Boolean {
+        // Translucent layers come after opaque(), and only follow terrain that was taken in the same frame.
+        if (ChunkSectionLayer.TRANSLUCENT in layers) return source.water != null && chunks === sections
         if (!begun || source.terrain == null || sections !is ChunkSectionsToRender.DrawIndirect) return false
         chunks = sections
+        waterMask = mask
         return true
     }
 
@@ -461,7 +471,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         begun = true
     }
 
-    /** Terrain, prepare and deferred passes. Main holds only opaque geometry and the sky. */
+    /** Terrain, prepare and deferred passes, then water. Main holds only opaque geometry and the sky. */
     fun opaque(main: RenderTarget, strength: Float) {
         if (!begun) begin(main, strength)
         begun = false
@@ -471,6 +481,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             visible?.let { terrain(source.terrain!!, main, it, listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)) }
             copyDepth(main, 0)
             run(opaquePasses, main)
+            if (visible != null && source.water != null) terrain(source.water, main, visible, listOf(ChunkSectionLayer.TRANSLUCENT))
             if (visible != null || opaquePasses.isNotEmpty()) store(main)
             if (visible != null) {
                 device.createCommandEncoder().copyTextureToTexture(main.colorTexture!!, snapshot!!.texture, 0, 0, 0, 0, 0, width, height)
