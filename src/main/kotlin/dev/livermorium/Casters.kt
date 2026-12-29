@@ -42,10 +42,10 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
         }
 
         /** Sections the game has already culled and sorted for the camera. */
-        fun visible(pass: RenderPass, chunks: ChunkSectionsToRender.DrawIndirect, layers: List<ChunkSectionLayer>) {
+        fun visible(pass: RenderPass, chunks: ChunkSectionsToRender.DrawIndirect, layer: ChunkSectionLayer) {
             val access = chunks as Any as TerrainAccess
             val shared = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
-            for (group in layers.flatMap { access.livermoriumGroups()[it].orEmpty() }) {
+            for (group in access.livermoriumGroups()[layer].orEmpty()) {
                 if (group.drawCount() == 0) continue
                 pass.setVertexBuffer(0, access.livermoriumSections())
                 pass.setIndexBuffer(group.indexBuffer()?.buffer() ?: shared.getBuffer(), group.indexType() ?: shared.type())

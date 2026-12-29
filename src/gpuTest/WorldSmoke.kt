@@ -106,6 +106,38 @@ object WorldSmoke {
         yield { done }
     }
 
+    /** Without the HUD and hand, whose skin is random. Compares with the shot an earlier run left. */
+    private suspend fun SequenceScope<() -> Boolean>.shootScene(name: String) {
+        val file = Path.of("../shots/$label-$name.png")
+        val previous = if (Files.exists(file)) Files.readAllBytes(file) else null
+        mc.gui.hud.toggle()
+        yield(after(300))
+        shoot(name)
+        mc.gui.hud.toggle()
+        previous?.let { resemble(name, "previous run", it) }
+    }
+
+    private fun resemble(name: String, reference: String) {
+        val file = Path.of("../shots/$reference.png")
+        if (Files.exists(file)) resemble(name, reference, Files.readAllBytes(file))
+        else println("WORLD no $reference to compare with")
+    }
+
+    /** Reports the sky and the ground apart, because clouds move with the time since the start. */
+    private fun resemble(name: String, reference: String, bytes: ByteArray) {
+        val x = shots.getValue(name)
+        val y = NativeImage.read(bytes).use { it.pixels }
+        if (x.size != y.size) return println("WORLD $reference has another size")
+        val horizon = x.size / shotWidth * 46 / 100 * shotWidth
+        for ((part, range) in listOf("sky" to (0 until horizon), "ground" to (horizon until x.size))) {
+            val differences = range.map { i ->
+                listOf(16, 8, 0).maxOf { abs((x[i] shr it and 255) - (y[i] shr it and 255)) }
+            }
+            println("WORLD resemble $name | $reference | $part mean=%.2f over16=%.2f%%".format(java.util.Locale.ROOT,
+                differences.average(), differences.count { it > 16 } * 100.0 / differences.size))
+        }
+    }
+
     /** Largest channel difference and share of differing pixels. */
     private fun compare(a: String, b: String): Pair<Int, Double> {
         val x = shots.getValue(a)
@@ -139,6 +171,9 @@ object WorldSmoke {
         mc.options.pauseOnLostFocus = false
         mc.tutorial.setStep(TutorialSteps.NONE)
         mc.options.renderDistance().set(8)
+        // Sodium starts with other defaults, which changes leaves and distant blocks.
+        mc.options.textureFiltering().set(net.minecraft.client.TextureFilteringMethod.NONE)
+        mc.options.cloudRange().set(128)
         val name = "lv-" + System.currentTimeMillis()
         val settings = LevelSettings(name, GameType.CREATIVE, LevelSettings.DifficultySettings.DEFAULT, true, WorldDataConfiguration.DEFAULT)
         mc.createWorldOpenFlows().createFreshLevel(name, settings, WorldOptions(42L, false, false),
@@ -178,6 +213,7 @@ object WorldSmoke {
                 packScene()
                 yield(after(4000))
                 shoot("plain")
+                shootScene("scene")
                 measure("pack scene")
             }
             else -> error("Unknown world test $part")
@@ -688,7 +724,15 @@ object WorldSmoke {
         command("tick unfreeze")
         command("time set 1500")
         command("fill -40 199 -40 40 199 40 grass_block replace white_concrete")
-        for ((x, z) in listOf(-9 to 14, -2 to 20, 9 to 17)) command("place feature oak $x 200 $z")
+        // The game picks a random height and crown for its own trees, which would differ in every run.
+        for ((x, z) in listOf(-9 to 14, -2 to 20, 9 to 17)) {
+            val leaves = "oak_leaves[persistent=true]"
+            command("fill ${x - 2} 202 ${z - 2} ${x + 2} 203 ${z + 2} $leaves")
+            command("fill ${x - 1} 204 ${z - 1} ${x + 1} 204 ${z + 1} $leaves")
+            command("fill ${x - 1} 205 $z ${x + 1} 205 $z $leaves")
+            command("fill $x 205 ${z - 1} $x 205 ${z + 1} $leaves")
+            command("fill $x 200 $z $x 204 $z oak_log")
+        }
         command("fill -14 200 10 -11 204 10 stone_bricks")
         command("tp @s 0.5 200 0.5 0 5")
         yield(after(3000))
@@ -712,7 +756,11 @@ object WorldSmoke {
             // As long as the reference part waits, so slow adaptation has settled alike.
             yield(after(4000))
             println("WORLD $name ${WorldEffects.status} casters=${WorldEffects.casters} gpu=${WorldEffects.gpuMs}ms notes=${WorldEffects.notes}")
-            if (WorldEffects.status.startsWith("Active")) shoot(name)
+            if (WorldEffects.status.startsWith("Active")) {
+                shoot(name)
+                shootScene("$name-scene")
+                resemble("$name-scene", "reference-iris-$name-scene")
+            }
         }
     }
 }
