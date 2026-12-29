@@ -11,6 +11,7 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import org.joml.Matrix4f
 import org.slf4j.LoggerFactory
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object WorldEffects {
     private val log = LoggerFactory.getLogger("Livermorium")
     private val dirty = AtomicBoolean()
+    private var watch: PackWatch? = null
     private var pending: CompletableFuture<Pair<Prepared, Utilities>>? = null
     private var prepared: Pair<Prepared, Utilities>? = null
     private var chain: Chain? = null
@@ -74,6 +76,11 @@ object WorldEffects {
     fun reload() = dirty.set(true)
 
     fun close() {
+        watch = null
+        release()
+    }
+
+    private fun release() {
         // An unfinished plan still owns a native layout.
         pending?.thenAccept { it.first.close() }
         pending = null
@@ -86,7 +93,8 @@ object WorldEffects {
     }
 
     private fun fail(e: Throwable) {
-        close()
+        // Keep watching so a corrected ZIP can recover without a manual reload.
+        release()
         val cause = generateSequence(e) { it.cause }.last()
         status = cause.message.orEmpty().lineSequence().first().removePrefix("Error: ").take(90)
         failure = cause.message.orEmpty().take(1024)
@@ -102,14 +110,27 @@ object WorldEffects {
                 dimension = current
                 dirty.set(true)
             }
-            if (dirty.getAndSet(false)) {
+            if (dirty.getAndSet(false) || (pending == null && watch?.poll() == true)) {
                 close()
                 failure = null
                 progress = ui(if (selected == "Off") "Off" else "preparing")
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val request = Preferences.request(selected, dimension)
-                pending = CompletableFuture.supplyAsync { prepare(request).also { it.blockIds } to Utilities() }
+                val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
+                watch = file
+                pending = CompletableFuture.supplyAsync {
+                    file?.start()
+                    val plan = prepare(request)
+                    try {
+                        plan.blockIds
+                        plan.itemIds
+                        plan to Utilities()
+                    } catch (e: Throwable) {
+                        plan.close()
+                        throw e
+                    }
+                }
             }
             pending?.let {
                 if (!it.isDone) return

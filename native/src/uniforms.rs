@@ -60,6 +60,8 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("alphaTestRef", "float"),
     ("heldBlockLightValue", "int"),
     ("heldBlockLightValue2", "int"),
+    ("heldItemId", "int"),
+    ("heldItemId2", "int"),
     // Reversed depth terms, then the near and far planes. Packs cannot name it.
     ("lvDepthTerms", "vec4"),
 ];
@@ -502,6 +504,18 @@ mod tests {
                 vec![value; shape(kind).unwrap().0]
             })
             .collect()
+    }
+
+    #[test]
+    fn packs_both_held_item_ids_as_signed_integers() {
+        let mut layout = Layout::default();
+        layout.declare("heldItemId", "int").unwrap();
+        layout.declare("heldItemId2", "int").unwrap();
+        let block = layout
+            .write(&client(&[("heldItemId", 65535.0), ("heldItemId2", -1.0)]))
+            .unwrap();
+        assert_eq!(&block[..4], &65535_i32.to_le_bytes());
+        assert_eq!(&block[4..8], &(-1_i32).to_le_bytes());
     }
 
     #[test]

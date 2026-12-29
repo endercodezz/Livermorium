@@ -129,7 +129,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     /** The main target as the game last saw it, before it draws translucent objects. */
     private var snapshot: Image? = null
     private val owned = ArrayList<AutoCloseable>()
-    private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f)
+    private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f, source.itemIds)
     private val timers = ArrayList<TimerQuery>()
     private val times = FloatArray(3)
     private val uniforms = own(device.createBuffer({ "Livermorium uniforms" },

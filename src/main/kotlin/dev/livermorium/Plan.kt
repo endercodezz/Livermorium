@@ -3,6 +3,7 @@ package dev.livermorium
 import com.google.gson.Gson
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
+import net.minecraft.world.item.Item
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.Property
@@ -22,10 +23,11 @@ internal class PassPlan(val name: String, val vertex: String, val fragment: Stri
     val blend: List<String>)
 internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float)
 internal class BlockPlan(val id: Int, val name: String, val states: List<String>)
+internal class ItemPlan(val id: Int, val name: String)
 internal class BufferPlan(val index: Int, val format: String, val clear: Boolean)
 internal class TexturePlan(val resource: String, val prefix: String, val path: String)
 internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val terrain: PassPlan?, val water: PassPlan?,
-    val blocks: List<BlockPlan>, val passes: List<PassPlan>,
+    val blocks: List<BlockPlan>, val items: List<ItemPlan>?, val passes: List<PassPlan>,
     val buffers: List<BufferPlan>, val textures: List<TexturePlan>, val noise: Int, val sunRotation: Float,
     val notes: List<String>)
 
@@ -36,6 +38,17 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?,
     val images: Map<TexturePlan, ByteArray>, val notes: List<String>) : AutoCloseable {
     /** Pack id per block state, or -1. Needs the game's registries. */
     val blockIds by lazy { blockIds(plan.blocks) }
+    val itemIds by lazy {
+        plan.items?.let { entries ->
+            val ids = HashMap<Item, Int>()
+            for (entry in entries) {
+                val name = Identifier.tryParse(entry.name) ?: continue
+                val item = BuiltInRegistries.ITEM.getOptional(name).orElse(null) ?: continue
+                ids.putIfAbsent(item, entry.id)
+            }
+            ids
+        }
+    }
     val names get() = listOfNotNull(shadow).plus(passes).map { it.plan.name }
     override fun close() = Native.release(plan.id)
 }

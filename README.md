@@ -24,6 +24,10 @@ Built-in effects are Identity (no change, for testing), Depth, Monochrome and Su
 
 ## Shader packs
 
+While a world is open, saving or replacing the selected ZIP reloads it automatically once the file settles. If a broken ZIP disables the effect, save a corrected copy at the same path to try again.
+
+Packs can assign IDs to held items in `shaders/item.properties`. The uniforms `heldItemId` and `heldItemId2` report the main and off hand respectively. Both default to 0 without that file. With it, empty hands and unmapped items report -1.
+
 Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
@@ -72,10 +76,11 @@ GPU tests need a real Vulkan device. They run without a visible window, sound or
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=image
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=life
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=items
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, and run the packs in `.tmp/packs/`. `-PworldTest=terrain` repeats those events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, check held item IDs and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 

@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.TextureAtlas
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.item.BlockItem
+import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.material.FogType
 import org.joml.Matrix4f
@@ -14,7 +15,8 @@ import kotlin.math.exp
 import kotlin.math.floor
 
 /** Camera, sky and history values for one plan. Render thread only. */
-internal class FrameState(private val rotation: Float, private val shadowDistance: Float) {
+internal class FrameState(private val rotation: Float, private val shadowDistance: Float,
+    private val itemIds: Map<Item, Int>?) {
     private class Slot(val offset: Int, val size: Int)
 
     private val slots = HashMap<String, Slot>()
@@ -189,8 +191,17 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         put("atlasSize", atlas.getWidth(0).toFloat(), atlas.getHeight(0).toFloat())
         put("alphaTestRef", 0.1f)
         fun glow(item: ItemStack?) = (item?.item as? BlockItem)?.block?.defaultBlockState()?.lightEmission?.toFloat() ?: 0f
-        put("heldBlockLightValue", glow(mc.player?.mainHandItem))
-        put("heldBlockLightValue2", glow(mc.player?.offhandItem))
+        fun held(stack: ItemStack?): Float {
+            val ids = itemIds ?: return 0f
+            if (stack == null || stack.isEmpty) return -1f
+            return ids[stack.item]?.toFloat() ?: -1f
+        }
+        val main = mc.player?.mainHandItem
+        val off = mc.player?.offhandItem
+        put("heldBlockLightValue", glow(main))
+        put("heldBlockLightValue2", glow(off))
+        put("heldItemId", held(main))
+        put("heldItemId2", held(off))
         put("lvDepthTerms", *depth)
 
         lastModelView.set(modelView)

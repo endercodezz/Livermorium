@@ -46,6 +46,7 @@ class Smoke {
             println("JNI smoke passed")
             val amber = "zip:build/packs/Amber.zip"
             prepare(amber).use {
+                check(it.plan.items == null)
                 check(it.names == listOf("composite", "final"))
                 check(it.plan.gain == 1f && it.plan.notes.isEmpty())
             }
@@ -76,10 +77,12 @@ class Smoke {
                 uniform sampler2D texture; varying vec2 uv; varying vec4 tint; varying float water;
                 void main() { /* DRAWBUFFERS:01 */ gl_FragData[0] = texture2D(texture, uv) * tint; gl_FragData[1] = vec4(water); }"""
             val files = mapOf("block.properties" to "block.8=minecraft:water\n", "gbuffers_terrain.vsh" to vertex,
+                "item.properties" to "#if MC_VERSION >= 12000\nitem.17=torch mod:lamp\n#else\nitem.1=stone\n#endif\n",
                 "gbuffers_terrain.fsh" to fragment, "gbuffers_water.vsh" to vertex, "gbuffers_water.fsh" to fragment,
                 "final.fsh" to """#version 120
                     uniform sampler2D colortex1; varying vec2 texcoord;
-                    void main() { gl_FragColor = texture2D(colortex1, texcoord); }""")
+                    uniform int heldItemId, heldItemId2;
+                    void main() { gl_FragColor = texture2D(colortex1, texcoord) * float(heldItemId + heldItemId2); }""")
             ZipOutputStream(Files.newOutputStream(file)).use { zip ->
                 for ((name, text) in files) {
                     zip.putNextEntry(ZipEntry("shaders/$name"))
@@ -90,6 +93,7 @@ class Smoke {
                 check(it.notes.isEmpty() && it.names == listOf("final")) { it.notes }
                 check(checkNotNull(it.terrain).plan.targets == listOf(0, 1) && checkNotNull(it.water).plan.blend.size == 2)
                 check(it.plan.blocks.single().let { block -> block.id == 8 && block.name == "minecraft:water" })
+                check(it.plan.items?.map { item -> item.name to item.id } == listOf("minecraft:torch" to 17, "mod:lamp" to 17))
             }
         } finally { Files.delete(file) }
     }

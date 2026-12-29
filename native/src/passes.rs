@@ -161,7 +161,7 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
     });
     let optional = |p: &Option<Pass>| p.as_ref().map_or("null".into(), pass);
     format!(
-        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"blocks":{},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
+        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"blocks":{},"items":{},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
         optional(&plan.terrain),
         optional(&plan.water),
         list(&plan.blocks, |b| format!(
@@ -170,6 +170,12 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
             quote(&b.name),
             list(&b.states, |(k, v)| quote(&format!("{k}={v}")))
         )),
+        plan.items.as_ref().map_or_else(
+            || "null".into(),
+            |items| list(items, |(name, id)| {
+                format!(r#"{{"id":{id},"name":{}}}"#, quote(name))
+            })
+        ),
         list(&plan.passes, pass),
         list(&plan.buffers, |(index, b)| format!(
             r#"{{"index":{index},"format":{},"clear":{}}}"#,

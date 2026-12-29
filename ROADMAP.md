@@ -41,7 +41,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [ ] M: Cast shadows from entities and the player.
 - [ ] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
 - [ ] S: Fade new chunks in, as the game and Iris do.
-- [ ] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
+- [x] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
 - [ ] S ★: Fill `relativeEyePosition` and `velocity`. Held light is misplaced in third person without the first.
 - [ ] S ★: Fill `endFlashIntensity` and `endFlashPosition` for the End.
 - [ ] S: Compare one fixed scene with Iris by pixel. Trees must grow the same way in each run.
@@ -69,7 +69,7 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 - [x] S: List the keys in the game's Controls screen, so they can be changed.
 - [x] S ★: Add a button that opens the `shaderpacks` folder.
 - [x] S ★: Accept a ZIP dropped onto the settings screen.
-- [ ] S: Reload the current pack when its file changes. Useful for shader authors.
+- [x] S: Reload the current pack when its file changes. Useful for shader authors.
 - [x] S: List what a pack is missing on the settings screen.
 - [x] S ★: Translate the settings screens, starting with Russian.
 - [ ] M: Add a split view with the effect on one side and the vanilla image on the other.
