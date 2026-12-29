@@ -45,4 +45,8 @@ bash gradlew --project-cache-dir .tmp/project clean build
 
 Find the platform JAR in `build/libs/`. Gradle runs Cargo in release mode, packages the native library and includes dependency notices in `META-INF/native-licenses.txt`. The JVM tests load that JAR and compile the diagnostic shader. For development, replace `clean build` with `runClient`. Loom uses `.tmp/run/` as the game directory. Keep local test packs in `.tmp/run/shaderpacks/`.
 
-See [architecture](docs/architecture.md), [validation](docs/validation.md), [roadmap](ROADMAP.md) and [contributor instructions](AGENTS.md). No project distribution license has been selected.
+See [architecture](docs/architecture.md), [validation](docs/validation.md), [roadmap](ROADMAP.md) and [contributor instructions](AGENTS.md).
+
+## License
+
+Copyright 2026 endercodezz. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies keep their own licenses.
