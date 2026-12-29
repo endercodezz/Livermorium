@@ -44,7 +44,8 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
 - [x] S ★: Fill `relativeEyePosition` and `velocity` for third-person lighting and camera motion.
 - [x] S ★: Fill `endFlashIntensity` and `endFlashPosition` for the End.
-- [ ] S: Compare one fixed scene with Iris by pixel. Trees must grow the same way in each run.
+- [x] S: Compare one fixed scene with Iris by pixel. See [the results](docs/validation.md#image).
+- [ ] S: Keep the gaps in leaves seen from the side. They turn solid there, but not in Iris.
 
 ### Match and beat Iris and Sodium in speed
 

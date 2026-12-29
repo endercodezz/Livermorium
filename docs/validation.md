@@ -114,7 +114,20 @@ With Sodium, the `image`, `life` and `packs` tests pass. The status shows "no sh
 
 ### Image
 
-In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. This was judged by eye. Trees grow differently in each run, so no pixel comparison was made. The hand differs, because the game still draws it.
+In the pack scene, lit and shadowed grass, leaves, stone, water reflections and stained glass look close to Iris with BSL and Complementary Reimagined. The hand differs, because the game still draws it.
+
+The `packs` and `reference` tests build the same trees in every run and take one shot without the HUD and hand. `packs` compares its shot with the Iris one. The table shows the largest channel difference per pixel, from 0 to 255: its mean, and the share of pixels above 16. It was measured on the RTX 5060 Ti at 854x480 with the same texture filtering and cloud range. "Repeat" compares two runs of Livermorium.
+
+| Pack | Part | Iris, mean | Iris, above 16 | Repeat, mean | Repeat, above 16 |
+| --- | --- | --- | --- | --- | --- |
+| BSL | Sky and trees | 17.55 | 36.77% | 0.71 | 0.05% |
+| BSL | Ground | 2.69 | 3.75% | 0.56 | 0.00% |
+| Complementary Reimagined | Sky and trees | 2.82 | 3.58% | 0.89 | 0.73% |
+| Complementary Reimagined | Ground | 2.42 | 2.65% | 0.62 | 0.08% |
+
+- The BSL sky differs because its clouds are in another position. They move with time, and the two mods probably start that clock at different moments. This was not confirmed.
+- Leaves seen from the side are solid, while Iris keeps the gaps between them.
+- The bottom of the pool lacks a blue tint and stained glass casts no shadow, because translucent blocks do not cast shadows yet.
 
 ### Frame time with pack terrain
 
