@@ -54,15 +54,14 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [ ] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.
 - [ ] M: Skip work that cannot change the image, such as passes whose output nothing reads.
 - [ ] M: Redraw distant shadows less often when neither the sun nor the player has moved far.
-- [ ] S: Benchmark render distances 16 and 32, flying and chunk loading.
-- [ ] L: Draw terrain faster than Sodium. This needs our own meshing, culling and batching, and would give shadows a source that does not depend on the game's buffers.
+
+Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 
 ### Run more packs
 
 - [ ] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
 - [ ] M: Support compute programs. Photon 1.4 needs them.
 - [ ] M: Support 3D textures and image writes. Photon also needs 3D textures.
-- [ ] M: Show shadows and pack terrain when Sodium is installed.
 
 ### Make it pleasant to use
 
@@ -95,7 +94,7 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 
 ## Performance and hardware
 
-- Profile representative worlds before choosing bottlenecks. Add asynchronous section meshing, conservative culling, draw batching, GPU retirement and pipeline caches in independently measurable changes.
+- Profile representative worlds before choosing bottlenecks. The tasks are in [0.4.0](#040--faster-game).
 - Validate jitter, motion vectors and depth reprojection first. Then evaluate DLSS Super Resolution, DLAA, FSR, XeSS and dynamic resolution against the same captures. Review the current official SDK and license for each platform before integration.
 - Evaluate frame generation and multi-frame generation only after establishing latency, UI separation, present ownership and lifetime guarantees.
 - Introduce portable Vulkan ray queries or ray tracing pipelines behind feature gates. Budget acceleration structure builds, updates and memory. Investigate path tracing separately after establishing denoising and temporal stability.
@@ -139,6 +138,37 @@ Make it fast:
 - [ ] L: Render the world at a lower resolution and upscale it with FSR. Check its license first.
 
 Done when every target is measured, and the pack has comparison screenshots with vanilla and BSL.
+
+## 0.4.0 — Faster game
+
+Make the game itself faster, with or without shaders. On a weak PC the game can be slow before any shader runs, so a light pack alone is not enough.
+
+Only the client changes. Mob behavior, redstone and world generation stay as they are. Every optimization has a switch, and turns itself off when another mod already does the same job.
+
+Measure first:
+
+- [ ] S: Benchmark render distances 16 and 32, flying, chunk loading and a crowd of mobs. Compare with and without Sodium.
+- [ ] S: Split each frame into processor and GPU time, to see which one holds it back.
+- [ ] S ★: Repeat on a weak PC. The development PC is too fast to show these problems.
+
+Work together with Sodium:
+
+- [ ] M: Show shadows and pack terrain when Sodium is installed. Today it turns both off.
+- [ ] S: Run the world tests with Sodium in every comparison, so its updates do not break this unnoticed.
+
+Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast already do:
+
+- [ ] M: Skip mobs and block entities hidden behind walls. They must still cast shadows into view.
+- [ ] M: Draw chests, signs and other block entities in batches.
+- [ ] S: Update distant animations less often.
+- [ ] M: Draw particles in batches and skip the ones outside the view.
+- [ ] M: Smooth out stutter while chunks load.
+
+Decide after measuring:
+
+- [ ] L: Draw terrain with our own renderer in Rust. It needs our own meshing, culling and batching, and would give shadows a source that does not depend on the game's buffers. Start only if the measurements show it can clearly beat Sodium.
+
+Done when each optimization has a measurement with the switch on and off, and the image stays the same.
 
 ## 0.6.0 — Livermorium reference shader pack
 
