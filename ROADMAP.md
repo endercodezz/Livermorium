@@ -34,7 +34,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 ### Match Iris in the image
 
-- [ ] M: Draw the sky, sun, moon and stars with `gbuffers_skybasic` and `gbuffers_skytextured`. This should fix the bright band at the horizon in BSL.
+- [x] M: Draw the sky, sun, moon and stars with `gbuffers_skybasic` and `gbuffers_skytextured`. Hide the game's clouds when a pack replaces them, which were the bright band at the horizon in BSL.
 - [ ] M: Draw entities and block entities with pack programs. Fill `entityId` and `blockEntityId`.
 - [ ] M: Draw the hand and held items with `gbuffers_hand`. A held torch looks dull at night today.
 - [ ] M: Draw particles, weather and clouds with pack programs.

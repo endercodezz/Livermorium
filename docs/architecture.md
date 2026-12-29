@@ -62,6 +62,10 @@ Pack terrain uses the draws the game prepared, without copying geometry. The sec
 
 Terrain and water programs also read the game's visibility per section and discard a growing share of pixels while a chunk fades in. This needs one free varying. A pack that already uses all 16 draws without the fade.
 
+The game always draws its own sky. When a pack has sky programs, the chain then replaces every pixel that still holds the cleared depth, after the terrain so hidden sky is never shaded. It first fills those pixels with the fog color, then draws the game's own sun, moon, star and End geometry with the pack's programs. The sky disc comes from the chain's own buffer and continues below the horizon, because packs compute their sky per pixel and expect geometry everywhere. The transform, color and `renderStage` of each draw are push constants. If either program is missing or fails, the game's whole sky stays. The End needs only the textured program.
+
+The End flash is left out when a pack reads `endFlashPosition`, since such a pack shows it in its own way. The game's clouds are left out when a pack sets `clouds=off` or its `gbuffers_clouds` program starts with `discard`.
+
 Known gaps are the remaining `gbuffers` programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes, more than four color attachments and separate translucent shadow depth.
 
 ## Renderer contracts for subsequent work

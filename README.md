@@ -2,7 +2,7 @@
 
 Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds terrain shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
-Minecraft draws the entities, sky and, without a shader pack, the terrain and water. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Ray queries are available for diagnostics only. The world renderer still uses rasterization and has no upscaling or frame generation.
+Minecraft draws the entities and, without a shader pack, the sky, terrain and water. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Ray queries are available for diagnostics only. The world renderer still uses rasterization and has no upscaling or frame generation.
 
 ## Install and use
 
@@ -32,7 +32,7 @@ For third-person lighting, subtract `relativeEyePosition` (vec3) from the camera
 
 In the End, `endFlashIntensity` (float) follows the brightness of the sky flash. `endFlashPosition` (vec3) points toward it in view space at a distance of 100 units. Both are zero outside the End.
 
-Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
+Livermorium runs a pack's shadow, terrain, water, sky, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. The pack also draws the sky, sun, moon and stars, and can hide the game's clouds. Minecraft still draws the entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
 | --- | --- |
@@ -92,6 +92,7 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=pa
 The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
+- `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
 
