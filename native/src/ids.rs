@@ -49,11 +49,11 @@ pub fn blocks(properties: &[(String, String)]) -> Vec<Block> {
     blocks
 }
 
-/// Items have no block state predicates. A missing namespace means Minecraft.
-pub fn items(properties: &[(String, String)]) -> Vec<(String, u16)> {
+/// Items and entities have no state predicates. A missing namespace means Minecraft.
+pub fn names(prefix: &str, properties: &[(String, String)]) -> Vec<(String, u16)> {
     let mut items = Vec::new();
     for (key, value) in properties {
-        let Some(id) = key.strip_prefix("item.").and_then(|v| v.parse().ok()) else {
+        let Some(id) = key.strip_prefix(prefix).and_then(|v| v.parse().ok()) else {
             continue;
         };
         for entry in value.split_whitespace() {
@@ -92,13 +92,16 @@ mod tests {
 
     #[test]
     fn reads_item_groups_without_state_rules() {
-        let entries = items(&[
-            ("item.65535".into(), "torch mod:lamp a:b:c :bad x=y".into()),
-            ("item.0".into(), "minecraft:stick".into()),
-            ("block.1".into(), "glass".into()),
-            ("item.65536".into(), "stone".into()),
-            ("item.-1".into(), "dirt".into()),
-        ]);
+        let entries = names(
+            "item.",
+            &[
+                ("item.65535".into(), "torch mod:lamp a:b:c :bad x=y".into()),
+                ("item.0".into(), "minecraft:stick".into()),
+                ("block.1".into(), "glass".into()),
+                ("item.65536".into(), "stone".into()),
+                ("item.-1".into(), "dirt".into()),
+            ],
+        );
         assert_eq!(
             entries,
             [

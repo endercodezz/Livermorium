@@ -23,6 +23,31 @@ pub enum Kind {
     Water,
     /// Sky shapes, sun, moon and stars drawn behind everything else.
     Sky,
+    /// Entities, block entities, items, particles and weather drawn from the camera.
+    Feature,
+    /// The same geometry held in front of the camera, with the hand's own projection.
+    Hand,
+    /// The same geometry drawn into the shadow map.
+    Caster,
+}
+
+impl Kind {
+    /// Drawn from the camera into the world, with the game's reversed depth.
+    pub fn camera(self) -> bool {
+        matches!(
+            self,
+            Kind::Terrain | Kind::Water | Kind::Feature | Kind::Hand
+        )
+    }
+
+    /// Uses vertices the game builds on the CPU.
+    pub fn feature(self) -> bool {
+        matches!(self, Kind::Feature | Kind::Hand | Kind::Caster)
+    }
+
+    pub fn shadow(self) -> bool {
+        matches!(self, Kind::Shadow | Kind::Caster)
+    }
 }
 
 /// How terrain vertices and the fixed-function alpha test behave.
@@ -98,6 +123,11 @@ void lvLoad() {
 const TERRAIN_DRAW: &str =
     "layout(push_constant) uniform LvDraw { ivec4 block; vec4 offset; } lvDraw;\n";
 
+/// Values that change between feature draws, visible to both stages.
+const FEATURE_DRAW: &str = "layout(push_constant) uniform LvFeature { int lvParts; int lvStage; };
+#define renderStage lvStage
+";
+
 /// Values that change between the draws of one sky program, visible to both stages.
 const SKY_DRAW: &str = "layout(push_constant) uniform LvSky { mat4 lvModelView; vec4 lvTint; int lvParts; int lvStage; };
 #define renderStage lvStage
@@ -131,6 +161,17 @@ float lvFragDepth() {
 }
 #define lvFragCoord vec4(gl_FragCoord.xy, lvFragDepth(), gl_FragCoord.w)
 ";
+
+/// The hand's depth does not follow its distance, so undo the conversion of the vertex stage.
+const HAND_DEPTH: &str = "
+float lvFragDepth() {
+    float near = lvDepthTerms.z, far = lvDepthTerms.w;
+    return clamp(far * (1.0 - near * (gl_FragCoord.z + lvDepthTerms.x) / lvDepthTerms.y) / (far - near), 0.0, 1.0);
+}
+#define lvFragCoord vec4(gl_FragCoord.xy, lvFragDepth(), gl_FragCoord.w)
+";
+
+const FEATURES: &str = include_str!("../glsl/feature.glsl");
 
 const LIBRARY: &str = "
 float lvShadowTexture(sampler2D s, vec3 p) {
@@ -169,8 +210,6 @@ fn resource(name: &str) -> String {
         "gaux3" => "colortex6",
         "gaux4" => "colortex7",
         "gdepthtex" => "depthtex0",
-        // Hands are drawn after the pack, so the third depth image equals the second.
-        "depthtex2" => "depthtex1",
         "shadow" | "watershadow" => "shadowtex0",
         "shadowcolor" => "shadowcolor0",
         "tex" | "texture" | "gtexture" => "atlas",
@@ -180,6 +219,7 @@ fn resource(name: &str) -> String {
         alias,
         "depthtex0"
             | "depthtex1"
+            | "depthtex2"
             | "shadowtex0"
             | "shadowtex1"
             | "shadowcolor0"
@@ -567,6 +607,35 @@ fn emit(out: &mut String, tokens: &[String]) {
     }
 }
 
+/// Replace uniforms that differ between batched objects with values from their vertices.
+/// Blocks have no entity, so programs that draw sections read zero.
+fn identities(kind: Kind, vs: &mut Stage, fs: &mut Stage) -> (String, String) {
+    let mut code = [String::new(), String::new()];
+    if matches!(kind, Kind::Fullscreen | Kind::Sky) {
+        return Default::default();
+    }
+    for (index, (stage, code)) in [vs, fs].into_iter().zip(&mut code).enumerate() {
+        stage.uniforms.retain(|(name, kind_name)| {
+            let value = match name.as_str() {
+                _ if !kind.feature() => "0",
+                "entityId" if index == 0 => "lvFindIds().x",
+                "entityId" => "lvIds.x",
+                "blockEntityId" if index == 0 => "lvFindIds().y",
+                "blockEntityId" => "lvIds.y",
+                "entityColor" if index == 0 => "lvFindOverlay()",
+                _ => "lvEntityColor",
+            };
+            let known = matches!(name.as_str(), "entityId" | "blockEntityId" | "entityColor");
+            if known {
+                code.push_str(&format!("{kind_name} {name} = {kind_name}({value});\n"));
+            }
+            !known
+        });
+    }
+    let [vertex, fragment] = code;
+    (vertex, fragment)
+}
+
 pub const DEFAULT_VERTEX: &str = "varying vec2 texcoord; varying vec2 texCoord; void main(){ gl_Position = ftransform(); texcoord = gl_MultiTexCoord0.xy; texCoord = texcoord; }";
 
 /// Slots every Vulkan device can pass between the two stages.
@@ -582,14 +651,19 @@ pub fn link(
     let mut budget = MAX_TOKENS;
     let mut vs = parse(vertex, true, &mut budget).map_err(|e| format!("vertex: {e}"))?;
     let mut fs = parse(fragment, false, &mut budget).map_err(|e| format!("fragment: {e}"))?;
-    let draw = if kind == Kind::Sky {
+    let draw = if kind == Kind::Sky || kind.feature() {
         for stage in [&mut vs, &mut fs] {
             stage.uniforms.retain(|(name, _)| name != "renderStage");
         }
-        SKY_DRAW
+        if kind == Kind::Sky {
+            SKY_DRAW
+        } else {
+            FEATURE_DRAW
+        }
     } else {
         ""
     };
+    let (vertex_ids, fragment_ids) = identities(kind, &mut vs, &mut fs);
 
     let mut samplers: Vec<(String, u32)> = Vec::new();
     let mut declare = |stage: &Stage, own: &[(&str, &str)]| -> Result<String> {
@@ -646,7 +720,7 @@ pub fn link(
         }
         Ok(text + &aliases)
     };
-    let camera = matches!(kind, Kind::Terrain | Kind::Water);
+    let camera = kind.camera();
     // These share the game's reversed depth target.
     let world = camera || kind == Kind::Sky;
     const DEPTH_TERMS: &[(&str, &str)] = &[("lvDepthTerms", "vec4")];
@@ -656,10 +730,18 @@ pub fn link(
         ("gbufferProjection", "mat4"),
         DEPTH_TERMS[0],
     ];
+    const FEATURE: &[(&str, &str)] = &[
+        ("lvBobbing", "mat4"),
+        ("gbufferProjection", "mat4"),
+        DEPTH_TERMS[0],
+    ];
+    const HAND: &[(&str, &str)] = &[("lvHandProjection", "mat4"), DEPTH_TERMS[0]];
     let own = match kind {
         Kind::Fullscreen => &[],
-        Kind::Shadow => LIGHT,
+        Kind::Shadow | Kind::Caster => LIGHT,
         Kind::Terrain | Kind::Water => CAMERA,
+        Kind::Feature => FEATURE,
+        Kind::Hand => HAND,
         Kind::Sky => &[("gbufferProjection", "mat4")],
     };
     let vertex_resources = declare(&vs, own)?;
@@ -701,7 +783,8 @@ pub fn link(
     }
     // The game supplies visibility per section. Match its fully visible near field.
     // A pack that already uses every slot keeps its terrain and only loses the fade.
-    let fades = camera && location < MAX_VARYINGS;
+    let sections = matches!(kind, Kind::Terrain | Kind::Water);
+    let fades = sections && location < MAX_VARYINGS;
     let visibility = if fades {
         outs.push_str(&format!(
             "layout(location=1) in float lvSectionVisibility;\nlayout(location={location}) out float lvVisibility;\n"
@@ -714,6 +797,27 @@ pub fn link(
     } else {
         ""
     };
+    let mut tagged = String::new();
+    if fragment_ids.contains("lvIds") {
+        outs.push_str(&format!(
+            "layout(location={location}) flat out ivec4 lvIds;\n"
+        ));
+        ins.push_str(&format!(
+            "layout(location={location}) flat in ivec4 lvIds;\n"
+        ));
+        tagged.push_str("lvIds = lvFindIds(); ");
+        location += 1;
+    }
+    if fragment_ids.contains("lvEntityColor") {
+        outs.push_str(&format!(
+            "layout(location={location}) flat out vec4 lvEntityColor;\n"
+        ));
+        ins.push_str(&format!(
+            "layout(location={location}) flat in vec4 lvEntityColor;\n"
+        ));
+        tagged.push_str("lvEntityColor = lvFindOverlay(); ");
+        location += 1;
+    }
     if location > MAX_VARYINGS {
         return Err("Too many varyings".into());
     }
@@ -754,6 +858,15 @@ pub fn link(
             format!("{FULLSCREEN}const vec4 lvLightCoord = vec4(0.0, 240.0, 0.0, 1.0);\n")
         }
         Kind::Sky => SKY.into(),
+        _ if kind.feature() => {
+            // Entities arrive relative to the camera. The game keeps view bobbing in its projection.
+            let (view, projection) = match kind {
+                Kind::Feature => ("(lvBobbing * lvGameView)", "gbufferProjection"),
+                Kind::Hand => ("lvGameView", "lvHandProjection"),
+                _ => ("shadowModelView", "shadowProjection"),
+            };
+            format!("#define lvModelView {view}\n#define lvProjection {projection}\n{FEATURES}")
+        }
         _ => {
             let view = if camera { "gbuffer" } else { "shadow" };
             format!(
@@ -773,20 +886,38 @@ pub fn link(
     };
     // The camera pass shares the game's reversed depth target, so rebuild its exact depth.
     let clip = match kind {
-        Kind::Terrain | Kind::Water => "lvDepthTerms.y - lvDepthTerms.x * gl_Position.w",
+        Kind::Terrain | Kind::Water | Kind::Feature => {
+            "lvDepthTerms.y - lvDepthTerms.x * gl_Position.w"
+        }
+        // Packs recognize the hand by a depth range close to the camera. Store the depth that
+        // converts back to it, which also keeps the hand in front of the world.
+        Kind::Hand => {
+            "(lvDepthTerms.y * (lvDepthTerms.w - (gl_Position.z / gl_Position.w * 0.5 + 0.5) * (lvDepthTerms.w - lvDepthTerms.z)) / (lvDepthTerms.z * lvDepthTerms.w) - lvDepthTerms.x) * gl_Position.w"
+        }
         // Exactly the cleared depth, so only untouched background passes the test.
         Kind::Sky => "0.0",
         _ => "(gl_Position.z + gl_Position.w) * 0.5",
     };
+    let matrices = if kind.feature() {
+        ""
+    } else {
+        "const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),lvLightMatrix,lvLightMatrix,mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));"
+    };
+    // Glints and decals draw the same corners again and must land on the same depth.
+    let exact = if kind.feature() {
+        "invariant gl_Position;\n"
+    } else {
+        ""
+    };
     let vertex = format!(
-        "#version 450\n{draw}{vertex_resources}{outs}{input}{LIBRARY}
+        "#version 450\n{exact}{draw}{vertex_resources}{outs}
 const mat4 lvLightMatrix = mat4(1.0/256.0,0,0,0, 0,1.0/256.0,0,0, 0,0,1.0/256.0,0, 1.0/32.0,1.0/32.0,1.0/32.0,1);
-const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),lvLightMatrix,lvLightMatrix,mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));
+{input}{matrices}{LIBRARY}{vertex_ids}
 vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
 {}
 void main() {{
     lvLoad();
-    {visibility}
+    {tagged}{visibility}
     {assign}
     lvMain();
     gl_Position.z = {clip};
@@ -796,7 +927,7 @@ void main() {{
     );
     // Geometry keeps the fixed-function alpha test packs rely on.
     let (limits, test) = match (first, geometry.alpha_test) {
-        (Some(name), None) if camera => (
+        (Some(name), None) if sections => (
             TERRAIN_DRAW,
             format!("if (lvDraw.offset.w >= 0.0 && {name}.a <= lvDraw.offset.w) discard;"),
         ),
@@ -818,13 +949,15 @@ void main() {{
     } else {
         ""
     };
-    let position = if world {
+    let position = if kind == Kind::Hand {
+        HAND_DEPTH
+    } else if world {
         DEPTH
     } else {
         "#define lvFragCoord gl_FragCoord\n"
     };
     let fragment = format!(
-        "#version 450\n{draw}{limits}{fragment_resources}{ins}{results}{LIBRARY}{position}{}
+        "#version 450\n{draw}{limits}{fragment_resources}{ins}{results}{LIBRARY}{position}{fragment_ids}{}
 void main() {{ {mask} lvMain(); {test} {fade} }}
 ",
         fs.body
@@ -924,6 +1057,43 @@ mod tests {
         assert!(shadow.fragment.contains("#define lvFragCoord gl_FragCoord"));
         assert!(!shadow.vertex.contains("lvSectionVisibility"));
         assert!(!shadow.fragment.contains("lvVisibility"));
+    }
+
+    #[test]
+    fn links_features_with_ids_per_vertex() {
+        let vertex = "uniform int entityId; attribute vec4 at_tangent; varying vec4 c; void main(){ gl_Position = ftransform(); c = gl_Color * float(entityId) + at_tangent; }";
+        let fragment = "uniform int blockEntityId; uniform vec4 entityColor; uniform sampler2D tex; varying vec4 c; void main(){ vec4 a = texture2D(tex, c.xy); a.rgb = mix(a.rgb, entityColor.rgb, entityColor.a); gl_FragData[0] = blockEntityId == 7 ? c : a * gl_FragCoord.z; }";
+        let build = |kind| {
+            let mut layout = Layout::default();
+            let linked = link(vertex, fragment, kind, Geometry::default(), &mut layout).unwrap();
+            assert_eq!(layout.missing().count(), 0);
+            linked
+        };
+        let entity = build(Kind::Feature);
+        assert!(entity.vertex.contains("int entityId = int(lvFindIds().x);"));
+        assert!(entity.vertex.contains("lvIds = lvFindIds();"));
+        assert!(entity.fragment.contains("flat in ivec4 lvIds;"));
+        assert!(
+            entity
+                .fragment
+                .contains("int blockEntityId = int(lvIds.y);")
+        );
+        assert!(
+            entity
+                .fragment
+                .contains("vec4 entityColor = vec4(lvEntityColor);")
+        );
+        assert!(entity.vertex.contains("(lvBobbing * lvGameView)"));
+        assert!(!entity.vertex.contains("lvSectionVisibility"));
+        let hand = build(Kind::Hand);
+        assert!(hand.vertex.contains("lvProjection lvHandProjection"));
+        assert!(hand.fragment.contains("gl_FragCoord.z + lvDepthTerms.x"));
+        let caster = build(Kind::Caster);
+        assert!(caster.vertex.contains("lvModelView shadowModelView"));
+        // Blocks have no entity.
+        let terrain = build(Kind::Terrain);
+        assert!(terrain.vertex.contains("int entityId = int(0);"));
+        assert!(!terrain.fragment.contains("lvIds"));
     }
 
     #[test]

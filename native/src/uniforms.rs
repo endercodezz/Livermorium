@@ -68,6 +68,10 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("heldItemId2", "int"),
     // Reversed depth terms, then the near and far planes. Packs cannot name it.
     ("lvDepthTerms", "vec4"),
+    // View bobbing, which the game keeps in its projection and packs expect in the view.
+    ("lvBobbing", "mat4"),
+    // The hand's projection with the depth range of MC_HAND_DEPTH.
+    ("lvHandProjection", "mat4"),
 ];
 
 /// Float count, std140 size and std140 alignment.

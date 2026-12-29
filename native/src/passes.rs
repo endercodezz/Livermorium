@@ -161,11 +161,21 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
     });
     let optional = |p: &Option<Pass>| p.as_ref().map_or("null".into(), pass);
     format!(
-        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"skyBasic":{},"skyTextured":{},"hidden":{},"blocks":{},"items":{},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
+        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"skyBasic":{},"skyTextured":{},"features":{},"caster":{},"casts":{},"entities":{},"hidden":{},"blocks":{},"items":{},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
         optional(&plan.terrain),
         optional(&plan.water),
         optional(&plan.sky_basic),
         optional(&plan.sky_textured),
+        list(&plan.features, |f| format!(
+            r#"{{"uses":{},"pass":{}}}"#,
+            list(&f.uses, |u| quote(u)),
+            pass(&f.pass)
+        )),
+        optional(&plan.caster),
+        list(&plan.casts, |c| quote(c)),
+        list(&plan.entities, |(name, id)| {
+            format!(r#"{{"id":{id},"name":{}}}"#, quote(name))
+        }),
         list(&plan.hidden, |h| quote(h)),
         list(&plan.blocks, |b| format!(
             r#"{{"id":{},"name":{},"states":{}}}"#,
