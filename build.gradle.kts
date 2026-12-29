@@ -65,6 +65,7 @@ tasks.processResources {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\", \"TestHook\"") }
     }
     from(notices) { into("META-INF") }
+    from("LICENSE") { into("META-INF") }
     dependsOn(nativeBuild)
     from(".tmp/target/release/$library") { into("natives/$platform") }
     filesMatching("fabric.mod.json") { expand("version" to project.version) }
