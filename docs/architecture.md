@@ -60,6 +60,8 @@ Each color buffer has a front and a back image. A pass writes back images, then 
 
 Pack terrain uses the draws the game prepared, without copying geometry. The section compiler stores each face's block state in a word the game leaves unused, and a table maps it to the pack's id. If a terrain program fails to compile, the game keeps drawing its own terrain and the log says so.
 
+One terrain program draws solid and cut-out blocks. Unless the pack sets its own alpha test, a push constant gives each layer the game's limit: none for solid blocks and 0.5 for cut-out ones. The game prepares the smaller images of cut-out textures for that value, so a lower limit would fill the gaps in leaves.
+
 Terrain and water programs also read the game's visibility per section and discard a growing share of pixels while a chunk fades in. This needs one free varying. A pack that already uses all 16 draws without the fade.
 
 The game always draws its own sky. When a pack has sky programs, the chain then replaces every pixel that still holds the cleared depth, after the terrain so hidden sky is never shaded. It first fills those pixels with the fog color, then draws the game's own sun, moon, star and End geometry with the pack's programs. The sky disc comes from the chain's own buffer and continues below the horizon, because packs compute their sky per pixel and expect geometry everywhere. The transform, color and `renderStage` of each draw are push constants. If either program is missing or fails, the game's whole sky stays. The End needs only the textured program.
