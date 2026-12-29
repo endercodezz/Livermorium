@@ -1,9 +1,11 @@
 package dev.livermorium
 
 import com.mojang.blaze3d.platform.NativeImage
+import net.minecraft.client.CameraType
 import net.minecraft.client.Minecraft
 import net.minecraft.client.Screenshot
 import net.minecraft.client.gui.screens.TitleScreen
+import net.minecraft.client.renderer.EndFlashState
 import net.minecraft.client.tutorial.TutorialSteps
 import net.minecraft.world.level.GameType
 import net.minecraft.world.level.LevelSettings
@@ -25,6 +27,7 @@ import kotlin.math.abs
  * "terrain" repeats the "life" events while local packs draw the terrain,
  * "fade" measures coverage on a newly loaded wall,
  * "items" checks both hands and edits the selected ZIP in place,
+ * "uniforms" checks camera motion and a flash in the End,
  * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
  * "profile" correlates slow frames with JVM pauses and samples pass timings,
  * "reference" shoots the pack scene with every effect off,
@@ -168,6 +171,7 @@ object WorldSmoke {
             "terrain" -> terrain()
             "fade" -> fade()
             "speed", "power", "profile" -> speed()
+            "uniforms" -> uniforms()
             "reference" -> {
                 packScene()
                 yield(after(4000))
@@ -234,6 +238,16 @@ object WorldSmoke {
         }
     }
 
+    private suspend fun SequenceScope<() -> Boolean>.checkColor(name: String, expected: Int) {
+        check(WorldEffects.status == "Active: final") { WorldEffects.status }
+        shoot(name)
+        val pixels = shots.getValue(name)
+        // Sample away from the crosshair and hands. The vignette slightly darkens the scene.
+        val rgb = pixels[pixels.size / shotWidth / 3 * shotWidth + shotWidth / 2] and 0xffffff
+        println("WORLD $part $name rgb=${rgb.toString(16)}")
+        check(listOf(0, 8, 16).all { abs((rgb shr it and 255) - (expected shr it and 255)) <= 16 })
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.items() {
         val pack = Files.createTempFile(Path.of("."), "held-", ".zip")
         fun save(items: String?) {
@@ -257,12 +271,7 @@ object WorldSmoke {
         suspend fun SequenceScope<() -> Boolean>.verify(name: String, color: Int) {
             yield { WorldEffects.loaded }
             yield(after(300))
-            shoot(name)
-            val pixels = shots.getValue(name)
-            // Sample away from the crosshair and hands. The vignette slightly darkens the scene.
-            val rgb = pixels[pixels.size / shotWidth / 3 * shotWidth + shotWidth / 2] and 0xffffff
-            println("WORLD items $name rgb=${rgb.toString(16)}")
-            check(listOf(0, 8, 16).all { abs((rgb shr it and 255) - (color shr it and 255)) <= 16 })
+            checkColor(name, color)
         }
         try {
             command("item replace entity @s weapon.mainhand with torch")
@@ -337,6 +346,7 @@ object WorldSmoke {
     private suspend fun SequenceScope<() -> Boolean>.life() {
         select("Sunlight")
         fun healthy(event: String) {
+            GpuSmoke.verifyProbe()
             println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
             check(WorldEffects.status.removeSuffix(" | no shadows") == "Active: shadow > deferred") { "$event: ${WorldEffects.status}" }
         }
@@ -384,6 +394,63 @@ object WorldSmoke {
         println("WORLD life passed")
         mc.stop()
         yield { false }
+    }
+
+    /** Read a diagnostic pack on the first frame of a camera change and while facing an End flash. */
+    private suspend fun SequenceScope<() -> Boolean>.uniforms() {
+        val pack = Files.createTempFile(Path.of("."), "uniforms-", ".zip")
+        val flash = EndFlashState()
+        val tick = (600L until 1200L).first {
+            flash.tick(it)
+            flash.getIntensity(1f) > 0.6f
+        }
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                zip.putNextEntry(ZipEntry("shaders/final.fsh"))
+                zip.write("""#version 120
+                    uniform vec3 relativeEyePosition, endFlashPosition;
+                    uniform float velocity, endFlashIntensity;
+                    void main() {
+                        vec3 c = vec3(0.0);
+                        if (length(endFlashPosition) == 0.0 && endFlashIntensity == 0.0) {
+                            if (length(relativeEyePosition) < 0.01 && velocity == 0.0) c.r = 1.0;
+                            if (relativeEyePosition.y > 2.0 && relativeEyePosition.z < -3.0) {
+                                if (abs(velocity - 4.0) < 0.01) c.g = 1.0;
+                                if (velocity == 0.0) c.b = 1.0;
+                            }
+                        }
+                        if (abs(endFlashIntensity - ${flash.getIntensity(1f)}) < 0.001 &&
+                            distance(endFlashPosition, vec3(0.0, 0.0, -100.0)) < 0.1) c = vec3(1.0, 1.0, 0.0);
+                        gl_FragColor = vec4(c, 1.0);
+                    }""".trimIndent().toByteArray())
+            }
+            mc.options.cameraType = CameraType.FIRST_PERSON
+            select("zip:" + pack.toAbsolutePath().normalize())
+            checkColor("first", 0xff0000)
+            mc.options.cameraType = CameraType.THIRD_PERSON_BACK
+            yield { true }
+            checkColor("moving", 0x00ff00)
+            checkColor("still", 0x0000ff)
+            // Return to the eyes while paused. The first resumed frame must forget the four-block move.
+            WorldEffects.pause()
+            mc.options.cameraType = CameraType.FIRST_PERSON
+            yield { true }
+            WorldEffects.pause()
+            yield { true }
+            checkColor("resumed", 0xff0000)
+            command("execute in minecraft:the_end run tp @s 0.5 200 0.5 ${flash.yAngle} ${flash.xAngle}")
+            yield { mc.level?.dimension()?.identifier()?.path == "the_end" && mc.gui.screen() == null }
+            command("time set $tick")
+            yield(after(1500))
+            checkColor("flash", 0xffff00)
+            command("execute in minecraft:overworld run tp @s 0.5 200 0.5 0 35")
+            yield { mc.level?.dimension()?.identifier()?.path == "overworld" && mc.gui.screen() == null }
+            yield(after(1500))
+            checkColor("return", 0xff0000)
+        } finally {
+            mc.options.cameraType = CameraType.FIRST_PERSON
+            Files.deleteIfExists(pack)
+        }
     }
 
     /** Resize, reload, both dimensions and shutdown with packs that own terrain passes. */

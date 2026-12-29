@@ -6,7 +6,7 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 | Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, 23 Rust tests | Passed |
+| Cargo format, Clippy with warnings denied, 29 Rust tests | Passed |
 | Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber, a small terrain pack and the local packs |
 | Pack import, JVM | Verified byte-for-byte installation, duplicate protection, invalid ZIP rejection and cleanup in a temporary directory |
 | Menu, 26.4.1 GPU client | Verified both key mappings, English and Russian resources, and settings and compatibility screen initialization at 320 × 240 with title and pause parents. Physical key presses, OS file drops and opening the file manager were not tested manually. |
@@ -16,6 +16,18 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 | `terrain` world test, 26.4.1 | Passed. BSL and Complementary Reimagined survive two resizes, a reload, Nether and back, both transparency modes and exit |
 | `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon is refused with a reason |
 
+## Vulkan ray query
+
+Windows 11, GeForce RTX 5060 Ti, driver 610.88, Vulkan 1.4.341, hidden 854×480 client. The smoke tests used Khronos validation layer 1.4.370 from a local SDK directory. To reproduce in the README build environment, point `VK_LAYER_PATH` at the directory containing its manifest and DLL. Set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT` and `VK_LOADER_DEBUG=layer`. Confirm that the loader inserted the device layer.
+
+| Gradle runClient arguments | Observed |
+| --- | --- |
+| `-PgpuTest` on 26.4.1 and with `-PminecraftVersion=26.4` | Ray Query enabled. The GPU returned `[1, 0, 0, 1]` on each version. All 15 raster readbacks passed per run. |
+| `-PgpuTest -PdisableRayQuery` on 26.4.1 | Physical support true, device feature disabled. Only the module probe ran. All 15 raster readbacks passed. |
+| `-PgpuTest -PworldTest=life` on 26.4.1 | All four rays matched after each resize (640×480, 1100×620, 854×480) and each of three resource reloads. Dimension changes and shutdown passed. |
+
+No Vulkan validation errors or synchronization hazards appeared in these runs. The loader reported a missing third-party overlay manifest. The opt-out run uses the same capable GPU. Hardware without ray query support and manual menu interaction remain untested. These probes trace only built-in test geometry.
+
 ## Held items and ZIP reload
 
 The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
@@ -23,6 +35,14 @@ The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42,
 ## Chunk fade
 
 The `fade` test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, 854×480. It creates a wall before loading the surrounding chunks, then teleports the spectator to a viewpoint 42 blocks away. With a one-second fade, the test pack drew 377 wall pixels in the first nonempty sample, 4,519 after another 300 ms and 11,716 after settling. The shader uses the per-section visibility and the game's 16–32 block distance transition. Dithering preserves depth and material data for covered pixels. Shadow casters remain solid.
+
+## Camera motion and End flashes
+
+The `uniforms` world test passed on Windows 11 with Minecraft 26.4.1, JDK 25.0.5.1, Rust 1.100.1 (Windows GNU), GeForce RTX 5070 Ti, NVIDIA 617.42 and Vulkan. It ran in a hidden 854×480 window with seed 42, render distance 8 and frozen ticks.
+
+A temporary ZIP colors the frame according to the uniforms it receives. The first-person frame was red. Switching to the rear camera at 35° pitch gave a positive Y offset, a negative Z offset and four blocks of travel (green). The next frame reported zero travel (blue). Moving back to first person while the pack was paused gave zero travel on resume (red).
+
+The test finds a tick with flash intensity above 0.6 using Minecraft's `EndFlashState`, sets the End clock to that tick and faces the flash. The frame was yellow, indicating that intensity matched within 0.001 and the view-space position was within 0.1 of `(0, 0, -100)`. Returning to the Overworld gave zero for both flash uniforms (red).
 
 ## Frame comparison
 
@@ -114,7 +134,7 @@ Longer render distances, moving cameras and chunk loading were not measured.
 
 ## Not verified
 
-- Vulkan validation layers were not installed, so no run used them.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query.
 - Linux, AMD, Intel and non-Vulkan backends.
 - Pack images were inspected by eye. Sky, entity, hand, particle and weather programs do not run.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.

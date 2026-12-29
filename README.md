@@ -2,7 +2,7 @@
 
 Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds terrain shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
-Minecraft draws the entities, sky and, without a shader pack, the terrain and water. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. It has no upscaling, frame generation or ray tracing.
+Minecraft draws the entities, sky and, without a shader pack, the terrain and water. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Ray queries are available for diagnostics only. The world renderer still uses rasterization and has no upscaling or frame generation.
 
 ## Install and use
 
@@ -13,7 +13,7 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
 - **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect. Enable it and open **GPU passes** to see each active program in milliseconds. Each reading includes its mipmap generation. Rows starting with `lv/` measure the renderer’s own clears, depth conversions and color transfers. The total includes setup.
-- **Test Vulkan** creates and destroys a small shader module and reports total device-local heap size, not available VRAM.
+- **Test Vulkan** checks shader module creation and reports total device-local heap size. On a device with Ray Query enabled it also traces four rays against a test triangle. A passing result shows **4/4**. The test waits for GPU completion and may pause the game briefly. Start with `-Dlivermorium.disableRayQuery=true` to skip the optional feature request and ray test.
 - **Open shaderpacks** opens the folder in your file manager. You can also drop one ZIP up to 64 MiB onto the Livermorium settings screen. After validation, select it with **Effect**. Existing files are never replaced.
 - **Compatibility** lists known limitations of the active effect or the reason it failed to load. Enter a world to load the selected pack. Technical messages and pack option names may remain in English.
 - **Scan ZIPs** reports what each pack contains in `logs/latest.log`.
@@ -27,6 +27,10 @@ Built-in effects are Identity (no change, for testing), Depth, Monochrome and Su
 While a world is open, saving or replacing the selected ZIP reloads it automatically once the file settles. If a broken ZIP disables the effect, save a corrected copy at the same path to try again.
 
 Packs can assign IDs to held items in `shaders/item.properties`. The uniforms `heldItemId` and `heldItemId2` report the main and off hand respectively. Both default to 0 without that file. With it, empty hands and unmapped items report -1.
+
+For third-person lighting, subtract `relativeEyePosition` (vec3) from the camera position to find the camera entity's interpolated eyes in world space. `velocity` (float) gives the distance the camera moved in blocks since the previous frame. It is zero when camera history resets.
+
+In the End, `endFlashIntensity` (float) follows the brightness of the sky flash. `endFlashPosition` (vec3) points toward it in view space at a distance of 100 units. Both are zero outside the End.
 
 Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
@@ -74,13 +78,15 @@ GPU tests need a real Vulkan device. They run without a visible window, sound or
 
 ```sh
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PdisableRayQuery
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=image
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=life
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=items
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=uniforms
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, check held item IDs and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=fade` measures gradual coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=fade` measures gradual coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 

@@ -1,6 +1,8 @@
 package dev.livermorium
 
 import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice
+import dev.livermorium.mixin.DeviceAccess
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
@@ -64,8 +66,9 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         line(-112, "LIVERMORIUM   /   0.2.0", 0xff77e8ce.toInt())
         line(-99, info.backendName() + "  /  " + info.name())
         line(-87, info.driverInfo())
-        val rt = info.underlyingExtensions().contains("VK_KHR_ray_tracing_pipeline")
-        line(-75, ui("limits", info.limits().maxTextureSize(), Component.translatable(if (rt) "gui.yes" else "gui.no")).string)
+        val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()
+        val rt = (backend as? VulkanDevice)?.let(RaySupport::check) ?: RaySupport.State.UNKNOWN
+        line(-75, ui("limits", info.limits().maxTextureSize(), ui("ray.$rt")).string)
         line(-63, if (Client.timing) Client.stats else ui("disabled").string)
         line(-51, if (Client.timing) ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else "")
         line(58, when {

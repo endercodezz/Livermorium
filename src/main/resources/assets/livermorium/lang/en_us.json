@@ -13,7 +13,7 @@
   "livermorium.scan": "Scan ZIPs",
   "livermorium.folder": "Open shaderpacks",
   "livermorium.options": "Options",
-  "livermorium.limits": "Max texture %s · RT pipeline: %s",
+  "livermorium.limits": "Max texture %s · Ray Query: %s",
   "livermorium.disabled": "Frame timing disabled",
   "livermorium.gpu": "Effect GPU %s ms",
   "livermorium.paused": "Paused, press %s to resume",
@@ -58,5 +58,10 @@
   "livermorium.shadows": "Shadows with this terrain renderer",
   "livermorium.read_error": "Cannot read options",
   "livermorium.bind_settings": "Assign a settings key in Controls",
-  "livermorium.bind_toggle": "Paused. Assign a toggle key in Controls"
+  "livermorium.bind_toggle": "Paused. Assign a toggle key in Controls",
+  "livermorium.ray.UNKNOWN": "unknown",
+  "livermorium.ray.UNSUPPORTED": "unsupported",
+  "livermorium.ray.DISABLED": "supported, off",
+  "livermorium.ray.ENABLED": "enabled",
+  "livermorium.ray.passed": "Ray Query passed (4/4) · %s"
 }
