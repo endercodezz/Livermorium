@@ -1,5 +1,8 @@
 {
   "livermorium.timing": "Frame timing: %s",
+  "livermorium.breakdown": "GPU passes",
+  "livermorium.pass_time": "GPU time per pass (ms)",
+  "livermorium.no_samples": "Waiting for an active effect",
   "livermorium.effect": "Effect: %s",
   "livermorium.Off": "Off",
   "livermorium.Identity": "Identity",

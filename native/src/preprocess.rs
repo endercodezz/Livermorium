@@ -213,11 +213,20 @@ impl State<'_> {
         let text = files.get(key).ok_or_else(|| format!("Missing {key}"))?;
         stack.push(key.into());
         self.spend(text.len() + 1)?;
-        let mut lines = text.lines();
+        let mut lines = text.lines().peekable();
         while let Some(first) = lines.next() {
             let mut line = first.trim_end_matches('\r').to_owned();
             while line.ends_with('\\') {
                 line.pop();
+                // Some block lists end with a continuation just before #endif.
+                // Keep the directive on its own line, including in inactive branches.
+                if self.mode == Mode::Properties
+                    && lines
+                        .peek()
+                        .is_some_and(|s| s.trim_start().starts_with('#'))
+                {
+                    break;
+                }
                 line.push_str(lines.next().unwrap_or_default().trim_end_matches('\r'));
             }
             self.line(&line, key, stack)
@@ -865,6 +874,28 @@ mod tests {
                 ("shadowMapResolution".into(), "1024".into())
             ]
         );
+    }
+
+    #[test]
+    fn property_continuations_stop_before_directives() {
+        let input = r"#if 1
+block.1=stone \
+ dirt \
+ #endif
+#if 0
+block.2=grass \
+#endif
+block.3=sand";
+        let files = Sources::from([("block.properties".into(), input.into())]);
+        let out = run(
+            &files,
+            "block.properties",
+            &[],
+            &BTreeMap::new(),
+            Mode::Properties,
+        )
+        .unwrap();
+        assert_eq!(out.code, "block.1=stone  dirt \nblock.3=sand\n");
     }
 
     #[test]

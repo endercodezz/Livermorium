@@ -46,6 +46,7 @@ object WorldEffects {
     var shadows = true
         private set
     val gpuMs get() = chain?.takeIf { running }?.gpuMs ?: 0f
+    internal fun passTimes() = chain?.takeIf { running && Client.timing }?.passTimes().orEmpty()
     val casters get() = chain?.casters ?: 0
 
     /** Projection of the level being drawn, including view bobbing and nausea. */

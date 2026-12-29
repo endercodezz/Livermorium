@@ -38,6 +38,34 @@ The smoke client captures the screen under `.tmp/shots/ray-query.png` or `.tmp/s
 
 The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
 
+## Checks after merging camera and ray query support
+
+On Windows 11 with the RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Windows GNU Rust, formatting, Clippy with warnings denied, 31 Rust tests and both Gradle clean builds (26.4 and 26.4.1) passed. On Minecraft 26.4.1 Vulkan the ray query probe was enabled and all 15 readbacks passed. Repeating the fade test produced 362, 4,726 and 11,716 pixels. The `terrain` test passed with BSL and Complementary Reimagined, including both resizes, resource reload, Nether and back, both transparency modes, held torches and shutdown with an active pack.
+
+## Checks after merging the ray diagnostics screen
+
+On Windows 11 with the GeForce RTX 5060 Ti, NVIDIA 610.88, JDK 25.0.1 and Minecraft 26.4.1 Vulkan, formatting, Clippy with warnings denied, 34 Rust tests and both Gradle clean builds (26.4 and 26.4.1) passed. All 15 readbacks passed with the ray query request enabled and disabled. The `image`, `life`, `items`, `uniforms`, `packs`, `terrain` and `fade` world tests passed. The fade test counted 352, 4,455 and 11,716 pixels. A temporary pack using all 16 varyings loaded and drew its terrain without the fade.
+
+Another game started using the GPU during the `profile` run, so its frame times were discarded. The long frames in Complementary still need a clean run on this card. AMD and Intel GPUs were not tested.
+
+## Solas, Bliss and Rethinking Voxels
+
+On Windows 11, RTX 5070 Ti, NVIDIA 617.42, JDK 25.0.5.1 and Minecraft 26.4.1 Vulkan, the `packs` test used the default pack options, 854×480, render distance 8, seed 42, clear weather and time 1500 in the Overworld. The JVM test also prepared each pack for the Nether and End. Those two dimensions only had compilation checks.
+
+Use the original Modrinth archives below in `.tmp/packs/`. Run the README clean build and `-PworldTest=packs`, then compare the `PACK` lines in the JVM test report with the `WORLD` lines in the client log. A passed scan includes safe rejection of unsupported packs.
+
+| Pack and version ID | Result |
+| --- | --- |
+| Solas 3.10 (`wRYuBRyE`) | The Overworld screenshot shows terrain, tree shadows, water reflections and stained glass. The pack ran shadow, terrain, water and nine fullscreen passes. It skipped 16 geometry programs, unknown samplers read black, and `heavyFog` and `lightningBoltPosition` read zero. In the Nether and End the compiler reported 14 skipped geometry programs and missing `lightningBoltPosition`. |
+| Bliss 2.1.2 (`kC2Y8q1P`) | The parser now handles a continued block list before `#endif` and an integer `hideGUI`. In all three dimensions the compiler rejected a parameter precision conflict on `tanh` in `deferred.vert`. |
+| Rethinking Voxels r0.1-beta9 (`cpD4esk9`) | Planning stopped at the unsupported `deferred1` compute program in all three dimensions. Later requirements remain untested. |
+
+Both rejected packs left the vanilla frame available. The next pack loaded in the same client. No third-party archives are included.
+
+## Chunk fade
+
+The `fade` test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, 854×480. It creates a wall before loading the surrounding chunks, then teleports the spectator to a viewpoint 42 blocks away. With a one-second fade, the test pack drew 377 wall pixels in the first nonempty sample, 4,519 after another 300 ms and 11,716 after settling. The shader uses the per-section visibility and the game's 16–32 block distance transition. Dithering preserves depth and material data for covered pixels. Shadow casters remain solid.
+
 ## Camera motion and End flashes
 
 The `uniforms` world test passed on Windows 11 with Minecraft 26.4.1, JDK 25.0.5.1, Rust 1.100.1 (Windows GNU), GeForce RTX 5070 Ti, NVIDIA 617.42 and Vulkan. It ran in a hidden 854×480 window with seed 42, render distance 8 and frozen ticks.
@@ -55,6 +83,8 @@ The scene has water, stained glass, a hand and the HUD at 854x480. A stone roof 
 - Under the roof, Sunlight measures 0.602 of vanilla brightness and 1.050 in the open. The shader's targets are 0.60 and 1.05. The roof is off screen, so the shadow comes from world geometry.
 
 ## GPU time
+
+On Windows 11, RTX 5070 Ti, driver 617.42, Minecraft 26.4.1 Vulkan and JDK 25.0.5.1, the GPU readback test checked positive timings for every active program after reload, including separate shadow and deferred samples for Sunlight. All 15 pixel checks passed. The test initializes the pass list at 320×240. Each program uses a separate asynchronous game timer. Samples can come from different frames, so the rows need not add up to the total.
 
 Single readings at 854x480 with render distance 8 while another test client was running. They are not benchmarks.
 
@@ -87,7 +117,53 @@ Same scene as below, 376 loaded chunks, measured in one session with one client 
 | Complementary Reimagined | 3.39 ms | 5.43 ms |
 | Complementary Reimagined in Iris | 3.33 ms | 3.94 ms |
 
-BSL is about 14% slower than in Iris. Complementary has a similar mean, but its rounds range from 2.88 to 3.92 ms and the slow ones have long frames. The cause is unknown. The frame rate is unlimited here, so GPU load is high by design. Load at a normal frame limit was not measured.
+On the 5060 Ti, BSL took about 14% longer per frame than in Iris. Complementary had a similar mean, but its rounds ranged from 2.88 to 3.92 ms. This run had no pass or pause trace. The following measurements use a different GPU.
+
+### Pass costs and long frames on the RTX 5070 Ti
+
+Windows 11, Ryzen 7 5700X, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, JDK 25.0.5.1. Same view and settings as the capped run below, with the limiter disabled. The timing runs used commit `7dee2ef`, before the upstream ray query and camera changes were merged. The comparison used the default packs, BSL 10.1.10 and Complementary Reimagined r5.10.1. Iris 1.12.5 with Sodium 0.9.4 and Fabric API 0.170.1 reported High for both. All three clients saw 376 loaded chunks. Only one client ran during each measured interval.
+
+| Pack and renderer | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| BSL, Livermorium | 1.915 ms | 2.230 ms | 2.362 ms |
+| BSL, Iris | 1.590 ms | 1.889 ms | 2.041 ms |
+| Complementary, Livermorium | 2.113 ms | 2.435 ms | 2.591 ms |
+| Complementary, Iris | 1.892 ms | 2.244 ms | 2.507 ms |
+
+Each cell averages the corresponding statistic over three five-second rounds with Frame timing off. Use the same ZIP names as the capped test and run `runClient -PgpuTest -PworldTest=profile`. The client alternates packs, requests GC before the 2.5 s settling period, and uses Flight Recorder to compare intervals of at least 5 ms with `jdk.GCPhasePause` events. For Iris use `-PworldTest=speed -PrunSuffix=iris-<pack>`, install the three mods under `.tmp/gpu-run-speed-iris-<pack>/mods` and select the ZIP in that client's Iris settings. Verify the Iris log names the pack. The test's Off label refers to Livermorium.
+
+Two additional Livermorium rounds sample GPU timers every eighth frame. The table shows mean milliseconds. GPU queries are asynchronous. The timing rounds are separate from the comparison above.
+
+| Pack | Whole effect | Terrain | Water | Shadow | Clears, depth and transfers | Most expensive fullscreen program |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| BSL | 1.776 | 0.429 | 0.130 | 0.118 | 0.155 | composite4, 0.195 |
+| Complementary | 1.994 | 0.613 | 0.095 | 0.140 | 0.170 | composite1, 0.247 |
+
+BSL took 0.324 ms longer per frame here (20.4%). The effect alone exceeded the entire Iris frame. GPU utilization averaged 95% across the uncapped BSL rounds. Terrain was the most expensive individual pass. The renderer also clears both sides of each clearable buffer (0.066 ms) and converts or transfers full-resolution images (0.089 ms). These are absolute costs. Iris uses different geometry and draws more of the scene through the pack, so subtracting all of these costs from the gap would overstate the evidence.
+
+A separate diagnostic copy of `ba71f32` tested how much of the BSL cost comes from preserving the game's translucent draws. In the same frozen view (376 loaded chunks, 413 shadow casters), six five-second rounds kept one BSL instance warm with Frame timing off. A ran normally. B omitted only the opaque color store, snapshot copy and late merge in `Chain`. In A/B/B/A/A/B order the means were 1.919, 1.849, 1.852, 1.910, 1.901 and 1.868 ms. The difference between group means was 0.054 ms, close to the 0.044 ms summed GPU readings for these operations. The bypass loses later game draws and the screenshots differed. It is not shipped. This isolates one contributor but leaves most of the Iris gap unexplained. A matching Iris terrain and fullscreen breakdown is still needed.
+
+Complementary's three round means were 2.102, 2.109 and 2.129 ms. Of 7,098 intervals, one lasted at least 5 ms (11.41 ms). It overlapped a JVM garbage collection pause. The other two rounds peaked at 3.56 and 3.13 ms. This run did not reproduce the sustained slow rounds on the 5060 Ti.
+
+### GPU load with a frame limit
+
+Windows 11, Ryzen 7 5700X, RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, JDK 25.0.5.1. The hidden client used the terrain fade and frame limiter changes before the upstream camera and ray query merge. It used the frozen `speed` view (seed 42, 1500.5 130 -1500.5, yaw 0°, pitch 20°, render distance 8, 376 loaded chunks), 1920×1080, VSync and Frame timing off, default pack settings. The test sets the game's limiter directly for 144 FPS.
+
+| Effect | Mean FPS at 60 / 144 | GPU load at 60 / 144 | Board power at 60 / 144 |
+| --- | --- | --- | --- |
+| Off | 59.9 / 142.9 | 3.7% / 7.2% | 32.9 / 39.3 W |
+| Sunlight | 59.8 / 143.0 | 5.6% / 9.6% | 35.6 / 43.6 W |
+| BSL 10.1.10 | 59.8 / 142.9 | 13.3% / 27.7% | 52.9 / 89.3 W |
+| Complementary Reimagined r5.10.1 | 59.9 / 143.1 | 15.0% / 30.4% | 56.3 / 97.3 W |
+
+Place the original ZIPs at `.tmp/packs/bsl-shaders.zip` and `.tmp/packs/complementary-reimagined.zip`. Run the following in separate terminals with the README environment. Keep sampling for 20 seconds after the test to flush buffered rows.
+
+```sh
+nvidia-smi --query-gpu=timestamp,utilization.gpu,power.draw --format=csv,noheader,nounits -lms 200 -f .tmp/power.csv
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=power
+```
+
+Average the device readings between each logged `startMs` and `endMs` (Unix milliseconds, convert the CSV from local time). Each row uses one five-second interval per limit after 2.5 seconds of settling, with 24–25 samples per interval. FPS is 1000 divided by mean frame time in ms. These are short whole-board readings including the desktop. They do not measure energy attributable to the mod alone.
 
 ### Load and memory before pack terrain
 

@@ -528,6 +528,9 @@ fn emit(out: &mut String, tokens: &[String]) {
 
 pub const DEFAULT_VERTEX: &str = "varying vec2 texcoord; varying vec2 texCoord; void main(){ gl_Position = ftransform(); texcoord = gl_MultiTexCoord0.xy; texCoord = texcoord; }";
 
+/// Slots every Vulkan device can pass between the two stages.
+const MAX_VARYINGS: usize = 16;
+
 pub fn link(
     vertex: &str,
     fragment: &str,
@@ -644,7 +647,22 @@ pub fn link(
         ));
         location += slots;
     }
-    if location > 16 {
+    // The game supplies visibility per section. Match its fully visible near field.
+    // A pack that already uses every slot keeps its terrain and only loses the fade.
+    let fades = camera && location < MAX_VARYINGS;
+    let visibility = if fades {
+        outs.push_str(&format!(
+            "layout(location=1) in float lvSectionVisibility;\nlayout(location={location}) out float lvVisibility;\n"
+        ));
+        ins.push_str(&format!(
+            "layout(location={location}) in float lvVisibility;\n"
+        ));
+        location += 1;
+        "lvVisibility = mix(1.0, lvSectionVisibility, clamp(length(lvVertex.xyz) / 16.0 - 1.0, 0.0, 1.0));"
+    } else {
+        ""
+    };
+    if location > MAX_VARYINGS {
         return Err("Too many varyings".into());
     }
     if let Some(name) = fs.varyings.keys().find(|n| !vs.varyings.contains_key(*n)) {
@@ -714,6 +732,7 @@ vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
 {}
 void main() {{
     lvLoad();
+    {visibility}
     {assign}
     lvMain();
     gl_Position.z = {clip};
@@ -728,6 +747,13 @@ void main() {{
         }
         _ => String::new(),
     };
+    // Dither coverage instead of blending arbitrary pack outputs (normals, ids, depth).
+    // Keep the pattern stable across frames and identical for water and opaque geometry.
+    let fade = if fades {
+        "if (lvVisibility < 1.0 && lvVisibility <= fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;"
+    } else {
+        ""
+    };
     // Boats hide the water inside them.
     let mask = if kind == Kind::Water {
         "if (gl_FragCoord.z <= texelFetch(lvWaterMask, ivec2(gl_FragCoord.xy), 0).r) discard;"
@@ -741,7 +767,7 @@ void main() {{
     };
     let fragment = format!(
         "#version 450\n{fragment_resources}{ins}{results}{LIBRARY}{position}{}
-void main() {{ {mask} lvMain(); {test} }}
+void main() {{ {mask} lvMain(); {test} {fade} }}
 ",
         fs.body
     );
@@ -798,6 +824,21 @@ mod tests {
         assert!(terrain.vertex.contains("gl_Position.z = lvDepthTerms.y"));
         assert!(terrain.fragment.contains("if (lvOut0.a <= 0.1) discard;"));
         assert!(terrain.fragment.contains("#define lvFragCoord vec4("));
+        assert!(
+            terrain
+                .vertex
+                .contains("layout(location=1) in float lvSectionVisibility")
+        );
+        assert!(
+            terrain
+                .vertex
+                .contains("layout(location=2) out float lvVisibility")
+        );
+        assert!(
+            terrain
+                .fragment
+                .contains("layout(location=2) in float lvVisibility")
+        );
         let water = Geometry {
             alpha_test: -1.0,
             separate_ao: true,
@@ -806,6 +847,7 @@ mod tests {
         let water = build(Kind::Water, water);
         assert!(water.vertex.contains("#define LV_SEPARATE_AO"));
         assert!(!water.fragment.contains("lvOut0.a"));
+        assert!(water.fragment.contains("lvVisibility < 1.0"));
         assert_eq!(water.samplers[1], ("watermask".into(), 4));
         let shadow = build(Kind::Shadow, Geometry::default());
         assert!(
@@ -814,6 +856,33 @@ mod tests {
                 .contains("#define lvProjection shadowProjection")
         );
         assert!(shadow.fragment.contains("#define lvFragCoord gl_FragCoord"));
+        assert!(!shadow.vertex.contains("lvSectionVisibility"));
+        assert!(!shadow.fragment.contains("lvVisibility"));
+    }
+
+    #[test]
+    fn full_varyings_keep_terrain_without_fade() {
+        let build = |count: usize| {
+            let vertex = format!(
+                "varying vec4 v[{count}]; void main(){{ gl_Position = ftransform(); v[0] = gl_Color; }}"
+            );
+            let fragment =
+                format!("varying vec4 v[{count}]; void main(){{ gl_FragColor = v[0]; }}");
+            link(
+                &vertex,
+                &fragment,
+                Kind::Terrain,
+                Geometry::default(),
+                &mut Layout::default(),
+            )
+        };
+        let spare = build(MAX_VARYINGS - 1).unwrap();
+        assert!(spare.vertex.contains("lvSectionVisibility"));
+        assert!(spare.fragment.contains("lvVisibility < 1.0"));
+        let full = build(MAX_VARYINGS).unwrap();
+        assert!(!full.vertex.contains("lvSectionVisibility"));
+        assert!(!full.fragment.contains("lvVisibility"));
+        assert!(build(MAX_VARYINGS + 1).is_err());
     }
 
     #[test]

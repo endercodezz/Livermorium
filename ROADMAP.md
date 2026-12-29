@@ -40,7 +40,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [ ] M: Draw particles, weather and clouds with pack programs.
 - [ ] M: Cast shadows from entities and the player.
 - [ ] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
-- [ ] S: Fade new chunks in, as the game and Iris do.
+- [x] S: Fade new chunks in, as the game and Iris do.
 - [x] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
 - [x] S ★: Fill `relativeEyePosition` and `velocity` for third-person lighting and camera motion.
 - [x] S ★: Fill `endFlashIntensity` and `endFlashPosition` for the End.
@@ -48,10 +48,11 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 ### Match and beat Iris and Sodium in speed
 
-- [ ] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
-- [ ] S: Find why BSL is about 14% slower than in Iris.
+- [x] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
+- [x] S: Profile BSL and isolate the cost of preserving translucent draws. See [measurements](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti).
+- [ ] S: Compare terrain and fullscreen costs with Iris to explain the remaining BSL gap.
 - [ ] S: Find the cause of the long frames in Complementary.
-- [ ] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.
+- [x] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.
 - [ ] M: Skip work that cannot change the image, such as passes whose output nothing reads.
 - [ ] M: Redraw distant shadows less often when neither the sun nor the player has moved far.
 
@@ -59,7 +60,7 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 
 ### Run more packs
 
-- [ ] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
+- [x] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
 - [ ] M: Support compute programs. Photon 1.4 needs them.
 - [ ] M: Support 3D textures and image writes. Photon also needs 3D textures.
 

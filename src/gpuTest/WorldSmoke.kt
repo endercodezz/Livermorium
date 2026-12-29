@@ -25,15 +25,19 @@ import kotlin.math.abs
  * Only present in the opt-in test client, which has its own working directory.
  * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
  * "terrain" repeats the "life" events while local packs draw the terrain,
+ * "fade" measures coverage on a newly loaded wall,
  * "items" checks both hands and edits the selected ZIP in place,
  * "uniforms" checks camera motion and a flash in the End,
- * "speed" measures frame time over natural terrain, "reference" shoots the pack scene with every effect off,
+ * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
+ * "profile" correlates slow frames with JVM pauses and samples pass timings,
+ * "reference" shoots the pack scene with every effect off,
  * so another shader mod can draw it.
  */
 object WorldSmoke {
     private val part = System.getProperty("lv.worldTest")
     private val label = part + System.getProperty("lv.runSuffix").orEmpty()
     private var frames: ArrayList<Long>? = null
+    private var profile: FrameProfile? = null
     private val deadline = System.nanoTime() + 240_000_000_000L
     private val shots = HashMap<String, IntArray>()
     private var shotWidth = 0
@@ -43,7 +47,10 @@ object WorldSmoke {
     private val script by lazy { steps().iterator() }
 
     fun tick(mc: Minecraft) {
-        frames?.add(System.nanoTime())
+        frames?.let {
+            it.add(System.nanoTime())
+            profile?.sample(it.size)
+        }
         check(System.nanoTime() < deadline) { "WORLD TEST TIMEOUT ${WorldEffects.status} ${mc.gui.screen()}" }
         check(System.nanoTime() < stepDeadline) { "WORLD STEP TIMEOUT ${WorldEffects.status}" }
         // Opening a world renders loading frames from inside a step.
@@ -76,7 +83,8 @@ object WorldSmoke {
 
     private suspend fun SequenceScope<() -> Boolean>.select(source: String) {
         WorldEffects.choose(source)
-        yield { source == "Off" && WorldEffects.status == "Off" || WorldEffects.status.startsWith("Active") }
+        yield { WorldEffects.failure != null || source == "Off" && WorldEffects.status == "Off" || WorldEffects.status.startsWith("Active") }
+        check(WorldEffects.failure == null) { WorldEffects.status }
         check(source == "Off" || WorldEffects.splitsWorld)
         yield(after(700))
         println("WORLD ${Preferences.label(source)} ${WorldEffects.status} casters=${WorldEffects.casters} gpu=${WorldEffects.gpuMs}ms")
@@ -161,7 +169,8 @@ object WorldSmoke {
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
-            "speed" -> speed()
+            "fade" -> fade()
+            "speed", "power", "profile" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
                 packScene()
@@ -172,6 +181,61 @@ object WorldSmoke {
             else -> error("Unknown world test $part")
         }
         select("Off")
+    }
+
+    /** Count visible pixels on a new wall outside the 32-block transition zone. */
+    private suspend fun SequenceScope<() -> Boolean>.fade() {
+        val pack = Files.createTempFile(Path.of("."), "fade-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun shader(file: String, code: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$file"))
+                    zip.write(("#version 120\n" + code).toByteArray())
+                }
+                shader("gbuffers_terrain.vsh", "void main() { gl_Position = ftransform(); }")
+                shader("gbuffers_terrain.fsh", "void main() { gl_FragColor = vec4(1,0,1,1); }")
+                shader("final.fsh", "uniform sampler2D colortex0; varying vec2 texcoord; " +
+                    "void main() { gl_FragColor = texture2D(colortex0, texcoord); }")
+            }
+            mc.options.chunkSectionFadeInTime().set(1.0)
+            // Build before the client loads these sections. Editing an already uploaded
+            // empty section preserves its original upload time and skips the fade.
+            command("forceload add 484 532 516 548")
+            yield(after(2000))
+            command("fill 488 224 542 512 239 542 stone")
+            select("zip:" + pack.toAbsolutePath().normalize())
+            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+            command("gamemode spectator @s")
+            command("tp @s 500.5 200 500.5 0 -35")
+            yield { mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.pos.x > 490 }
+            // Readback returns the previous rendered frame on the first tick after teleport.
+            yield(after(100))
+            suspend fun SequenceScope<() -> Boolean>.coverage(name: String): Int {
+                shoot(name)
+                val pixels = shots.getValue(name)
+                val height = pixels.size / shotWidth
+                val count = (height * 2 / 5 * shotWidth until height * 3 / 5 * shotWidth).count { index ->
+                    val rgb = pixels[index]
+                    (rgb shr 16 and 255) > 180 && (rgb shr 8 and 255) < 30 && (rgb and 255) > 180
+                }
+                println("WORLD fade $name pixels=$count")
+                return count
+            }
+            var early = 0
+            for (i in 0..100) {
+                early = coverage("early")
+                if (early > 0) break
+                yield(after(40))
+            }
+            yield(after(300))
+            val middle = coverage("middle")
+            yield(after(1200))
+            val full = coverage("full")
+            check(early > 0 && early < middle && middle < full) { "Wall coverage: $early $middle $full" }
+        } finally {
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.checkColor(name: String, expected: Int) {
@@ -447,22 +511,27 @@ object WorldSmoke {
         yield { false }
     }
 
-    /** Frame times with no limiter, at a size where the GPU has real work. */
-    private suspend fun SequenceScope<() -> Boolean>.measure(name: String) {
+    /** Use the tracker directly for 144 Hz, between two steps of the options slider. */
+    private suspend fun SequenceScope<() -> Boolean>.measure(name: String, limit: Int = 260) {
         mc.options.enableVsync().set(false)
-        mc.options.framerateLimit().set(260)
+        mc.framerateLimitTracker.framerateLimit = limit
         mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        if (part == "profile" && name != "warm-up") profile = FrameProfile()
         System.gc()
         val heap = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } shr 20
         yield(after(2500))
-        println("WORLD begin $name heap=${heap}MB")
+        check(mc.framerateLimitTracker.framerateLimit == limit)
+        println("WORLD begin $name heap=${heap}MB startMs=${System.currentTimeMillis()}")
         frames = ArrayList(20_000)
         yield(after(5000))
+        val end = System.currentTimeMillis()
+        profile?.report(name, frames!!)
+        profile = null
         val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
         frames = null
         check(times.size > 60) { "Too few frames: ${times.size}" }
-        println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} " +
+        println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} endMs=$end " +
             "mean=%.3f median=%.3f p95=%.3f p99=%.3f ms gpu=%.3f".format(java.util.Locale.ROOT, times.average(),
                 times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
     }
@@ -486,6 +555,27 @@ object WorldSmoke {
         println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
         val packs = listOf("bsl-shaders", "complementary-reimagined")
             .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
+        if (part == "profile") {
+            if (Client.timing) Client.toggle()
+            for (round in 0..4) {
+                if (round == 3) Client.toggle()
+                for (source in packs) {
+                    select(source)
+                    measure("${Preferences.label(source)} round $round")
+                }
+            }
+            Client.toggle()
+            return
+        }
+        if (part == "power") {
+            check(!Client.timing) { "Disable Frame timing before measuring GPU load" }
+            for (source in listOf("Off", "Sunlight") + packs) {
+                select(source)
+                check(WorldEffects.notes.none { it.startsWith("gbuffers_") }) { WorldEffects.notes }
+                for (limit in listOf(60, 144)) measure("${Preferences.label(source)} cap $limit", limit)
+            }
+            return
+        }
         if ("iris" in label) return repeat(3) { measure("Off round $it") }
         // The order repeats, so drift during the run shows up as a difference between rounds.
         repeat(2) { round ->

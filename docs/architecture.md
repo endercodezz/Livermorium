@@ -24,6 +24,8 @@ The last two values are GPU nanoseconds for the BLAS build and the pair of TLAS 
 
 Frame timing is opt-in. Kotlin reuses a 60-element array. Rust keeps a rolling window and uses nearest-rank p95. Resize, timing changes and reload completion start a fresh generation. Shutdown discards state. The bounded background ZIP reader owns its inputs and can finish independently during shutdown. It never receives device handles.
 
+The GPU breakdown is part of the same option. Each program and each clear, depth conversion or transfer owns one game timer query. The render thread polls it and never waits. A timer whose result is not ready skips that frame. The game already averages three results and converts ticks to nanoseconds. The chain closes its timers with its other resources.
+
 ## Shader packs
 
 [The Iris program reference](https://shaders.properties/current/reference/programs/overview/) describes a family of programs, buffer bindings and program variants. [Deferred passes](https://shaders.properties/current/reference/programs/deferred/) usually separate opaque and translucent geometry. Treating every file as a fullscreen pass would lose this distinction. [VulkanMod](https://modrinth.com/mod/vulkanmod/) replaces the renderer and [Beryl](https://modrinth.com/mod/beryl/) describes an integrated pack. Livermorium uses the game's existing Vulkan backend. Neither project is embedded.
@@ -58,7 +60,9 @@ Each color buffer has a front and a back image. A pass writes back images, then 
 
 Pack terrain uses the draws the game prepared, without copying geometry. The section compiler stores each face's block state in a word the game leaves unused, and a table maps it to the pack's id. If a terrain program fails to compile, the game keeps drawing its own terrain and the log says so.
 
-Known gaps are the remaining `gbuffers` programs, chunk fade-in, compute and geometry stages, 3D textures and image writes, custom buffer sizes, more than four color attachments and separate translucent shadow depth.
+Terrain and water programs also read the game's visibility per section and discard a growing share of pixels while a chunk fades in. This needs one free varying. A pack that already uses all 16 draws without the fade.
+
+Known gaps are the remaining `gbuffers` programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes, more than four color attachments and separate translucent shadow depth.
 
 ## Renderer contracts for subsequent work
 

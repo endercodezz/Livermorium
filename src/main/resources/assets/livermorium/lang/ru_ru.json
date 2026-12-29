@@ -1,5 +1,8 @@
 {
   "livermorium.timing": "Время кадра: %s",
+  "livermorium.breakdown": "Проходы",
+  "livermorium.pass_time": "Время на GPU по проходам (мс)",
+  "livermorium.no_samples": "Ожидание активного эффекта",
   "livermorium.effect": "Эффект: %s",
   "livermorium.Off": "Выкл.",
   "livermorium.Identity": "Без изменений",

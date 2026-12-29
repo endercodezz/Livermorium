@@ -12,7 +12,7 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
-- **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect.
+- **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect. Enable it and open **GPU passes** to see each active program in milliseconds. Each reading includes its mipmap generation. Rows starting with `lv/` measure the renderer's own clears, depth conversions and color transfers. The total includes setup.
 - **Test Vulkan** checks shader module creation and reports total device-local heap size. On a device with Ray Query enabled it also traces four rays against a test triangle. The diagnostics screen lists supported and enabled features. A passing result shows **4/4**, device-local bytes for the test BLAS, both TLAS and scratch space, and GPU build times in microseconds when available. **Run again** repeats the measurement. The test waits for GPU completion and may pause the game briefly. Start with `-Dlivermorium.disableRayQuery=true` to skip the optional feature request and ray test.
 - **Open shaderpacks** opens the folder in your file manager. You can also drop one ZIP up to 64 MiB onto the Livermorium settings screen. After validation, select it with **Effect**. Existing files are never replaced.
 - **Compatibility** lists known limitations of the active effect or the reason it failed to load. Enter a world to load the selected pack. Technical messages and pack option names may remain in English.
@@ -38,6 +38,9 @@ Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite a
 | --- | --- |
 | BSL 10.1.10 | Runs, partial |
 | Complementary Reimagined and Unbound r5.10.1 | Run, partial |
+| Solas 3.10 | Runs, partial. Some geometry, samplers and uniforms are missing |
+| Bliss 2.1.2 | Refused. The deferred vertex shader has a conflicting `tanh` declaration |
+| Rethinking Voxels r0.1-beta9 | Refused. Needs the `deferred1` compute program |
 | Photon 1.4 | Refused. Needs compute programs and 3D textures |
 
 Pack code is checked before it reaches the driver, but a pack can still contain a very long loop that hangs the GPU. Use packs you trust.
@@ -86,7 +89,11 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=un
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+
+- `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
+- `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
+- `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 
