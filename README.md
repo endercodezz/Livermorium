@@ -8,12 +8,14 @@ Minecraft draws the entities, sky and, without a shader pack, the terrain and wa
 
 Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. With Sodium 0.9.4 effects run, but without shadows or pack-drawn terrain, because Sodium keeps terrain in its own buffers. Other mods are untested. Effects need the game's Vulkan backend.
 
-Press **F9** on the title screen, in game or in the pause menu after loading finishes.
+Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change **F9** and **F8** under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
 
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
 - **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect.
 - **Test Vulkan** creates and destroys a small shader module and reports total device-local heap size, not available VRAM.
+- **Open shaderpacks** opens the folder in your file manager. You can also drop one ZIP up to 64 MiB onto the Livermorium settings screen. After validation, select it with **Effect**. Existing files are never replaced.
+- **Compatibility** lists known limitations of the active effect or the reason it failed to load. Enter a world to load the selected pack. Technical messages and pack option names may remain in English.
 - **Scan ZIPs** reports what each pack contains in `logs/latest.log`.
 
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.

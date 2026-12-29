@@ -67,12 +67,12 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 ### Make it pleasant to use
 
 - [x] Add a key that turns the current effect off and on, for quick comparison.
-- [ ] S: List the keys in the game's Controls screen, so they can be changed.
-- [ ] S ★: Add a button that opens the `shaderpacks` folder.
-- [ ] S ★: Accept a ZIP dropped onto the settings screen.
+- [x] S: List the keys in the game's Controls screen, so they can be changed.
+- [x] S ★: Add a button that opens the `shaderpacks` folder.
+- [x] S ★: Accept a ZIP dropped onto the settings screen.
 - [ ] S: Reload the current pack when its file changes. Useful for shader authors.
-- [ ] S: List what a pack is missing on the settings screen. Today only the log has the list.
-- [ ] S ★: Translate the settings screens, starting with Russian.
+- [x] S: List what a pack is missing on the settings screen.
+- [x] S ★: Translate the settings screens, starting with Russian.
 - [ ] M: Add a split view with the effect on one side and the vanilla image on the other.
 
 ### One simple graphics menu
