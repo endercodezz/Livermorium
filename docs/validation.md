@@ -87,11 +87,35 @@ Same scene as below, 376 loaded chunks, measured in one session with one client 
 | Complementary Reimagined | 3.39 ms | 5.43 ms |
 | Complementary Reimagined in Iris | 3.33 ms | 3.94 ms |
 
-BSL is about 14% slower than in Iris. Complementary has a similar mean, but its rounds range from 2.88 to 3.92 ms and the slow ones have long frames. The cause is unknown. The frame rate is unlimited here, so GPU load is high by design. Load at a normal frame limit was not measured.
+On the 5060 Ti, BSL took about 14% longer per frame than in Iris. Complementary had a similar mean, but its rounds ranged from 2.88 to 3.92 ms. This run had no pass or pause trace. The following measurements use a different GPU.
+
+### Pass costs and long frames on the RTX 5070 Ti
+
+Windows 11, Ryzen 7 5700X, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, JDK 25.0.5.1. Same view and settings as the capped run below, with the limiter disabled. The timing runs used commit `7dee2ef`, before the upstream ray query and camera changes were merged. The comparison used the default packs, BSL 10.1.10 and Complementary Reimagined r5.10.1. Iris 1.12.5 with Sodium 0.9.4 and Fabric API 0.170.1 reported High for both. All three clients saw 376 loaded chunks. Only one client ran during each measured interval.
+
+| Pack and renderer | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| BSL, Livermorium | 1.915 ms | 2.230 ms | 2.362 ms |
+| BSL, Iris | 1.590 ms | 1.889 ms | 2.041 ms |
+| Complementary, Livermorium | 2.113 ms | 2.435 ms | 2.591 ms |
+| Complementary, Iris | 1.892 ms | 2.244 ms | 2.507 ms |
+
+Each cell averages the corresponding statistic over three five-second rounds with Frame timing off. Use the same ZIP names as the capped test and run `runClient -PgpuTest -PworldTest=profile`. The client alternates packs, requests GC before the 2.5 s settling period, and uses Flight Recorder to compare intervals of at least 5 ms with `jdk.GCPhasePause` events. For Iris use `-PworldTest=speed -PrunSuffix=iris-<pack>`, install the three mods under `.tmp/gpu-run-speed-iris-<pack>/mods` and select the ZIP in that client's Iris settings. Verify the Iris log names the pack. The test's Off label refers to Livermorium.
+
+Two additional Livermorium rounds sample GPU timers every eighth frame. The table shows mean milliseconds. GPU queries are asynchronous. The timing rounds are separate from the comparison above.
+
+| Pack | Whole effect | Terrain | Water | Shadow | Clears, depth and transfers | Most expensive fullscreen program |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| BSL | 1.776 | 0.429 | 0.130 | 0.118 | 0.155 | composite4, 0.195 |
+| Complementary | 1.994 | 0.613 | 0.095 | 0.140 | 0.170 | composite1, 0.247 |
+
+BSL took 0.324 ms longer per frame here (20.4%). The effect alone exceeded the entire Iris frame. GPU utilization averaged 95% across the uncapped BSL rounds. Terrain was the most expensive individual pass. The renderer also clears both sides of each clearable buffer (0.066 ms) and converts or transfers full-resolution images (0.089 ms). These are absolute costs. Iris uses different geometry and draws more of the scene through the pack, so subtracting all of these costs from the gap would overstate the evidence.
+
+Complementary's three round means were 2.102, 2.109 and 2.129 ms. Of 7,098 intervals, one lasted at least 5 ms (11.41 ms). It overlapped a JVM garbage collection pause. The other two rounds peaked at 3.56 and 3.13 ms. This run did not reproduce the sustained slow rounds on the 5060 Ti.
 
 ### GPU load with a frame limit
 
-Windows 11, Ryzen 7 5700X, RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, JDK 25.0.5.1. The hidden client used the frozen `speed` view (seed 42, 1500.5 130 -1500.5, yaw 0°, pitch 20°, render distance 8, 376 loaded chunks), 1920×1080, VSync and Frame timing off, default pack settings. The test sets the game's limiter directly for 144 FPS.
+Windows 11, Ryzen 7 5700X, RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, JDK 25.0.5.1. The hidden client used the terrain fade and frame limiter changes before the upstream camera and ray query merge. It used the frozen `speed` view (seed 42, 1500.5 130 -1500.5, yaw 0°, pitch 20°, render distance 8, 376 loaded chunks), 1920×1080, VSync and Frame timing off, default pack settings. The test sets the game's limiter directly for 144 FPS.
 
 | Effect | Mean FPS at 60 / 144 | GPU load at 60 / 144 | Board power at 60 / 144 |
 | --- | --- | --- | --- |
