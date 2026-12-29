@@ -109,6 +109,17 @@ See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
+## Better image on any card
+
+Built-in options that need neither RTX nor a shader pack. They are not tied to a release. Take code only from the original projects, never from mods that reuse it, and check the license of each file before adding it.
+
+- [ ] M: Ambient occlusion with [XeGTAO](https://github.com/GameTechDev/XeGTAO) (MIT). Darken corners using depth only, before translucent objects. Keep it off while a pack is active, because packs often have their own and corners would darken twice.
+- [ ] M: Antialiasing with [SMAA](https://github.com/iryoku/smaa), for cards without DLSS. Run it before the HUD, so text stays sharp.
+- [ ] S: Sharpening with RCAS from AMD's [FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), with a strength slider. It is off by default and also useful after upscaling.
+- [ ] S: Find out if HDR output is possible. Check which surface formats the game's Vulkan and Direct3D 12 outputs accept, and how the HUD and screenshots behave. Plan the feature only if this works.
+
+Done when each option has comparison screenshots and its GPU time in [validation](docs/validation.md).
+
 ## 0.4.0 — Faster game
 
 Make the game itself faster, with or without shaders. The game can be slow before any shader runs, so fast shaders alone are not enough.
