@@ -30,10 +30,15 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             Preferences.save("", "")
             it.message = effect()
         }.bounds(x, y - 24, 220, 20).build()).active = Client.isReady()
+        val breakdown = addRenderableWidget(Button.builder(ui("breakdown")) {
+            minecraft.gui.setScreen(PassTiming(this))
+        }.bounds(x + 144, y, 76, 20).build())
+        breakdown.active = Client.timing
         addRenderableWidget(Button.builder(label()) {
             Client.toggle()
             it.message = label()
-        }.bounds(x, y, 220, 20).build())
+            breakdown.active = Client.timing
+        }.bounds(x, y, 140, 20).build())
         addRenderableWidget(Button.builder(ui("test")) { Client.probe() }
             .bounds(x, y + 24, 108, 20).build())
         addRenderableWidget(Button.builder(ui("scan")) { Client.inspect() }

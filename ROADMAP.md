@@ -48,7 +48,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 ### Match and beat Iris and Sodium in speed
 
-- [ ] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
+- [x] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
 - [ ] S: Find why BSL is about 14% slower than in Iris.
 - [ ] S: Find the cause of the long frames in Complementary.
 - [ ] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.

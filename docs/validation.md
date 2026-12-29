@@ -30,6 +30,8 @@ The scene has water, stained glass, a hand and the HUD at 854x480. A stone roof 
 
 ## GPU time
 
+On Windows 11, RTX 5070 Ti, driver 617.42, Minecraft 26.4.1 Vulkan and JDK 25.0.5.1, the GPU readback test checked positive timings for every active program after reload, including separate shadow and deferred samples for Sunlight. All 15 pixel checks passed. The test initializes the pass list at 320×240. Each program uses a separate asynchronous game timer. Samples can come from different frames, so the rows need not add up to the total.
+
 Single readings at 854x480 with render distance 8 while another test client was running. They are not benchmarks.
 
 | Effect | GPU time |

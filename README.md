@@ -12,7 +12,7 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
-- **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect.
+- **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect. Enable it and open **GPU passes** to see each active program in milliseconds. Each reading includes its mipmap generation. The total also includes setup, clears and copies.
 - **Test Vulkan** creates and destroys a small shader module and reports total device-local heap size, not available VRAM.
 - **Open shaderpacks** opens the folder in your file manager. You can also drop one ZIP up to 64 MiB onto the Livermorium settings screen. After validation, select it with **Effect**. Existing files are never replaced.
 - **Compatibility** lists known limitations of the active effect or the reason it failed to load. Enter a world to load the selected pack. Technical messages and pack option names may remain in English.

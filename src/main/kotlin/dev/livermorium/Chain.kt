@@ -130,8 +130,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var snapshot: Image? = null
     private val owned = ArrayList<AutoCloseable>()
     private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f, source.itemIds)
-    private val timers = ArrayList<TimerQuery>()
-    private val times = FloatArray(3)
+    private val phases = List(3) { GpuTimer() }
+    // A water fallback can use the same program name as terrain. Keep the two draws separate.
+    private val passes = (listOfNotNull(source.shadow, source.terrain) + opaquePasses +
+        listOfNotNull(source.water) + latePasses).associateWith { GpuTimer() }
     private val uniforms = own(device.createBuffer({ "Livermorium uniforms" },
         GpuBuffer.USAGE_UNIFORM or GpuBuffer.USAGE_COPY_DST, 16384))
     private val linear = own(device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
@@ -155,7 +157,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     /** Sections drawn into the most recent shadow map. */
     var casters = 0
         private set
-    val gpuMs get() = times.sum()
+    val gpuMs get() = phases.sumOf { it.ms.toDouble() }.toFloat()
+    fun passTimes() = passes.mapNotNull { (stage, timer) ->
+        if (!timer.used) return@mapNotNull null
+        val name = if (stage === source.water && stage.plan.name == source.terrain?.plan?.name)
+            "water (${stage.plan.name})" else stage.plan.name
+        name to timer.ms
+    }
 
     private val Stage.camera get() = this === source.terrain || this === source.water
     private val Stage.late get() = plan.name.startsWith("composite") || plan.name == "final"
@@ -310,12 +318,27 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private inline fun timed(index: Int, body: () -> Unit) {
-        while (Client.timing && timers.size <= index) timers += TimerQuery()
-        val timer = timers.getOrNull(index)?.takeIf { Client.timing && it.status == TimerQuery.Status.NOT_RECORDING }
-        timer?.get()?.let { times[index] = (it * device.deviceInfo.timestampPeriod() / 1e6).toFloat() }
-        timer?.beginProfile()
-        try { body() } finally { timer?.endProfile() }
+    /** Poll completed queries only. TimerQuery already converts ticks to nanoseconds. */
+    private class GpuTimer : AutoCloseable {
+        private var query: TimerQuery? = null
+        var ms = 0f
+        var used = false
+
+        inline fun measure(body: () -> Unit) {
+            if (!Client.timing) return body()
+            used = true
+            val timer = query ?: TimerQuery().also { query = it }
+            if (timer.status != TimerQuery.Status.NOT_RECORDING) return body()
+            ms = timer.get() / 1e6f
+            timer.beginProfile()
+            try { body() } finally { timer.endProfile() }
+        }
+
+        override fun close() { query?.close() }
+    }
+
+    private inline fun timed(stage: Stage, body: () -> Unit) {
+        if (Client.timing) passes.getValue(stage).measure(body) else body()
     }
 
     private inline fun fullscreen(label: String, pipeline: CompiledRenderPipeline, layout: RenderPassLayout,
@@ -400,7 +423,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var uniformSize = 16L
 
     private fun run(stages: List<Stage>, main: RenderTarget) {
-        for (stage in stages) {
+        for (stage in stages) timed(stage) {
             stage.plan.mipmaps.forEach(::mipmaps)
             val targets = if (stage.plan.targets.isEmpty()) listOf(main.colorTextureView!!)
                 else stage.plan.targets.map { buffers.getValue(it).back.levels[0] }
@@ -409,7 +432,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun shadow(stage: Stage) {
+    private fun shadow(stage: Stage) = timed(stage) {
         val terrain = if (Casters.available) Casters.collect(state.shadowView, source.plan.shadow!!.distance,
             state.block, state.offset) else null
         casters = terrain?.count ?: 0
@@ -436,7 +459,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     /** Draw the game's visible terrain into the pack's buffers, tested against the game's depth. */
-    private fun terrain(stage: Stage, main: RenderTarget, visible: ChunkSectionsToRender.DrawIndirect, layers: List<ChunkSectionLayer>) {
+    private fun terrain(stage: Stage, main: RenderTarget, visible: ChunkSectionsToRender.DrawIndirect, layers: List<ChunkSectionLayer>) = timed(stage) {
         stage.plan.mipmaps.forEach(::mipmaps)
         val descriptor = RenderPassDescriptor.builder({ "Livermorium " + stage.plan.name }, layout(stage))
         stage.plan.targets.forEach { descriptor.withAttachment(buffers.getValue(it).front.levels[0]) }
@@ -461,7 +484,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     fun forget() = state.forget()
 
     /** Camera state and shadow map, before the game draws the world. */
-    fun begin(main: RenderTarget, strength: Float) = timed(0) {
+    fun begin(main: RenderTarget, strength: Float) = phases[0].measure {
+        if (Client.timing) passes.values.forEach { it.used = false }
         chunks = null
         resize(main.width, main.height)
         val jump = state.capture(main.width, main.height, strength)
@@ -481,7 +505,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     fun opaque(main: RenderTarget, strength: Float) {
         if (!begun) begin(main, strength)
         begun = false
-        timed(1) {
+        phases[1].measure {
             val visible = chunks
             if (visible != null || opaquePasses.isNotEmpty()) load(main)
             visible?.let { terrain(source.terrain!!, main, it, listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)) }
@@ -519,7 +543,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val drawn = chunks != null
         chunks = null
         if (latePasses.isEmpty()) return
-        timed(2) {
+        phases[2].measure {
             phase = 1
             copyDepth(main, 1)
             if (drawn) merge(main) else load(main)
@@ -541,7 +565,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     override fun close() {
         releaseTargets()
-        timers.forEach { it.close() }
+        phases.forEach { it.close() }
+        passes.values.forEach { it.close() }
         pipelines.values.forEach { it.close() }
         copies.values.forEach { it.close() }
         if (::depthPipeline.isInitialized) depthPipeline.close()

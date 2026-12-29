@@ -34,7 +34,8 @@ object GpuSmoke {
             for (parent in listOf(TitleScreen(), PauseScreen(true))) {
                 val settings = Settings(parent)
                 settings.init(320, 240)
-                check(settings.children().size == 8)
+                check(settings.children().size == 9)
+                PassTiming(settings).init(320, 240)
                 val report = Compatibility(settings)
                 report.init(320, 240)
                 check(report.children().isNotEmpty())
@@ -69,6 +70,11 @@ object GpuSmoke {
                 enc.copyTextureToBuffer(t.colorTexture!!, b, 0L, 0)
                 val state = WorldEffects.status
                 val ms = WorldEffects.gpuMs
+                val passes = WorldEffects.passTimes()
+                if (step == 52) {
+                    check(passes.isNotEmpty() && passes.all { it.second > 0f }) { passes }
+                    if (index == 3) check(passes.map { it.first } == listOf("shadow", "deferred"))
+                }
                 RenderSystem.queueFencedTask {
                     b.use {
                         it.map(true,false).use { view ->
