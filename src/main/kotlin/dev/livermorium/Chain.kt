@@ -132,7 +132,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     init {
         val encoder = device.createCommandEncoder()
-        encoder.clearColorTexture(black.texture, Vector4f())
+        encoder.clearColorTexture(black.texture, Vector4f(0f))
         encoder.clearColorTexture(white.texture, Vector4f(1f))
         noise = own(Image(device, "lv-noise", GpuFormat.RGBA8_UNORM, plan.noise, plan.noise))
         val random = ByteArray(plan.noise * plan.noise * 4)
@@ -245,7 +245,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun clear(all: Boolean) {
         val encoder = device.createCommandEncoder()
         for (buffer in buffers.values) if (all || buffer.clear) {
-            val color = if (buffer.white) Vector4f(1f) else Vector4f()
+            val color = if (buffer.white) Vector4f(1f) else Vector4f(0f)
             encoder.clearColorTexture(buffer.front.texture, color)
             encoder.clearColorTexture(buffer.back.texture, color)
         }
