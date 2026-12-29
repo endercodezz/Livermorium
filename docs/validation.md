@@ -1,21 +1,40 @@
-# Alpha validation
+# Validation
 
-The local Windows x86-64 build used Java 25.0.1, Rust 1.98.0, Gradle 9.8.0, Loom 1.19.7, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. See [Fabric's 26.4 notes](https://fabricmc.net/2026/12/08/264.html), [Fabric metadata](https://meta.fabricmc.net/v2/versions/loader/26.4.1) and [Mojang version metadata](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json).
+These results describe the 0.2.0 development build. No version has been released.
 
-| Check | Observation |
+System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. Java 25.0.1, Rust 1.98.0, Gradle 9.8.0, Loom 1.19.7, Fabric Loader 0.20.1, Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Run the tests with the commands in the [README](../README.md#build).
+
+| Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, locked tests | Passed, six Rust tests |
-| Gradle clean build on 26.4 and 26.4.1 | Passed, two JVM tests on each version |
-| Packaged DLL | Loaded from the JAR with JNI checking enabled. Exercised ABI, timing, resize reset, invalid probe arguments, synthetic ZIP and teardown |
-| GLSL | Compiled the diagnostic fragment shader and checked the SPIR-V magic word |
-| Development clients on Windows | Both versions initialized Fabric and Vulkan on GeForce RTX 5060 Ti, driver 610.88. Native module creation and destruction completed. Both clients exited normally |
-| Additional 26.4 exercise | Opened the settings screen, toggled timing, received a batch, scanned one synthetic ZIP and observed a fresh generation after resource reload |
+| Cargo format, Clippy with warnings denied, 20 Rust tests | Passed |
+| Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber and the local packs |
+| GPU readback, 26.4.1 | Passed. 15 readbacks of five effects match calculated colors within one step of 255, before and after resize and reload |
+| `image` world test, 26.4 and 26.4.1 | Passed. See below |
+| `life` world test, 26.4.1 | Passed. Three resizes, three reloads, Nether and back, exit with an effect running. Minimize and fullscreen passed in one run with a visible window |
+| `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon is refused with a reason |
 
-Client exercises used temporary development instrumentation to invoke the operations and exit automatically. The instrumentation was removed before both final clean builds. The tests skipped the asset download. Missing asset index, online service authentication and a missing third-party Vulkan overlay manifest produced log errors. No game account or overlay configuration was changed. No world was benchmarked. The settings shortcut and buttons still need manual interaction testing. The final builds emitted Gradle deprecation and LWJGL Unsafe warnings.
+## Frame comparison
 
-## Remaining matrix
+The scene has water, stained glass, a hand and the HUD at 854x480. A stone roof sits above the view.
 
-1. Install the platform JAR in a clean, fully provisioned game profile. Test F9 from the title screen, world and pause menu. Confirm the previous screen returns and the timing preference survives restart.
-2. Use Vulkan validation layers on NVIDIA, AMD and Intel where available. Repeat the probe, resize, switch display modes, minimize, reload resources and close during a scan. Verify that native allocations and module counts remain bounded.
-3. Test Linux x86-64 and a non-Vulkan backend if available. Confirm graceful handling of missing or mismatched libraries. Run the CI matrix once a remote exists.
-4. Exercise malformed, oversized, conditional and dimension-specific shader packs. Compare inspection reports against fixtures. No third-party shader pack or mod combination is certified.
+- With improved transparency, Identity matches vanilla exactly.
+- With classic transparency, about 2% of pixels differ by at most 2 of 255. Two vanilla frames in the same scene also differ. The test accepts Identity only if it adds no more than 0.05 percentage points over that.
+- Under the roof, Sunlight measures 0.602 of vanilla brightness and 1.050 in the open. The shader's targets are 0.60 and 1.05. The roof is off screen, so the shadow comes from world geometry.
+
+## GPU time
+
+Single readings at 854x480 with render distance 8 while another test client was running. They are not benchmarks.
+
+| Effect | GPU time |
+| --- | --- |
+| Identity | 0.04 ms |
+| Sunlight | 0.16-0.47 ms |
+| BSL, Complementary | 0.64-0.90 ms |
+
+## Not verified
+
+- Vulkan validation layers were not installed, so no run used them.
+- Linux, AMD, Intel and non-Vulkan backends.
+- Pack images were inspected by eye. They were not compared with Iris, and `gbuffers` programs do not run.
+- Settings screens were not tested by hand. Other mods, long sessions and memory growth were not tested.
+- A pack loop that never ends can still hang the GPU.

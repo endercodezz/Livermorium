@@ -1,17 +1,34 @@
-# Livermorium 0.1.0-alpha.1
+# Livermorium 0.2.0 (in development)
 
-Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. This first alpha checks the live graphics backend, measures frame intervals and inspects shader archives. Minecraft continues to draw the world. There is no shader pack rendering, terrain replacement, upscaling, frame generation or ray tracing yet.
+Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds terrain shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
+
+Minecraft still draws the terrain, entities, water and sky. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. It has no upscaling, frame generation or ray tracing.
 
 ## Install and use
 
-Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Third-party mod compatibility is unverified.
+Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Third-party mod compatibility is unverified. Effects need the game's Vulkan backend.
 
 Press **F9** on the title screen, in game or in the pause menu after loading finishes.
 
-- **Frame timing** saves a preference in `config/livermorium.properties`. The displayed p95 covers the last 240 CPU frame intervals, updated every 60 samples. Menu frames and stalls count. This is not GPU execution time.
-- **Test Vulkan** compiles a small built-in fragment shader, creates and destroys a shader module on the existing device and reports total device-local heap size. Heap size does not measure available VRAM. A successful probe says nothing about pack compatibility.
-- **Scan ZIPs** reads up to 32 ZIP files in the instance's `shaderpacks/` directory. Check `logs/latest.log` for per-file results. No archive is extracted or activated.
-- **Done** returns to the previous screen. If native loading fails, check the log and platform suffix. Native tests and timing require a working library.
+- **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
+- **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
+- **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect.
+- **Test Vulkan** creates and destroys a small shader module and reports total device-local heap size, not available VRAM.
+- **Scan ZIPs** reports what each pack contains in `logs/latest.log`.
+
+Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain).
+
+## Shader packs
+
+Livermorium runs a pack's shadow, prepare, deferred, composite and final programs. It does not run `gbuffers` programs, so a pack cannot change how blocks, water, entities or the sky are drawn. Expect bloom, fog, tone mapping and similar effects. Shadows and materials that a pack computes in `gbuffers` programs do not appear, so it looks plainer than in Iris. The status shows "partial support" and the log lists what is missing.
+
+| Pack | Status on the tested system |
+| --- | --- |
+| BSL 10.1.10 | Runs, partial |
+| Complementary Reimagined and Unbound r5.10.1 | Run, partial |
+| Photon 1.4 | Refused. Needs compute programs and 3D textures |
+
+Pack code is checked before it reaches the driver, but a pack can still contain a very long loop that hangs the GPU. Use packs you trust.
 
 ## Build
 
@@ -43,7 +60,18 @@ cargo test --locked
 bash gradlew --project-cache-dir .tmp/project clean build
 ```
 
-Find the platform JAR in `build/libs/`. Gradle runs Cargo in release mode, packages the native library and includes dependency notices in `META-INF/native-licenses.txt`. The JVM tests load that JAR and compile the diagnostic shader. For development, replace `clean build` with `runClient`. Loom uses `.tmp/run/` as the game directory. Keep local test packs in `.tmp/run/shaderpacks/`.
+Find the platform JAR in `build/libs/`. Gradle runs Cargo in release mode, packages the native library and includes dependency notices in `META-INF/native-licenses.txt`. The JVM tests load that JAR and compile every built-in effect, the Amber example and any packs in `.tmp/packs/`. For development, replace `clean build` with `runClient`. Loom uses `.tmp/run/` as the game directory. Keep local test packs in `.tmp/run/shaderpacks/`.
+
+GPU tests need a real Vulkan device. They run without a visible window, sound or cursor capture.
+
+```sh
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=image
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=life
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
+```
+
+The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, and run the packs in `.tmp/packs/`. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), [roadmap](ROADMAP.md) and [contributor instructions](AGENTS.md).
 
