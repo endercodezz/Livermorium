@@ -15,7 +15,13 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
 
     override fun init() {
         val x = width / 2 - 110
-        val y = height / 2 + 4
+        val y = height / 2 - 8
+        val effects = listOf("Off", "Identity", "Depth", "Monochrome")
+        fun effect() = Component.literal("Effect: " + WorldEffects.selected)
+        addRenderableWidget(Button.builder(effect()) {
+            WorldEffects.choose(effects[(effects.indexOf(WorldEffects.selected) + 1) % effects.size])
+            it.message = effect()
+        }.bounds(x, y - 24, 220, 20).build())
         addRenderableWidget(Button.builder(label()) {
             Client.toggle()
             it.message = label()
@@ -25,7 +31,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         addRenderableWidget(Button.builder(Component.literal("Scan ZIPs")) { Client.inspect() }
             .bounds(x + 112, y + 24, 108, 20).build())
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(x, y + 64, 220, 20).build())
+            .bounds(x, y + 74, 220, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {
@@ -34,12 +40,14 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         fun line(offset: Int, text: String, color: Int = -1) {
             g.centeredText(font, font.plainSubstrByWidth(text, width - 12), width / 2, height / 2 + offset, color)
         }
-        line(-82, "LIVERMORIUM   /   0.1.0-alpha.1", 0xff77e8ce.toInt())
-        line(-63, info.backendName() + "  /  " + info.name())
-        line(-49, info.driverInfo())
+        line(-108, "LIVERMORIUM   /   0.1.0-alpha.2", 0xff77e8ce.toInt())
+        line(-94, info.backendName() + "  /  " + info.name())
+        line(-81, info.driverInfo())
         val rt = info.underlyingExtensions().contains("VK_KHR_ray_tracing_pipeline")
-        line(-35, "Max texture ${info.limits().maxTextureSize()} | RT pipeline extension: $rt")
-        line(-17, if (Client.timing) Client.stats else "Frame timing disabled")
-        line(53, Client.result, 0xff77e8ce.toInt())
+        line(-68, "Max texture ${info.limits().maxTextureSize()} | RT pipeline extension: $rt")
+        line(-55, if (Client.timing) Client.stats else "Frame timing disabled")
+        line(-43, if (Client.timing) "Effect GPU %.3f ms".format(WorldEffects.gpuMs) else "")
+        line(42, WorldEffects.status)
+        line(54, Client.result, 0xff77e8ce.toInt())
     }
 }

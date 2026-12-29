@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.livermorium"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 repositories { mavenCentral() }
 dependencies {
     testImplementation("junit:junit:4.13.2")
@@ -15,6 +15,11 @@ dependencies {
     implementation("net.fabricmc:fabric-language-kotlin:1.14.4+kotlin.2.5.0")
 }
 kotlin { jvmToolchain(25) }
+val gpuTest = providers.gradleProperty("gpuTest").isPresent
+if (gpuTest) {
+    kotlin.sourceSets.main { kotlin.srcDir("src/gpuTest") }
+    tasks.jar { doFirst { error("GPU tests are only for runClient") } }
+}
 val windows = System.getProperty("os.name").startsWith("Windows")
 require(windows || System.getProperty("os.name") == "Linux")
 require(System.getProperty("os.arch") in setOf("amd64", "x86_64"))
@@ -55,6 +60,10 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
+    inputs.property("gpuTest", gpuTest)
+    if (gpuTest) filesMatching("livermorium.mixins.json") {
+        filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\", \"TestHook\"") }
+    }
     from(notices) { into("META-INF") }
     dependsOn(nativeBuild)
     from(".tmp/target/release/$library") { into("natives/$platform") }
@@ -72,7 +81,7 @@ tasks.test {
 
 loom {
     runs.named("client") {
-        runDirectory.set(layout.projectDirectory.dir(".tmp/run"))
+        runDirectory.set(layout.projectDirectory.dir(if (gpuTest) ".tmp/gpu-run" else ".tmp/run"))
         jvmArguments.add("--enable-native-access=ALL-UNNAMED")
         jvmArguments.add("-Djava.io.tmpdir=" + file(".tmp").absolutePath)
     }

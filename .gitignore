@@ -6,3 +6,4 @@ target/
 run/
 .idea/
 *.iml
+artifacts/

@@ -1,4 +1,5 @@
 mod core;
+mod passes;
 mod shaderpack;
 mod vulkan;
 
@@ -27,7 +28,19 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    1
+    2
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_plan(
+    env: JNIEnv,
+    _: JObject,
+    source: JString,
+) -> jstring {
+    response(env, |env| {
+        let source: String = env.get_string(&source).map_err(|e| e.to_string())?.into();
+        passes::plan(&source)
+    })
 }
 
 #[unsafe(no_mangle)]

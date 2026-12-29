@@ -3,6 +3,8 @@ package dev.livermorium.mixin
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend
 import com.mojang.renderpearl.frontend.FrontendGpuDevice
 import dev.livermorium.Client
+import dev.livermorium.WorldEffects
+import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.Minecraft
 import org.spongepowered.asm.mixin.Mixin
 import org.spongepowered.asm.mixin.gen.Accessor
@@ -28,4 +30,16 @@ abstract class ClientHooks {
 
     @Inject(method = ["close"], at = [At("HEAD")])
     private fun close(ci: CallbackInfo) = Client.stop()
+}
+
+@Mixin(GameRenderer::class)
+abstract class WorldHooks {
+    @Inject(method = ["render"], at = [At("INVOKE",
+        target = "Lnet/minecraft/client/renderer/GameRenderer;applyPostEffects()V",
+        shift = At.Shift.AFTER)])
+    private fun world(ci: CallbackInfo) =
+        WorldEffects.render(Minecraft.getInstance().gameRenderer.mainRenderTarget())
+
+    @Inject(method = ["close"], at = [At("HEAD")])
+    private fun release(ci: CallbackInfo) = WorldEffects.close()
 }

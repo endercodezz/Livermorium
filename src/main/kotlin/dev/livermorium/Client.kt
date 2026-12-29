@@ -18,12 +18,14 @@ class Livermorium : ClientModInitializer {
     override fun onInitializeClient() = Client.start()
 }
 
-internal fun compileDiagnosticShader(): ByteArray {
+internal fun compileDiagnosticShader() = compileShader("lv.frag", shaderc_fragment_shader,
+    "#version 450\nlayout(location=0) out vec4 c; void main(){ c=vec4(1.0); }")
+
+internal fun compileShader(name: String, stage: Int, source: String): ByteArray {
     val compiler = shaderc_compiler_initialize()
     check(compiler != 0L)
     try {
-        val source = "#version 450\nlayout(location=0) out vec4 c; void main(){ c=vec4(1.0); }"
-        val spv = shaderc_compile_into_spv(compiler, source, shaderc_fragment_shader, "lv.frag", "main", 0L)
+        val spv = shaderc_compile_into_spv(compiler, source, stage, name, "main", 0L)
         check(spv != 0L)
         try {
             check(shaderc_result_get_compilation_status(spv) == shaderc_compilation_status_success) {
@@ -64,7 +66,7 @@ object Client {
             .onFailure { log.error("Native engine unavailable", it) }.isSuccess
         active = true
         if (!ready) result = "Native library unavailable (see log)"
-        log.info("Livermorium 0.1.0-alpha.1 | native={} | F9 settings", ready)
+        log.info("Livermorium 0.1.0-alpha.2 | native={} | F9 settings", ready)
     }
 
     fun toggle() {
@@ -119,7 +121,10 @@ object Client {
     }
 
     fun reload(future: CompletableFuture<Void>) {
-        future.whenComplete { _, _ -> invalidate.set(true) }
+        future.whenComplete { _, _ ->
+            invalidate.set(true)
+            WorldEffects.reload()
+        }
     }
 
     fun inspect() {
