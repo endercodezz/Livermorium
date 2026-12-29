@@ -17,7 +17,7 @@ import org.joml.Vector3f
 import kotlin.math.abs
 
 /**
- * Opaque terrain inside the light's view, including sections the camera does not see.
+ * Terrain inside the light's view, including sections the camera does not see.
  * Buffers are borrowed from the game for the current frame only.
  */
 internal class Casters private constructor(private val sections: GpuBufferSlice, private val index: GpuBuffer,
@@ -53,7 +53,8 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
             }
         }
 
-        private val layers = listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)
+        val opaque = listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)
+        val translucent = listOf(ChunkSectionLayer.TRANSLUCENT)
         /** Terrain offsets count texels of the game's RGBA32_UINT face buffer. */
         private const val TEXEL = 16L
 
@@ -61,7 +62,7 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
         val available get() = Minecraft.getInstance().levelRenderer.isChunkRenderingUsingMultiDrawIndirect
 
         /** Must run outside a render pass, after the game has prepared its own chunk draws. */
-        fun collect(view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray): Casters? {
+        fun collect(layers: List<ChunkSectionLayer>, view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray): Casters? {
             val renderer = Minecraft.getInstance().levelRenderer
             val area = renderer.viewArea() ?: return null
             val dispatcher = renderer.sectionRenderDispatcher() ?: return null
@@ -82,7 +83,8 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
                     for (layer in layers) {
                         val draw = mesh.getSectionDraw(layer) ?: continue
                         val slice = dispatcher.getRenderSectionSlice(mesh, layer) ?: continue
-                        if (draw.hasCustomIndexBuffer() || draw.indexCount() == 0) continue
+                        // Translucent faces are only sorted for the camera, which does not matter to the light.
+                        if (draw.hasCustomIndexBuffer() && layer != ChunkSectionLayer.TRANSLUCENT || draw.indexCount() == 0) continue
                         val start = slice.vertexBufferOffset()
                         draws.getOrPut(slice.vertexBuffer()) { ArrayList() } +=
                             IndexedDraw(draw.indexCount(), 1, 0, 0, infos.size)

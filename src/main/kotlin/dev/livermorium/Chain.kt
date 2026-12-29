@@ -205,6 +205,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val shadowColors = plan.shadow?.let { shadow -> shadow.pass.targets.associateWith {
         own(Image(device, "lv-shadow-color$it", GpuFormat.RGBA8_UNORM, shadow.size, shadow.size)) } }.orEmpty()
     private val shadowDepth = plan.shadow?.let { own(Image(device, "lv-shadow-depth", GpuFormat.D32_FLOAT, it.size, it.size)) }
+    /** The shadow map before glass and water, which packs compare with the full one to tint light. */
+    private val solidShadow = plan.shadow?.takeIf { "translucent" in plan.casts }?.let {
+        own(Image(device, "lv-solid-shadow", GpuFormat.D32_FLOAT, it.size, it.size)) }
     private val tags = if (source.features.isEmpty() && source.caster == null) null else own(device.createBuffer(
         { "Livermorium tags" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, Features.TAGS * 16L))
     private val readsHandless = plan.passes.plus(source.features.values.map { it.plan }).plus(listOfNotNull(plan.terrain, plan.water))
@@ -583,6 +586,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 name == "depthtex0" -> pass.setUniform(name, depths[phase].view, nearest)
                 name == "depthtex1" -> pass.setUniform(name, depths[0].view, nearest)
                 name == "depthtex2" -> pass.setUniform(name, depths[2].view, nearest)
+                name == "shadowtex1" && solidShadow != null -> pass.setUniform(name, solidShadow.view, nearest)
                 name.startsWith("shadowtex") -> pass.setUniform(name, (shadowDepth ?: white).view, nearest)
                 name.startsWith("shadowcolor") ->
                     pass.setUniform(name, (shadowColors[name.drop(11).toInt()] ?: white).view, linear)
@@ -610,23 +614,39 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun shadow(stage: Stage) = timed(stage) {
-        val solid = if (!Casters.available) null else
-            Casters.collect(state.shadowView, source.plan.shadow!!.distance, state.block, state.offset)
+        fun collect(layers: List<ChunkSectionLayer>) = if (!Casters.available) null else
+            Casters.collect(layers, state.shadowView, source.plan.shadow!!.distance, state.block, state.offset)
+        fun pass(clear: Boolean, body: (RenderPass) -> Unit) {
+            val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
+            for (target in stage.plan.targets) shadowColors.getValue(target).view.let {
+                if (clear) descriptor.withAttachment(it, Vector4f(1f)) else descriptor.withAttachment(it)
+            }
+            shadowDepth!!.view.let { if (clear) descriptor.withAttachment(it, 1f) else descriptor.withAttachment(it) }
+            device.createCommandEncoder().createRenderPass(descriptor.build()).use(body)
+        }
+        val solid = collect(Casters.opaque)
+        val clear = if (solidShadow == null) null else collect(Casters.translucent)
         casters = solid?.count ?: 0
+        // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
         val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
         prepare(shapes)
-        val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
-        stage.plan.targets.forEach { descriptor.withAttachment(shadowColors.getValue(it).view, Vector4f(1f)) }
-        descriptor.withAttachment(shadowDepth!!.view, 1f)
-        device.createCommandEncoder().createRenderPass(descriptor.build()).use {
+        pass(true) {
             if (solid != null) {
                 geometry(it, stage)
                 solid.draw(it)
             }
             features(it, shapes)
+        }
+        if (solidShadow != null) {
+            device.createCommandEncoder().copyTextureToTexture(shadowDepth!!.texture, solidShadow.texture, 0, 0, 0, 0, 0,
+                solidShadow.width, solidShadow.height)
+            if (clear != null) pass(false) {
+                geometry(it, stage)
+                clear.draw(it)
+            }
         }
     }
 
@@ -826,7 +846,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             sky = null
             replaced = visible != null || background != null
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/load") { load(main) }
-            visible?.let { terrain(source.terrain!!, main, it, listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)) }
+            visible?.let { terrain(source.terrain!!, main, it, Casters.opaque) }
             val objects = if (visible != null) draws else FrameDraws()
             objects(objects.solid, main)
             if (readsHandless) timed("lv/world depth") { copyDepth(main, 2) }
@@ -837,7 +857,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
             if (!objects.sorted) objects(objects.before, main)
-            if (visible != null && source.water != null) terrain(source.water, main, visible, listOf(ChunkSectionLayer.TRANSLUCENT))
+            if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
             if (!objects.sorted) objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
