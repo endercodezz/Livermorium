@@ -58,6 +58,8 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("strength", "float"),
     ("atlasSize", "ivec2"),
     ("alphaTestRef", "float"),
+    ("heldBlockLightValue", "int"),
+    ("heldBlockLightValue2", "int"),
     // Reversed depth terms, then the near and far planes. Packs cannot name it.
     ("lvDepthTerms", "vec4"),
 ];

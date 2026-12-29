@@ -289,6 +289,23 @@ object WorldSmoke {
                 shoot("${pack.fileName.toString().removeSuffix(".zip")}-$fancy")
             }
         }
+        // A torch in either hand lights the ground at night.
+        command("time set 18000")
+        for (pack in packs) {
+            val name = pack.fileName.toString().removeSuffix(".zip")
+            WorldEffects.choose("zip:" + pack.toAbsolutePath().normalize())
+            yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
+            val light = listOf("none" to "", "main" to "weapon.mainhand", "off" to "weapon.offhand").map { (hand, slot) ->
+                command("clear @s")
+                if (slot.isNotEmpty()) command("item replace entity @s $slot with torch")
+                yield(after(2500))
+                shoot("$name-torch-$hand")
+                // Packs fade held light by two levels per block, so measure close to the player.
+                luminance("$name-torch-$hand", 0.5, 200.0, 3.5)
+            }
+            println("WORLD $name torch $light")
+            check(light.drop(1).all { it > light[0] * 1.2 }) { "$name ignores held light: $light" }
+        }
         // Leave while a pack draws the terrain.
         ready = { false }
         println("WORLD terrain passed")
