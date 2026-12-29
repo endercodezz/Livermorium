@@ -2,7 +2,7 @@
 
 ## Ownership and control flow
 
-Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 5. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
+Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 6. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
 
 RenderPearl owns presentation and frame rendering. DeviceInfo supplies backend, driver and texture limits. The optional ray diagnostic uses a private command pool and fence on the existing graphics queue.
 
@@ -15,6 +15,10 @@ Before device creation, RayFeatureHooks adds one optional RenderPearl feature se
 Test Vulkan runs on the render thread outside queue submission. After the basic probe succeeds, an enabled device receives one batched JNI call with loader and game handles, queue family and a built-in GLSL compute shader compiled for Vulkan 1.2. Pack shaders never enter this path. Rust checks the compute queue, triangle format, scratch alignment and entry points. It builds one BLAS and two TLAS instances of that triangle at x = 0 and x = 4 in separate scenes. Two rays per scene travel along negative Z. The expected hit flags are [1, 0] and [0, 1].
 
 The diagnostic records its own builds and dispatches with build-to-read and shader-to-host barriers. It submits synchronously on the same render thread that owns the game queue. Host-visible buffers require coherent memory. All data, descriptors, scratch and command resources stay live until the fence completes. A failed fence wait tries queue idle unless the device was lost. If completion still cannot be established, retaining the resources is safer than freeing them in flight. No game command buffers, images, device, queues or presentation resources are destroyed. This blocking diagnostic is only suitable for explicit tests.
+
+The same JNI call returns five signed 64-bit values on success. The first three count device-local allocation bytes for BLAS storage, both TLAS storage buffers and the three scratch buffers. Each buffer has its own allocation, so this includes padding. The sum is their simultaneous allocation during the probe. It excludes host inputs, readback, driver bookkeeping and unrelated game allocations.
+
+The last two values are GPU nanoseconds for the BLAS build and the pair of TLAS builds. The probe resets three timestamp slots, records the start, the BLAS boundary and the end of the TLAS builds before dispatch. The intervals include synchronization between builds. After the fence, Rust masks counter wrap using the queue family's valid bits and converts ticks using the device timestamp period. Both times are -1 if queries are unsupported or unavailable. The menu clears old measurements on each attempt and device change.
 
 ## Frame timing and background tasks
 
