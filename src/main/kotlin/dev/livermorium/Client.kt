@@ -213,6 +213,7 @@ object Client {
 
     fun probe(): String {
         RenderSystem.assertOnRenderThread()
+        RaySupport.clearMetrics()
         if (!ready) return result.string
         val report = runCatching {
             val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()

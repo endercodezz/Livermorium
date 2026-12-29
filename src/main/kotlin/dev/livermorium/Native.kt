@@ -22,7 +22,7 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 5)
+        check(abi() == 6)
     }
 
     external fun abi(): Int
@@ -33,7 +33,7 @@ object Native {
     external fun validate(code: ByteArray, bindings: Long): String
     external fun release(id: Long)
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String
-    external fun trace(handles: LongArray, code: ByteArray): String
+    external fun trace(handles: LongArray, code: ByteArray, metrics: LongArray): String
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
     external fun stop()

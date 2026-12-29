@@ -16,9 +16,31 @@ struct Buffer {
     handle: vk::Buffer,
     memory: vk::DeviceMemory,
     address: u64,
+    allocated: u64,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Metrics {
+    blas: u64,
+    tlas: u64,
+    scratch: u64,
+}
+
+impl Metrics {
+    // Fixed JNI output. Bytes include allocation padding. Negative times mean unavailable.
+    pub fn values(&self) -> [i64; 5] {
+        [
+            self.blas as i64,
+            self.tlas as i64,
+            self.scratch as i64,
+            -1,
+            -1,
+        ]
+    }
 }
 
 struct Probe {
+    metrics: Metrics,
     dev: ash::Device,
     rt: acceleration_structure::Device,
     memory: vk::PhysicalDeviceMemoryProperties,
@@ -87,6 +109,7 @@ impl Probe {
                 handle,
                 memory: vk::DeviceMemory::null(),
                 address: 0,
+                allocated: 0,
             });
             let b = self.buffers.last_mut().unwrap();
             let req = d.get_buffer_memory_requirements(handle);
@@ -105,6 +128,7 @@ impl Probe {
                 .memory_type_index(index)
                 .push_next(&mut addr);
             b.memory = api(d.allocate_memory(&alloc, None))?;
+            b.allocated = alloc.allocation_size;
             api(d.bind_buffer_memory(handle, b.memory, 0))?;
             b.address =
                 d.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(handle));
@@ -170,6 +194,12 @@ impl Probe {
                 U::STORAGE_BUFFER,
                 false,
             )?;
+            if kind == vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL {
+                self.metrics.blas += storage.allocated;
+            } else {
+                self.metrics.tlas += storage.allocated;
+            }
+            self.metrics.scratch += scratch.allocated;
             let create = vk::AccelerationStructureCreateInfoKHR::default()
                 .ty(kind)
                 .buffer(storage.handle)
@@ -372,7 +402,7 @@ impl Probe {
         Ok(())
     }
 
-    fn run(mut self, queue: vk::Queue, family: u32, code: &[u32]) -> Result<String> {
+    fn run(mut self, queue: vk::Queue, family: u32, code: &[u32]) -> Result<(String, Metrics)> {
         // Synchronous opt-in diagnostic only. No game buffers or command pools are touched.
         unsafe {
             self.pool = api(self.dev.create_command_pool(
@@ -419,7 +449,7 @@ impl Probe {
                 .cast::<[u32; 4]>();
             let hits = map.read();
             d.unmap_memory(result.memory);
-            verify(hits)
+            Ok((verify(hits)?, self.metrics))
         }
     }
 }
@@ -435,7 +465,7 @@ fn verify(hits: [u32; 4]) -> Result<String> {
 /// The render thread must exclusively submit to this live RenderPearl queue
 /// for the call. All handles and the loader entry point belong to one instance.
 /// Only the built-in diagnostic compute shader is accepted by the caller.
-pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<String> {
+pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<(String, Metrics)> {
     let [loader, instance, physical, device, queue, family] = args;
     if args[..5].contains(&0)
         || !(20..=65536).contains(&bytes.len())
@@ -503,6 +533,7 @@ pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<String> {
         }
         let dev = ash::Device::load(instance.fp_v1_0(), device);
         Probe {
+            metrics: Metrics::default(),
             rt: acceleration_structure::Device::new(&instance, &dev),
             dev,
             memory: instance.get_physical_device_memory_properties(physical),

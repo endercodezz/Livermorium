@@ -27,10 +27,17 @@ object RaySupport {
     enum class State { UNKNOWN, UNSUPPORTED, DISABLED, ENABLED }
     private var last = java.lang.ref.WeakReference<VulkanDevice>(null)
     private var state = State.UNKNOWN
+    internal data class Metrics(val blasBytes: Long, val tlasBytes: Long, val scratchBytes: Long,
+                                val blasNs: Long, val tlasNs: Long)
+    internal var metrics: Metrics? = null
+        private set
+
+    internal fun clearMetrics() { metrics = null }
 
     // Only on the render thread. Never cache handles across device replacement.
     internal fun check(device: VulkanDevice): State {
         if (last.get() === device) return state
+        clearMetrics()
         last = java.lang.ref.WeakReference(device)
         val log = LoggerFactory.getLogger("Livermorium")
         state = runCatching {
@@ -71,10 +78,16 @@ object RaySupport {
                     == gl_RayQueryCommittedIntersectionTriangleEXT ? 1u : 0u;
             }
         """.trimIndent())
-        return Native.trace(longArrayOf(
+        val values = LongArray(5)
+        val report = Native.trace(longArrayOf(
             VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
             physical.instance.address(), physical.address(), vk.address(),
             queue.vkQueue().address(), queue.queueFamilyIndex().toLong()
-        ), code)
+        ), code, values)
+        if (!report.startsWith("Error:")) {
+            metrics = Metrics(values[0], values[1], values[2], values[3], values[4])
+            LoggerFactory.getLogger("Livermorium").info("Ray probe {}", metrics)
+        }
+        return report
     }
 }
