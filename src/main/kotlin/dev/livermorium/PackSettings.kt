@@ -48,10 +48,9 @@ object Preferences {
         }.onFailure { LoggerFactory.getLogger("Livermorium").warn("Cannot save settings", it) }
     }
 
-    fun request(source: String): String {
-        if (!source.startsWith("zip:")) return source
+    fun request(source: String, dimension: String): String {
         val prefix = label(source) + "/"
-        return source + values.stringPropertyNames().filter { it.startsWith(prefix) }
+        return source + "\u001f" + dimension + values.stringPropertyNames().filter { it.startsWith(prefix) }
             .joinToString("") { "\u001f" + it.removePrefix(prefix) + "=" + values.getProperty(it) }
     }
 }

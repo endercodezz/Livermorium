@@ -1,17 +1,31 @@
 package dev.livermorium.mixin
 
+import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.renderpearl.api.commands.RenderPass
+import com.mojang.renderpearl.api.textures.FilterMode
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend
 import com.mojang.renderpearl.frontend.FrontendGpuDevice
 import dev.livermorium.Client
 import dev.livermorium.WorldEffects
-import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.GameRenderer
+import net.minecraft.client.renderer.LevelRenderer
+import net.minecraft.client.renderer.LevelTargetBundle
+import net.minecraft.client.renderer.RenderPassLayouts
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
+import org.joml.Matrix4f
 import org.spongepowered.asm.mixin.Mixin
+import org.spongepowered.asm.mixin.Unique
 import org.spongepowered.asm.mixin.gen.Accessor
+import org.spongepowered.asm.mixin.gen.Invoker
 import org.spongepowered.asm.mixin.injection.At
 import org.spongepowered.asm.mixin.injection.Inject
+import org.spongepowered.asm.mixin.injection.ModifyArg
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
+import java.util.Optional
+import java.util.OptionalDouble
 import java.util.concurrent.CompletableFuture
 
 @Mixin(FrontendGpuDevice::class)
@@ -34,12 +48,72 @@ abstract class ClientHooks {
 
 @Mixin(GameRenderer::class)
 abstract class WorldHooks {
-    @Inject(method = ["render"], at = [At("INVOKE",
-        target = "Lnet/minecraft/client/renderer/GameRenderer;applyPostEffects()V",
-        shift = At.Shift.AFTER)])
-    private fun world(ci: CallbackInfo) =
-        WorldEffects.render(Minecraft.getInstance().gameRenderer.mainRenderTarget())
+    /** The camera state lacks view bobbing, so keep the matrix the level is drawn with. */
+    @ModifyArg(method = ["renderLevel"], at = [At("INVOKE",
+        target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;")])
+    private fun projection(matrix: Matrix4f): Matrix4f {
+        WorldEffects.levelProjection = Matrix4f(matrix)
+        return matrix
+    }
 
     @Inject(method = ["close"], at = [At("HEAD")])
     private fun release(ci: CallbackInfo) = WorldEffects.close()
+}
+
+@Mixin(LevelRenderer::class)
+interface LevelAccess {
+    @Accessor("targets")
+    fun livermoriumTargets(): LevelTargetBundle
+
+    @Invoker("executeClassicTransparency")
+    fun livermoriumTransparency(chunks: ChunkSectionsToRender, fog: ChunkSectionsToRender.ImprovedFogTextures?,
+        features: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, waterMask: Boolean)
+}
+
+/**
+ * Splits the main world pass at the opaque boundary while an effect is active. The game keeps
+ * its original single pass otherwise.
+ */
+@Mixin(LevelRenderer::class)
+abstract class LevelHooks {
+    @Unique
+    private var livermoriumTranslucents: ((RenderPass) -> Unit)? = null
+
+    @Unique
+    private fun livermoriumMain() = Minecraft.getInstance().gameRenderer.mainRenderTarget()
+
+    @Inject(method = ["render"], at = [At("HEAD")])
+    private fun begin(ci: CallbackInfo) = WorldEffects.update(livermoriumMain())
+
+    @Inject(method = ["executeClassicTransparency"], at = [At("HEAD")], cancellable = true)
+    private fun postpone(chunks: ChunkSectionsToRender, fog: ChunkSectionsToRender.ImprovedFogTextures?,
+        features: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, waterMask: Boolean, ci: CallbackInfo) {
+        if (!WorldEffects.splitsWorld || livermoriumTranslucents != null) return
+        livermoriumTranslucents = { (this as LevelAccess).livermoriumTransparency(chunks, fog, features, it, waterMask) }
+        ci.cancel()
+    }
+
+    /** First call after the main pass closes. */
+    @Inject(method = ["executeOutline"], at = [At("HEAD")])
+    private fun boundary(ci: CallbackInfo) {
+        val translucents = livermoriumTranslucents ?: return
+        val main = livermoriumMain()
+        try {
+            WorldEffects.opaque(main)
+            RenderSystem.getDevice().createCommandEncoder().createRenderPass({ "Main translucent" }, RenderPassLayouts.COLOR_DEPTH,
+                main.colorTextureView!!, Optional.empty(), main.depthTextureView!!, OptionalDouble.empty()).use { pass ->
+                RenderSystem.bindDefaultUniforms(pass)
+                pass.setUniform("WaterMaskSampler", (this as LevelAccess).livermoriumTargets().waterMask.get().colorTextureView,
+                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST))
+                translucents(pass)
+            }
+        } finally { livermoriumTranslucents = null }
+    }
+
+    /** Improved transparency already starts its own pass after the opaque one. */
+    @Inject(method = ["executeOit"], at = [At("HEAD")])
+    private fun boundaryOit(ci: CallbackInfo) = WorldEffects.opaque(livermoriumMain())
+
+    @Inject(method = ["render"], at = [At("RETURN")])
+    private fun end(ci: CallbackInfo) = WorldEffects.finish(livermoriumMain())
 }
