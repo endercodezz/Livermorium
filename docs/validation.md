@@ -16,6 +16,10 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 | `terrain` world test, 26.4.1 | Passed. BSL and Complementary Reimagined survive two resizes, a reload, Nether and back, both transparency modes and exit |
 | `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon is refused with a reason |
 
+## Held items and ZIP reload
+
+The `items` world test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Vulkan, 854×480, Minecraft 26.4.1, JDK 25.0.5.1 and Rust 1.100.1 (Windows GNU). The generated pack reported 17 for a torch in the main hand and 42 for a stick in the off hand (red). Editing the ZIP gave -1 for an unmapped torch and an empty off hand (green). An invalid ZIP disabled the effect. Saving a valid ZIP without `item.properties` at the same path restored it with both IDs zero (blue). No manual reload was used.
+
 ## Frame comparison
 
 The scene has water, stained glass, a hand and the HUD at 854x480. A stone roof sits above the view.

@@ -76,10 +76,11 @@ GPU tests need a real Vulkan device. They run without a visible window, sound or
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=image
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=life
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=items
 bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=packs
 ```
 
-The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, and run the packs in `.tmp/packs/`. `-PworldTest=terrain` repeats those events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
+The first checks pixel values. The others compare frames with vanilla, exercise window and reload events, check held item IDs and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 

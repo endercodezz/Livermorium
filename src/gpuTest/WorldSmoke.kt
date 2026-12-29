@@ -15,12 +15,15 @@ import org.joml.Vector4f
 import org.lwjgl.sdl.SDLVideo
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
 /**
  * Only present in the opt-in test client, which has its own working directory.
  * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
  * "terrain" repeats the "life" events while local packs draw the terrain,
+ * "items" checks both hands and edits the selected ZIP in place,
  * "speed" measures frame time over natural terrain, "reference" shoots the pack scene with every effect off,
  * so another shader mod can draw it.
  */
@@ -152,6 +155,7 @@ object WorldSmoke {
         when (part) {
             "image" -> image()
             "life" -> life()
+            "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
             "speed" -> speed()
@@ -164,6 +168,57 @@ object WorldSmoke {
             else -> error("Unknown world test $part")
         }
         select("Off")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.items() {
+        val pack = Files.createTempFile(Path.of("."), "held-", ".zip")
+        fun save(items: String?) {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                zip.putNextEntry(ZipEntry("shaders/final.fsh"))
+                zip.write("""#version 120
+                    uniform int heldItemId, heldItemId2;
+                    void main() {
+                        vec3 c = vec3(0.0);
+                        if (heldItemId == 17 && heldItemId2 == 42) c = vec3(1.0, 0.0, 0.0);
+                        if (heldItemId == -1 && heldItemId2 == -1) c = vec3(0.0, 1.0, 0.0);
+                        if (heldItemId == 0 && heldItemId2 == 0) c = vec3(0.0, 0.0, 1.0);
+                        gl_FragColor = vec4(c, 1.0);
+                    }""".trimIndent().toByteArray())
+                if (items != null) {
+                    zip.putNextEntry(ZipEntry("shaders/item.properties"))
+                    zip.write(items.toByteArray())
+                }
+            }
+        }
+        suspend fun SequenceScope<() -> Boolean>.verify(name: String, color: Int) {
+            yield { WorldEffects.loaded }
+            yield(after(300))
+            shoot(name)
+            val pixels = shots.getValue(name)
+            // Sample away from the crosshair and hands. The vignette slightly darkens the scene.
+            val rgb = pixels[pixels.size / shotWidth / 3 * shotWidth + shotWidth / 2] and 0xffffff
+            println("WORLD items $name rgb=${rgb.toString(16)}")
+            check(listOf(0, 8, 16).all { abs((rgb shr it and 255) - (color shr it and 255)) <= 16 })
+        }
+        try {
+            command("item replace entity @s weapon.mainhand with torch")
+            command("item replace entity @s weapon.offhand with stick")
+            save("item.17=torch\nitem.42=minecraft:stick")
+            select("zip:" + pack.toAbsolutePath().normalize())
+            verify("mapped", 0xff0000)
+            command("item replace entity @s weapon.offhand with air")
+            save("item.7=stone")
+            yield { !WorldEffects.loaded }
+            verify("unmapped", 0x00ff00)
+            // A failed load must not stop the watch. Expect one error in the log.
+            Files.writeString(pack, "incomplete ZIP")
+            yield { WorldEffects.failure != null }
+            check(!WorldEffects.splitsWorld)
+            save(null)
+            verify("absent", 0x0000ff)
+        } finally {
+            Files.deleteIfExists(pack)
+        }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.image() {
