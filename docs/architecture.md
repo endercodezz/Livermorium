@@ -2,11 +2,21 @@
 
 ## Ownership and control flow
 
-Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 3. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
+Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 5. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
 
-RenderPearl owns presentation, command recording, synchronization, allocation and all long-lived GPU resources. DeviceInfo supplies backend, driver, capabilities and texture limits. The RT indicator reports the extension string exposed by the game. That alone cannot demonstrate that ray tracing features are enabled.
+RenderPearl owns presentation and frame rendering. DeviceInfo supplies backend, driver and texture limits. The optional ray diagnostic uses a private command pool and fence on the existing graphics queue.
 
-The optional probe compiles built-in GLSL 450 with Minecraft's LWJGL shaderc binding. Kotlin releases compiler and result objects in finally blocks. It passes copied SPIR-V, two borrowed handles and three dispatch addresses from the same live LWJGL device to Rust in one call. Rust uses ash Vulkan types, queries heap sizes and creates a VkShaderModule. The module never enters a pipeline or submission, so it is destroyed immediately. No device, queue, instance or swapchain is created. Raw pointers are trusted only for this synchronous call. A bad pointer or driver fault cannot be recovered by catching a panic.
+The basic module probe compiles built-in GLSL 450 with Minecraft's LWJGL shaderc binding. Kotlin releases compiler and result objects in finally blocks. It passes copied SPIR-V, two borrowed handles and three dispatch addresses from the same live LWJGL device to Rust in one call. Rust uses ash Vulkan types, queries heap sizes and creates a VkShaderModule. The module never enters a pipeline or submission, so it is destroyed immediately. No device, queue, instance or swapchain is created. Raw pointers are trusted only for this synchronous call. A bad pointer or driver fault cannot be recovered by catching a panic.
+
+## Vulkan ray diagnostic
+
+Before device creation, RayFeatureHooks adds one optional RenderPearl feature set. It groups KHR ray queries, acceleration structures, deferred host operations and the core Vulkan 1.2 buffer device address feature. The Vulkan 1.2 structure is shared with the game. No ray tracing pipeline or shader binding table is required. The menu compares physical support with the feature set selected by the live device and distinguishes unknown, unsupported, supported but disabled, and enabled. Only the test confirms execution.
+
+Test Vulkan runs on the render thread outside queue submission. After the basic probe succeeds, an enabled device receives one batched JNI call with loader and game handles, queue family and a built-in GLSL compute shader compiled for Vulkan 1.2. Pack shaders never enter this path. Rust checks the compute queue, triangle format, scratch alignment and entry points. It builds one BLAS and two TLAS instances of that triangle at x = 0 and x = 4 in separate scenes. Two rays per scene travel along negative Z. The expected hit flags are [1, 0] and [0, 1].
+
+The diagnostic records its own builds and dispatches with build-to-read and shader-to-host barriers. It submits synchronously on the same render thread that owns the game queue. Host-visible buffers require coherent memory. All data, descriptors, scratch and command resources stay live until the fence completes. A failed fence wait tries queue idle unless the device was lost. If completion still cannot be established, retaining the resources is safer than freeing them in flight. No game command buffers, images, device, queues or presentation resources are destroyed. This blocking diagnostic is only suitable for explicit tests.
+
+## Frame timing and background tasks
 
 Frame timing is opt-in. Kotlin reuses a 60-element array. Rust keeps a rolling window and uses nearest-rank p95. Resize, timing changes and reload completion start a fresh generation. Shutdown discards state. The bounded background ZIP reader owns its inputs and can finish independently during shutdown. It never receives device handles.
 

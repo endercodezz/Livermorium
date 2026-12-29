@@ -2,7 +2,7 @@
 
 Baseline [85d9088](https://github.com/endercodezz/Livermorium/tree/85d9088) · Minecraft Java 26.4 and 26.4.1 · Fabric · RenderPearl Vulkan
 
-**First deliverable — prove one ray query on the game's device.** Run a built-in hit/miss test, then compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. DLSS Super Resolution can proceed independently once motion and depth pass validation.
+**Ray query milestone.** The [built-in triangle test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. DLSS Super Resolution can proceed independently once motion and depth pass validation.
 
 This is a source review and an implementation plan. No NVIDIA SDK, shader, model, binary or asset is included. No performance gain or device compatibility is assumed. The numbered references below pin individual source snapshots. They are independent review points, not a tested set of matching SDK versions.
 
@@ -10,7 +10,7 @@ This is a source review and an implementation plan. No NVIDIA SDK, shader, model
 
 | Existing path | What it establishes | Next change |
 | --- | --- | --- |
-| [Settings.kt](../src/main/kotlin/dev/livermorium/Settings.kt), [Client.probe](../src/main/kotlin/dev/livermorium/Client.kt), [vulkan.rs](../native/src/vulkan.rs) | An extension string and a synchronous shader-module probe. The probe never submits a ray. | Track advertised features, enabled device features and successful execution separately. |
+| [RaySupport.kt](../src/main/kotlin/dev/livermorium/RaySupport.kt), [Client.probe](../src/main/kotlin/dev/livermorium/Client.kt), [ray.rs](../native/src/ray.rs) | Physical support, logical device enablement and an on-demand GPU execution test. | Verify unsupported hardware and establish asynchronous completion for world geometry. |
 | [Casters.kt](../src/main/kotlin/dev/livermorium/Casters.kt), [ClientHooks.kt](../src/main/kotlin/dev/livermorium/mixin/ClientHooks.kt) | Off-camera opaque terrain is available to shadow draws. Its buffers are borrowed for one frame. | Capture owned geometry on accepted section rebuilds. A draw command is insufficient to build a persistent ray scene. |
 | [WorldEffects.kt](../src/main/kotlin/dev/livermorium/WorldEffects.kt), [Chain.opaque and finish](../src/main/kotlin/dev/livermorium/Chain.kt) | Opaque depth is copied before deferred effects and translucent pack terrain. The final composite precedes the hand and HUD. | Use the opaque phase for visibility. Reserve a separate world-color boundary for reconstruction. Verify hand and translucent coverage. |
 | [FrameState.kt](../src/main/kotlin/dev/livermorium/FrameState.kt), [temporal.rs](../native/src/temporal.rs) | Previous matrices, camera jumps and validation of image descriptions exist. | Produce actual motion, depth and material images. Verify their layouts, lifetime and synchronization on the render thread. |
@@ -18,7 +18,7 @@ This is a source review and an implementation plan. No NVIDIA SDK, shader, model
 
 ## 1. Device and visibility
 
-**Device creation.** Both local client JARs expose `VulkanFeatureSets.optionalFeatureSets()`. Inspect when RenderPearl consumes the set and where it records the enabled feature chain. Verify hook order on both versions before depending on it. Query support before creation, request optional capabilities on the game device and record the actual selection per device generation. A late physical-device query only describes support.
+**Device creation.** Both tested clients consume `VulkanFeatureSets.optionalFeatureSets()` before device creation. Read `VulkanDevice.enabledFeatures` for the actual selection on each device. A late physical-device query only describes support.
 
 For the [Vulkan ray query path](https://docs.vulkan.org/guide/latest/extensions/ray_tracing.html), check `rayQuery`, `accelerationStructure`, `bufferDeviceAddress`, the relevant extension dependencies including deferred host operations, entry points, scratch alignment and queue capabilities. Account for promotion to core. The NVIDIA tutorial [1] also creates a context and enables a ray tracing pipeline, shader objects and push descriptors. Do not inherit that entire requirement list. Inline queries need no shader binding table. Keep pipeline tracing as a separate capability.
 
@@ -29,7 +29,7 @@ For the [Vulkan ray query path](https://docs.vulkan.org/guide/latest/extensions/
 | Built-in test passed on the current device | Allow the experimental scene test. Invalidate the result on device replacement. |
 | Allocation, build or SDK failure | Stop scheduling dependent passes, retire owned resources safely and fall back. Reuse the existing device recovery path on device loss. |
 
-**First GPU experiment.** Build one triangle in a bottom-level acceleration structure (BLAS) and instance it once in a top-level structure (TLAS). Dispatch two fixed rays into a tiny result buffer. Require one hit and one miss, then move the instance and verify the result changes. Read back only after completion. Record upload → BLAS build → TLAS build → shader read → readback dependencies in the existing command stream. Verify RenderPearl's state tracker agrees with any native barriers. If there is no safe recording or completion hook, stop at diagnostics and document the missing hook. Do not create a second device, queue or swapchain to pass the test.
+**First GPU experiment.** One triangle in a bottom-level acceleration structure (BLAS) appears in two top-level structures (TLAS) at different offsets. Two fixed rays produce opposite hit flags in each scene. The [diagnostic](architecture.md#vulkan-ray-diagnostic) submits its own command buffer on the existing graphics queue and waits for a fence. Keep this blocking path out of frame rendering. For world effects, establish ordering with the game's command stream and verify that RenderPearl's state tracker agrees with native barriers before sharing images.
 
 **First world experiment.** Tutorial 17 [1] implements ambient occlusion with a raster G-buffer and compute queries. Its first-hit visibility helper also applies to a sun ray. Reconstruct opaque position from depth and the matching inverse projection, reject sky, offset along the geometric normal and trace toward the sun. Start with solid blocks. Display visibility as a diagnostic mask, then replace only Sunlight's direct shadow factor. Never multiply the already shaded pack output by a second shadow. The tutorial 16 helper accepts every non-opaque candidate, which would turn leaf cards into solid rectangles. For leaves, test candidate UVs against the matching atlas alpha before committing a hit. Keep tinted glass, water and dynamic entities out of this first comparison.
 

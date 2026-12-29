@@ -26,11 +26,16 @@ internal fun compileShader(name: String, stage: Int, source: String): ByteArray 
     val compiler = shaderc_compiler_initialize()
     check(compiler != 0L)
     // Whole programs can exceed the native stack that string arguments are copied to.
+    val options = if (stage == shaderc_compute_shader) shaderc_compile_options_initialize() else 0L
     val text = MemoryUtil.memUTF8(source, false)
     val label = MemoryUtil.memUTF8(name)
     val entry = MemoryUtil.memUTF8("main")
     try {
-        val spv = shaderc_compile_into_spv(compiler, text, stage, label, entry, 0L)
+        if (stage == shaderc_compute_shader) {
+            check(options != 0L)
+            shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2)
+        }
+        val spv = shaderc_compile_into_spv(compiler, text, stage, label, entry, options)
         check(spv != 0L)
         try {
             check(shaderc_result_get_compilation_status(spv) == shaderc_compilation_status_success) {
@@ -44,6 +49,7 @@ internal fun compileShader(name: String, stage: Int, source: String): ByteArray 
             return bytes
         } finally { shaderc_result_release(spv) }
     } finally {
+        if (options != 0L) shaderc_compile_options_release(options)
         shaderc_compiler_release(compiler)
         listOf(text, label, entry).forEach { MemoryUtil.memFree(it) }
     }
@@ -205,17 +211,24 @@ object Client {
         }
     }
 
-    fun probe() {
-        if (!ready) return
-        result = Component.literal(runCatching {
+    fun probe(): String {
+        RenderSystem.assertOnRenderThread()
+        if (!ready) return result.string
+        val report = runCatching {
             val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()
-            val vk = (backend as? VulkanDevice)?.vkDevice() ?: error("Vulkan backend unavailable")
+            val device = backend as? VulkanDevice ?: error("Vulkan backend unavailable")
+            val vk = device.vkDevice()
             val physical = vk.physicalDevice
-            Native.probe(longArrayOf(vk.address(), physical.address(),
+            val module = Native.probe(longArrayOf(vk.address(), physical.address(),
                 physical.capabilities.vkGetPhysicalDeviceMemoryProperties,
                 vk.capabilities.vkCreateShaderModule, vk.capabilities.vkDestroyShaderModule), compileDiagnosticShader())
-        }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" })
-        log.info("Vulkan probe | {}", result.string)
+            if (module.startsWith("Error:") || RaySupport.check(device) != RaySupport.State.ENABLED) module
+            else RaySupport.test(device) + " | " + module
+        }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" }
+        log.info("Vulkan probe | {}", report)
+        result = if (report.startsWith("Ray Query [")) ui("ray.passed", report.substringAfter(" | "))
+            else Component.literal(report)
+        return report
     }
 
     fun stop() {
