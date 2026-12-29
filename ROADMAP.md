@@ -69,7 +69,7 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 - [x] S: List the keys in the game's Controls screen, so they can be changed.
 - [x] S ★: Add a button that opens the `shaderpacks` folder.
 - [x] S ★: Accept a ZIP dropped onto the settings screen.
-- [ ] S: Reload the current pack when its file changes. Useful for shader authors.
+- [x] S: Reload the current pack when its file changes. Useful for shader authors.
 - [x] S: List what a pack is missing on the settings screen.
 - [x] S ★: Translate the settings screens, starting with Russian.
 - [ ] M: Add a split view with the effect on one side and the vanilla image on the other.

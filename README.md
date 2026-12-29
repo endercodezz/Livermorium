@@ -24,6 +24,8 @@ Built-in effects are Identity (no change, for testing), Depth, Monochrome and Su
 
 ## Shader packs
 
+While a world is open, saving or replacing the selected ZIP reloads it automatically once the file settles. If a broken ZIP disables the effect, save a corrected copy at the same path to try again.
+
 Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
