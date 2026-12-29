@@ -72,9 +72,18 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [ ] S ★: Accept a ZIP dropped onto the settings screen.
 - [ ] S: Reload the current pack when its file changes. Useful for shader authors.
 - [ ] S: List what a pack is missing on the settings screen. Today only the log has the list.
-- [ ] S: Offer a "quiet" preset with a frame limit and smaller shadow maps, for laptops.
 - [ ] S ★: Translate the settings screens, starting with Russian.
 - [ ] M: Add a split view with the effect on one side and the vanilla image on the other.
+
+### One simple graphics menu
+
+Pick a preset and play. Options appear only when they work. If the hardware cannot run one, the menu says why.
+
+- [ ] M: Add Performance, Balanced and Ultra presets. They set the shadow map size and distance and the pack's own profile.
+- [ ] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
+- [ ] S: Show the measured frame time next to the current preset.
+- [ ] L: Add an upscaling choice (Quality, Balanced, Performance, Off) once DLSS, FSR or XeSS works. See [performance and hardware](#performance-and-hardware).
+- [ ] L: Add a ray tracing switch once the [reference pack](#060--livermorium-reference-shader-pack) supports it.
 
 ### Check before a release
 

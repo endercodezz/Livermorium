@@ -13,7 +13,7 @@ Include a screenshot, the pack, your graphics card and driver, the Minecraft ver
 1. Pick a task from the [roadmap](ROADMAP.md). A star marks good first tasks, and **S** means about an evening. Your own ideas are fine too.
 2. For anything bigger than **S**, ask first so nobody does the same work twice.
 3. Fork the repository, create a branch and build it with the steps in the [README](README.md#build). The first setup takes a while: you need JDK 25, Rust and, on Windows, the Visual C++ build tools.
-4. Open a pull request to `main`. In one or two sentences, say what changed, why and how you tested it.
+4. Open a pull request to `main`. In one or two sentences, say what changed, why and how you tested it. A maintainer merges pull requests from forks. Branches in this repository merge on their own once `checks` passes, so open unfinished work as a draft.
 
 Where things are:
 
