@@ -1,0 +1,199 @@
+package dev.livermorium
+
+import net.minecraft.client.Minecraft
+import net.minecraft.world.level.LightLayer
+import net.minecraft.world.level.material.FogType
+import org.joml.Matrix4f
+import org.joml.Matrix4fc
+import org.joml.Vector3f
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.floor
+
+/** Camera, sky and history values for one plan. Render thread only. */
+internal class FrameState(private val rotation: Float, private val shadowDistance: Float) {
+    private class Slot(val offset: Int, val size: Int)
+
+    private val slots = HashMap<String, Slot>()
+    private val values: FloatArray
+    private var started = System.nanoTime()
+    private var last = started
+    private var frame = 0
+    private var fresh = true
+    private val lastModelView = Matrix4f()
+    private val lastProjection = Matrix4f()
+    private var lastX = 0.0
+    private var lastY = 0.0
+    private var lastZ = 0.0
+    private var wetness = 0f
+    private val eye = FloatArray(2)
+
+    val shadowView = Matrix4f()
+    val shadowProjection: Matrix4f = Matrix4f().ortho(-shadowDistance, shadowDistance, -shadowDistance, shadowDistance, 0.05f, 256f)
+    /** Terms that turn reversed-Z depth back into a view distance, then the near and far planes. */
+    val depth = floatArrayOf(0f, 0.05f, 0.05f, 256f)
+    val block = IntArray(3)
+    val offset = FloatArray(3)
+
+    init {
+        var size = 0
+        for (line in Native.plan("schema").lines()) {
+            val (name, count) = line.split(' ')
+            slots[name] = Slot(size, count.toInt())
+            size += count.toInt()
+        }
+        values = FloatArray(size)
+    }
+
+    private fun put(name: String, vararg data: Float) {
+        val slot = slots.getValue(name)
+        check(slot.size == data.size) { "Uniform schema mismatch: $name" }
+        data.copyInto(values, slot.offset)
+    }
+    private fun put(name: String, matrix: Matrix4fc) {
+        check(slots.getValue(name).size == 16)
+        matrix.get(values, slots.getValue(name).offset)
+    }
+    private fun put(name: String, v: Vector3f) = put(name, v.x, v.y, v.z)
+
+    /** Returns true when history from earlier frames must not be reused. */
+    fun capture(width: Int, height: Int, strength: Float): Boolean {
+        val mc = Minecraft.getInstance()
+        val game = mc.gameRenderer.gameRenderState()
+        val state = game.levelRenderState
+        val camera = state.cameraRenderState
+        val sky = state.skyRenderState
+        val now = System.nanoTime()
+        val elapsed = ((now - last) / 1e9f).coerceIn(0f, 1f)
+        last = now
+
+        // The level is drawn with view bobbing folded into the projection. Keep it in the view.
+        val modelView = Matrix4f()
+        val projection = Matrix4f()
+        val far = if (camera.initialized) camera.depthFar else 256f
+        val near = 0.05f
+        if (camera.initialized) {
+            val pure = camera.projectionMatrix
+            WorldEffects.levelProjection?.let { modelView.set(pure).invert().mul(it) }
+            modelView.mul(camera.viewRotationMatrix)
+            depth[0] = pure.m22()
+            depth[1] = pure.m32()
+            projection.set(pure)
+            projection.m22(-(far + near) / (far - near)).m32(-2 * far * near / (far - near))
+        }
+        depth[2] = near
+        depth[3] = far
+        val pos = camera.pos
+        val dx = pos.x - lastX
+        val dy = pos.y - lastY
+        val dz = pos.z - lastZ
+        val jump = fresh || dx * dx + dy * dy + dz * dz > 32.0 * 32.0
+        if (jump) {
+            lastModelView.set(modelView)
+            lastProjection.set(projection)
+        }
+        val origin = camera.blockPos
+        block[0] = origin.x; block[1] = origin.y; block[2] = origin.z
+        offset[0] = (origin.x - pos.x).toFloat()
+        offset[1] = (origin.y - pos.y).toFloat()
+        offset[2] = (origin.z - pos.z).toFloat()
+
+        // sunAngle is zero at noon. Packs count from sunrise and light the world by the moon at night.
+        val turn = (sky.sunAngle / (2 * PI).toFloat()).let { it - floor(it) }
+        val sun = (turn + 0.25f) % 1f
+        val day = sun < 0.5f
+        fun celestial(angle: Float) = Matrix4f().rotateX((PI / 2).toFloat())
+            .rotateZ(-angle).rotateX(Math.toRadians(rotation.toDouble()).toFloat())
+        val lightAngle = if (day) sky.sunAngle else sky.sunAngle + PI.toFloat()
+        // Move the shadow camera in two-block steps so edges do not crawl with the player.
+        fun step(v: Double) = (v - floor(v / 2) * 2 - 1).toFloat()
+        shadowView.translation(0f, 0f, -100f).mul(celestial(lightAngle)).translate(step(pos.x), step(pos.y), step(pos.z))
+        fun direction(angle: Float) = celestial(angle).invert().transformDirection(Vector3f(0f, 0f, 1f))
+        fun view(v: Vector3f) = modelView.transformDirection(v).normalize(100f)
+
+        val level = mc.level
+        val clock = level?.overworldClockTime ?: 0
+        val rain = level?.getRainLevel(state.worldPartialTicks) ?: 0f
+        wetness = if (jump) rain else rain + (wetness - rain) * exp(-elapsed / 10)
+        val light = LightLayer.entries.associateWith { level?.getBrightness(it, camera.blockPos)?.times(16f) ?: 0f }
+        val eyeNow = floatArrayOf(light.getValue(LightLayer.BLOCK), light.getValue(LightLayer.SKY))
+        for (i in 0..1) eye[i] = if (jump) eyeNow[i] else eyeNow[i] + (eye[i] - eyeNow[i]) * exp(-elapsed / 3)
+        val biome = level?.getBiome(camera.blockPos)?.unwrapKey()?.orElse(null)?.identifier()?.path.orEmpty()
+
+        put("viewWidth", width.toFloat())
+        put("viewHeight", height.toFloat())
+        put("aspectRatio", width.toFloat() / height)
+        put("near", near)
+        put("far", if (camera.initialized) game.optionsRenderState.renderDistance * 16f else far)
+        put("frameTime", elapsed)
+        put("frameTimeCounter", ((now - started) / 1e9 % 3600).toFloat())
+        put("frameCounter", (frame++ % 720720).toFloat())
+        put("worldTime", (clock % 24000).toFloat())
+        put("worldDay", (clock / 24000 % 16000000).toFloat())
+        put("moonPhase", sky.moonPhase.index().toFloat())
+        put("sunAngle", sun)
+        put("shadowAngle", if (day) sun else sun - 0.5f)
+        put("rainStrength", rain)
+        put("wetness", wetness)
+        put("isEyeInWater", when (camera.fogType) {
+            FogType.WATER -> 1f
+            FogType.LAVA -> 2f
+            FogType.POWDER_SNOW -> 3f
+            else -> 0f
+        })
+        put("nightVision", game.lightmapRenderState.nightVisionEffectIntensity)
+        val effects = mc.player
+        put("blindness", if (effects?.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS) == true) 1f else 0f)
+        put("darknessFactor", if (effects?.hasEffect(net.minecraft.world.effect.MobEffects.DARKNESS) == true) 1f else 0f)
+        put("darknessLightFactor", game.lightmapRenderState.darknessEffectScale)
+        put("screenBrightness", mc.options.gamma().get().toFloat())
+        put("eyeAltitude", pos.y.toFloat())
+        put("hideGUI", if (game.guiRenderState.isHudHidden) 1f else 0f)
+        put("eyeBrightness", *eyeNow)
+        put("eyeBrightnessSmooth", *eye)
+        put("cloudHeight", state.cloudHeight)
+        put("bedrockLevel", (level?.minY ?: 0).toFloat())
+        put("biome", biomeHash(biome))
+        val fog = camera.fogData.color
+        put("fogColor", fog.x, fog.y, fog.z)
+        val fluid = camera.fogType != FogType.ATMOSPHERIC && camera.fogType != FogType.NONE
+        put("fogStart", camera.fogData.run { if (fluid) environmentalStart else renderDistanceStart })
+        put("fogEnd", camera.fogData.run { if (fluid) environmentalEnd else renderDistanceEnd })
+        // The game leaves this unset until a level has been extracted.
+        val color: org.joml.Vector3fc? = sky.skyColor
+        put("skyColor", color?.x() ?: 0f, color?.y() ?: 0f, color?.z() ?: 0f)
+        put("cameraPosition", pos.x.toFloat(), pos.y.toFloat(), pos.z.toFloat())
+        if (jump) put("previousCameraPosition", pos.x.toFloat(), pos.y.toFloat(), pos.z.toFloat())
+        else put("previousCameraPosition", lastX.toFloat(), lastY.toFloat(), lastZ.toFloat())
+        put("sunPosition", view(direction(sky.sunAngle)))
+        put("moonPosition", view(direction(sky.sunAngle + PI.toFloat())))
+        put("shadowLightPosition", view(direction(lightAngle)))
+        put("upPosition", view(Vector3f(0f, 1f, 0f)))
+        put("gbufferModelView", modelView)
+        put("gbufferModelViewInverse", Matrix4f(modelView).invert())
+        put("gbufferPreviousModelView", lastModelView)
+        put("gbufferProjection", projection)
+        put("gbufferProjectionInverse", Matrix4f(projection).invert())
+        put("gbufferPreviousProjection", lastProjection)
+        put("shadowModelView", shadowView)
+        put("shadowModelViewInverse", Matrix4f(shadowView).invert())
+        put("shadowProjection", shadowProjection)
+        put("shadowProjectionInverse", Matrix4f(shadowProjection).invert())
+        put("strength", strength)
+
+        lastModelView.set(modelView)
+        lastProjection.set(projection)
+        lastX = pos.x; lastY = pos.y; lastZ = pos.z
+        fresh = false
+        return jump
+    }
+
+    fun pack(id: Long): ByteArray = Native.uniforms(id, values)
+
+    /** Matches the native planner: 24-bit FNV-1a, exact in a float. */
+    private fun biomeHash(name: String): Float {
+        var hash = 0x811c9dc5.toInt()
+        for (byte in name.toByteArray()) hash = (hash xor (byte.toInt() and 255)) * 0x01000193
+        return (hash and 0xffffff).toFloat()
+    }
+}

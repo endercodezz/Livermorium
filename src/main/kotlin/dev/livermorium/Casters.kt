@@ -1,0 +1,86 @@
+package dev.livermorium
+
+import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.renderpearl.api.pipeline.IndexType
+import com.mojang.renderpearl.api.buffers.GpuBuffer
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice
+import com.mojang.renderpearl.api.commands.RenderPass
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology
+import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo
+import net.minecraft.client.renderer.DynamicGpuData.IndexedDraw
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer
+import org.joml.Matrix4fc
+import org.joml.Vector3f
+import kotlin.math.abs
+
+/**
+ * Opaque terrain inside the light's view, including sections the camera does not see.
+ * Buffers are borrowed from the game for the current frame only.
+ */
+internal class Casters private constructor(private val sections: GpuBufferSlice, private val index: GpuBuffer,
+    private val type: IndexType, private val groups: List<Group>, val count: Int) {
+    private class Group(val faces: GpuBuffer, val commands: GpuBufferSlice, val count: Int)
+
+    fun draw(pass: RenderPass) {
+        val limit = RenderSystem.getDevice().deviceInfo.limits().maxDrawIndirectDrawCount()
+        pass.setVertexBuffer(0, sections)
+        pass.setIndexBuffer(index, type)
+        for (group in groups) {
+            pass.setUniform("lvFaces", group.faces.slice())
+            for (first in 0 until group.count step limit) {
+                val n = minOf(limit, group.count - first)
+                pass.drawIndexedIndirect(group.commands.buffer().slice(
+                    group.commands.offset() + first * 20L, n * 20L), n)
+            }
+        }
+    }
+
+    companion object {
+        private val layers = listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)
+        /** Terrain offsets count texels of the game's RGBA32_UINT face buffer. */
+        private const val TEXEL = 16L
+
+        /** Must run outside a render pass, after the game has prepared its own chunk draws. */
+        fun collect(view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray): Casters? {
+            val renderer = Minecraft.getInstance().levelRenderer
+            val area = renderer.viewArea() ?: return null
+            val dispatcher = renderer.sectionRenderDispatcher() ?: return null
+            check(renderer.isChunkRenderingUsingMultiDrawIndirect) { "Shadows need multi-draw indirect terrain" }
+            val infos = ArrayList<ChunkSectionInfo>()
+            val draws = LinkedHashMap<GpuBuffer, MutableList<IndexedDraw>>()
+            var largest = 0
+            val center = Vector3f()
+            // Half of a section's diagonal, with room for models that leave their block.
+            val reach = distance + 15f
+            dispatcher.lock()
+            try {
+                for (section in area.sections) {
+                    val origin = section.renderOrigin
+                    center.set(origin.x - block[0] + 8 + offset[0], origin.y - block[1] + 8 + offset[1], origin.z - block[2] + 8 + offset[2])
+                    view.transformPosition(center)
+                    if (abs(center.x) > reach || abs(center.y) > reach || center.z > 15 || center.z < -271) continue
+                    val mesh = section.getSectionMesh()
+                    for (layer in layers) {
+                        val draw = mesh.getSectionDraw(layer) ?: continue
+                        val slice = dispatcher.getRenderSectionSlice(mesh, layer) ?: continue
+                        if (draw.hasCustomIndexBuffer() || draw.indexCount() == 0) continue
+                        val start = slice.vertexBufferOffset()
+                        draws.getOrPut(slice.vertexBuffer()) { ArrayList() } +=
+                            IndexedDraw(draw.indexCount(), 1, 0, 0, infos.size)
+                        infos += ChunkSectionInfo(origin.x, origin.y, origin.z, 1f, (start / TEXEL).toInt(),
+                            ((start + draw.indexCount() / 6 * layer.vertexBufferFaceSize().toLong()) / TEXEL).toInt())
+                        largest = maxOf(largest, draw.indexCount())
+                    }
+                }
+            } finally { dispatcher.unlock() }
+            if (infos.isEmpty()) return null
+            val data = RenderSystem.getDynamicUniforms()
+            val commands = data.writeChunkSectionCommands(draws.values.toList())
+            val indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
+            val buffer = indices.getBuffer(largest)
+            return Casters(data.writeChunkSectionsInstanced(infos), buffer, indices.type(),
+                draws.entries.mapIndexed { i, (faces, list) -> Group(faces, commands[i], list.size) }, infos.size)
+        }
+    }
+}
