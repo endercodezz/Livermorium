@@ -35,5 +35,8 @@
   "livermorium.active": "Активно: %s",
   "livermorium.passes": "Проходов: %s",
   "livermorium.partial": "частичная поддержка",
-  "livermorium.no_shadows": "без теней"
+  "livermorium.no_shadows": "без теней",
+  "key.category.livermorium.controls": "Livermorium",
+  "key.livermorium.settings": "Открыть настройки Livermorium",
+  "key.livermorium.toggle": "Включить или выключить эффект"
 }

@@ -35,5 +35,8 @@
   "livermorium.active": "Active: %s",
   "livermorium.passes": "%s passes",
   "livermorium.partial": "partial support",
-  "livermorium.no_shadows": "no shadows"
+  "livermorium.no_shadows": "no shadows",
+  "key.category.livermorium.controls": "Livermorium",
+  "key.livermorium.settings": "Open Livermorium settings",
+  "key.livermorium.toggle": "Toggle effect"
 }

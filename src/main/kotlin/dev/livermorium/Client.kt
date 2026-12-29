@@ -1,6 +1,5 @@
 package dev.livermorium
 
-import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
@@ -56,8 +55,6 @@ object Client {
     private val config = loader.configDir.resolve("livermorium.properties")
     private var active = false
     private var ready = false
-    private var pressed = false
-    private var pausePressed = false
     private var width = -1
     private var height = -1
     private var last = 0L
@@ -79,7 +76,7 @@ object Client {
         if (ready) Preferences.restore()
         active = true
         if (!ready) result = ui("native")
-        log.info("Livermorium 0.2.0 | native={} | F9 settings | F8 effect on or off", ready)
+        log.info("Livermorium 0.2.0 | native={}", ready)
     }
 
     fun isReady() = ready
@@ -94,28 +91,30 @@ object Client {
         }.onFailure { result = ui("save_error") }
     }
 
+    fun openFromMenu(window: Long): Boolean {
+        if (!active) return false
+        val mc = Minecraft.getInstance()
+        if (window != mc.window.handle() || !mc.isWindowActive || mc.gui.overlay() != null) return false
+        val parent = mc.gui.screen()
+        if (parent !is TitleScreen && parent !is PauseScreen) return false
+        mc.gui.setScreen(Settings(parent))
+        return true
+    }
+
     fun frame() {
         if (!active) return
         val mc = Minecraft.getInstance()
-        val down = mc.isWindowActive && InputConstants.isKeyDown(InputConstants.KEY_F9)
-        if (down && !pressed && mc.gui.overlay() == null) {
-            val parent = mc.gui.screen()
-            if (parent == null || parent is TitleScreen || parent is PauseScreen) {
-                mc.gui.setScreen(Settings(parent))
-            }
-        }
-        pressed = down
-        val pause = mc.isWindowActive && InputConstants.isKeyDown(InputConstants.KEY_F8)
-        if (pause && !pausePressed && ready && mc.level != null && mc.gui.screen() == null) {
+        val gameplay = mc.isWindowActive && mc.gui.overlay() == null && mc.gui.screen() == null
+        if (Controls.settings.consumeClick() && gameplay) mc.gui.setScreen(Settings(null))
+        if (Controls.toggle.consumeClick() && gameplay && ready && mc.level != null && mc.gui.screen() == null) {
             WorldEffects.pause()
             val name = effectName(WorldEffects.selected)
             mc.gui.hud.setOverlayMessage(when {
-                WorldEffects.selected == "Off" -> ui("choose", "F9")
+                WorldEffects.selected == "Off" -> ui("choose", Controls.settings.translatedKeyMessage)
                 WorldEffects.paused -> ui("off", name)
                 else -> ui("on", name)
             }, false)
         }
-        pausePressed = pause
         scan?.let {
             if (it.isDone) {
                 result = it.join()
@@ -165,7 +164,7 @@ object Client {
         if (!ready || scan != null) return
         val folder = Preferences.folder
         result = ui("scanning")
-        scan = CompletableFuture.supplyAsync {
+        scan = CompletableFuture.supplyAsync<Component> {
             Files.createDirectories(folder)
             var failures = 0
             val total = Files.list(folder).use { paths ->
