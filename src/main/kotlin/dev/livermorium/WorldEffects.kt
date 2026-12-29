@@ -6,6 +6,8 @@ import com.mojang.renderpearl.api.textures.GpuTexture
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import org.joml.Matrix4f
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
@@ -109,13 +111,24 @@ object WorldEffects {
             }
             ready = true
             shadows = plan.plan.shadow == null || Casters.available
-            notes = plan.plan.notes + if (shadows) emptyList() else listOf("shadows with this terrain renderer")
+            notes = plan.notes + listOfNotNull("shadows with this terrain renderer".takeIf { !shadows },
+                "pack terrain with this terrain renderer".takeIf { plan.terrain != null && !Casters.available })
             status = "Active: " + (if (plan.names.size <= 4) plan.names.joinToString(" > ") else "${plan.names.size} passes") +
-                (if (shadows) "" else " | no shadows") + if (plan.plan.notes.isEmpty()) "" else " | partial support"
+                (if (shadows) "" else " | no shadows") + if (plan.notes.isEmpty()) "" else " | partial support"
             log.info("World effects {} | {} | {} | {}", Preferences.label(selected), color.format, status, plan.names)
             notes.forEach { log.warn("Not supported in {}: {}", Preferences.label(selected), it) }
         } catch (e: Exception) { fail(e) }
     }
+
+    /** Before the main world pass: capture the camera and draw the shadow map. */
+    fun begin(main: RenderTarget) {
+        if (!ready) return
+        try { chain!!.begin(main, strength) } catch (e: Exception) { fail(e) }
+    }
+
+    /** Offered each terrain draw of the main world. True when a pack program will draw it instead. */
+    fun takes(chunks: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>) =
+        ready && chain!!.takes(chunks, layers)
 
     fun opaque(main: RenderTarget) {
         if (!ready) return

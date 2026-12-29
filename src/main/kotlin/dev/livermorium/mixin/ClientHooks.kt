@@ -3,8 +3,11 @@ package dev.livermorium.mixin
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.SectionBufferBuilder
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice
 import com.mojang.renderpearl.api.commands.RenderPass
 import com.mojang.renderpearl.api.textures.FilterMode
+import com.mojang.renderpearl.api.textures.GpuSampler
+import com.mojang.renderpearl.api.textures.GpuTextureView
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend
 import com.mojang.renderpearl.frontend.FrontendGpuDevice
 import dev.livermorium.BlockIds
@@ -15,9 +18,11 @@ import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.LevelRenderer
 import net.minecraft.client.renderer.LevelTargetBundle
 import net.minecraft.client.renderer.RenderPassLayouts
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import net.minecraft.client.renderer.chunk.SectionCompiler
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
+import net.minecraft.client.renderer.oit.OitStage
 import net.minecraft.world.level.block.state.BlockState
 import org.joml.Matrix4f
 import org.lwjgl.system.MemoryUtil
@@ -30,6 +35,7 @@ import org.spongepowered.asm.mixin.injection.Inject
 import org.spongepowered.asm.mixin.injection.ModifyArg
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
+import java.util.EnumMap
 import java.util.Optional
 import java.util.OptionalDouble
 import java.util.concurrent.CompletableFuture
@@ -91,6 +97,10 @@ abstract class LevelHooks {
     @Inject(method = ["render"], at = [At("HEAD")])
     private fun begin(ci: CallbackInfo) = WorldEffects.update(livermoriumMain())
 
+    /** Last call before the main pass opens, with either transparency mode. */
+    @Inject(method = ["prepareTranslucents"], at = [At("RETURN")])
+    private fun prepare(ci: CallbackInfo) = WorldEffects.begin(livermoriumMain())
+
     @Inject(method = ["executeClassicTransparency"], at = [At("HEAD")], cancellable = true)
     private fun postpone(chunks: ChunkSectionsToRender, fog: ChunkSectionsToRender.ImprovedFogTextures?,
         features: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, waterMask: Boolean, ci: CallbackInfo) {
@@ -122,6 +132,28 @@ abstract class LevelHooks {
 
     @Inject(method = ["render"], at = [At("RETURN")])
     private fun end(ci: CallbackInfo) = WorldEffects.finish(livermoriumMain())
+}
+
+@Mixin(ChunkSectionsToRender.DrawIndirect::class)
+interface TerrainAccess {
+    @Accessor("drawGroupsPerLayer")
+    fun livermoriumGroups(): EnumMap<ChunkSectionLayer, List<ChunkSectionsToRender.GpuMultiDrawIndexedIndirect>>
+
+    @Accessor("chunkSectionInfos")
+    fun livermoriumSections(): GpuBufferSlice
+}
+
+/** Leaves terrain to the pack's own programs when it has them. */
+@Mixin(ChunkSectionsToRender::class)
+abstract class TerrainHooks {
+    @Inject(method = ["renderLayers"], at = [At("HEAD")], cancellable = true)
+    private fun take(layers: Array<ChunkSectionLayer>, sampler: GpuSampler, pass: RenderPass, atlas: GpuTextureView,
+        lightmap: GpuTextureView, fog: ChunkSectionsToRender.ImprovedFogTextures?, wireframe: Boolean, stage: OitStage?,
+        waterMask: Boolean, ci: CallbackInfo) {
+        if (wireframe) return
+        @Suppress("CAST_NEVER_SUCCEEDS")
+        if (WorldEffects.takes(this as ChunkSectionsToRender, layers)) ci.cancel()
+    }
 }
 
 /** Remembers which block a section compiler thread is working on. */

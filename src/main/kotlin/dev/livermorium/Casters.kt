@@ -10,6 +10,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo
 import net.minecraft.client.renderer.DynamicGpuData.IndexedDraw
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
+import dev.livermorium.mixin.TerrainAccess
 import org.joml.Matrix4fc
 import org.joml.Vector3f
 import kotlin.math.abs
@@ -20,23 +22,37 @@ import kotlin.math.abs
  */
 internal class Casters private constructor(private val sections: GpuBufferSlice, private val index: GpuBuffer,
     private val type: IndexType, private val groups: List<Group>, val count: Int) {
-    private class Group(val faces: GpuBuffer, val commands: GpuBufferSlice, val count: Int)
+    class Group(val faces: GpuBufferSlice, val commands: GpuBufferSlice, val count: Int)
 
     fun draw(pass: RenderPass) {
-        val limit = RenderSystem.getDevice().deviceInfo.limits().maxDrawIndirectDrawCount()
         pass.setVertexBuffer(0, sections)
         pass.setIndexBuffer(index, type)
-        for (group in groups) {
-            pass.setUniform("lvFaces", group.faces.slice())
+        groups.forEach { draw(pass, it) }
+    }
+
+    companion object {
+        private fun draw(pass: RenderPass, group: Group) {
+            val limit = RenderSystem.getDevice().deviceInfo.limits().maxDrawIndirectDrawCount()
+            pass.setUniform("lvFaces", group.faces)
             for (first in 0 until group.count step limit) {
                 val n = minOf(limit, group.count - first)
                 pass.drawIndexedIndirect(group.commands.buffer().slice(
                     group.commands.offset() + first * 20L, n * 20L), n)
             }
         }
-    }
 
-    companion object {
+        /** Sections the game has already culled and sorted for the camera. */
+        fun visible(pass: RenderPass, chunks: ChunkSectionsToRender.DrawIndirect, layers: List<ChunkSectionLayer>) {
+            val access = chunks as Any as TerrainAccess
+            val shared = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
+            for (group in layers.flatMap { access.livermoriumGroups()[it].orEmpty() }) {
+                if (group.drawCount() == 0) continue
+                pass.setVertexBuffer(0, access.livermoriumSections())
+                pass.setIndexBuffer(group.indexBuffer()?.buffer() ?: shared.getBuffer(), group.indexType() ?: shared.type())
+                draw(pass, Group(group.vertexBuffer(), group.indirectCommandBuffer(), group.drawCount()))
+            }
+        }
+
         private val layers = listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)
         /** Terrain offsets count texels of the game's RGBA32_UINT face buffer. */
         private const val TEXEL = 16L
@@ -82,7 +98,7 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
             val indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
             val buffer = indices.getBuffer(largest)
             return Casters(data.writeChunkSectionsInstanced(infos), buffer, indices.type(),
-                draws.entries.mapIndexed { i, (faces, list) -> Group(faces, commands[i], list.size) }, infos.size)
+                draws.entries.mapIndexed { i, (faces, list) -> Group(faces.slice(), commands[i], list.size) }, infos.size)
         }
     }
 }
