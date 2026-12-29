@@ -30,6 +30,12 @@ import java.util.Optional
 import java.util.OptionalDouble
 import java.util.Random
 
+/**
+ * The game's own limit for cut-out blocks. It prepares the smaller images of their textures for this value,
+ * so a lower one fills the gaps in leaves.
+ */
+private const val CUTOUT = 0.5f
+
 private const val FULLSCREEN = """#version 450
 layout(location=0) out vec2 uv;
 void main() {
@@ -485,10 +491,16 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         pass.setPipeline(pipelines.getValue(stage))
         bind(pass, stage)
         pass.setUniform("lvBlocks", blocks!!.slice())
+        place(pass, -1f)
+    }
+
+    /** Set the camera's block and the alpha a fragment must exceed. A negative limit keeps every fragment. */
+    private fun place(pass: RenderPass, limit: Float) {
         MemoryStack.stackPush().use { stack ->
             val constants = stack.calloc(32)
             state.block.forEachIndexed { i, v -> constants.putInt(i * 4, v) }
             state.offset.forEachIndexed { i, v -> constants.putFloat(16 + i * 4, v) }
+            constants.putFloat(28, limit)
             pass.pushConstants(constants)
         }
     }
@@ -501,7 +513,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         descriptor.withAttachment(main.depthTextureView!!)
         device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
             geometry(pass, stage)
-            Casters.visible(pass, visible, layers)
+            for (layer in layers) {
+                place(pass, if (layer == ChunkSectionLayer.CUTOUT) CUTOUT else -1f)
+                Casters.visible(pass, visible, layer)
+            }
         }
     }
 

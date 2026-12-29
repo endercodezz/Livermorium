@@ -477,14 +477,15 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         }
         let code = vertex.map_or(glsl::DEFAULT_VERTEX.to_owned(), |v| v.code);
         let alpha_test = match property(&format!("alphaTest.{stem}")) {
-            Some("off" | "false") => -1.0,
+            Some("off" | "false") => Some(-1.0),
             Some(rule) => rule
                 .strip_prefix("GREATER ")
                 .and_then(|v| v.trim().parse::<f32>().ok())
                 .filter(|v| (0.0..=1.0).contains(v))
-                .unwrap_or(0.1),
-            None if matches!(kind, Kind::Water | Kind::Sky) => -1.0,
-            None => 0.1,
+                .or(Some(0.1)),
+            None if matches!(kind, Kind::Water | Kind::Sky) => Some(-1.0),
+            None if kind == Kind::Terrain => None,
+            None => Some(0.1),
         };
         let shape = Geometry {
             keep_shade: property("oldLighting") == Some("true"),
@@ -902,6 +903,15 @@ mod tests {
         assert!(water.blend[0].starts_with("SRC_ALPHA"));
         assert_eq!(water.blend[1], "");
         assert!(water.flips.is_empty());
+
+        // Without a rule each layer has its own alpha limit. A pack's rule covers all of them.
+        let layered = |files: &Sources| run(files).terrain.unwrap().fragment.contains("LvDraw");
+        assert!(layered(&files));
+        files.insert(
+            "shaders.properties".into(),
+            "alphaTest.gbuffers_terrain=GREATER 0.3".into(),
+        );
+        assert!(!layered(&files));
 
         // A broken terrain program leaves the whole world to the game.
         files.insert("gbuffers_terrain.fsh".into(), "not a shader".into());

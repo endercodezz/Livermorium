@@ -33,7 +33,9 @@ pub struct Geometry {
     /// Pass ambient occlusion in the vertex color's alpha.
     pub separate_ao: bool,
     /// Discard fragments whose first output has at most this alpha. Negative disables the test.
-    pub alpha_test: f32,
+    /// Without a value the client sets the limit for each layer, because one program draws both
+    /// solid and cut-out blocks.
+    pub alpha_test: Option<f32>,
 }
 
 impl Default for Geometry {
@@ -41,7 +43,7 @@ impl Default for Geometry {
         Self {
             keep_shade: false,
             separate_ao: false,
-            alpha_test: 0.1,
+            alpha_test: Some(0.1),
         }
     }
 }
@@ -91,6 +93,10 @@ void lvLoad() {
 }
 "
 );
+
+/// The block of terrain.glsl for the fragment stage. The last component of the offset is the alpha limit.
+const TERRAIN_DRAW: &str =
+    "layout(push_constant) uniform LvDraw { ivec4 block; vec4 offset; } lvDraw;\n";
 
 /// Values that change between the draws of one sky program, visible to both stages.
 const SKY_DRAW: &str = "layout(push_constant) uniform LvSky { mat4 lvModelView; vec4 lvTint; int lvParts; int lvStage; };
@@ -789,11 +795,15 @@ void main() {{
         vs.body
     );
     // Geometry keeps the fixed-function alpha test packs rely on.
-    let test = match first {
-        Some(name) if kind != Kind::Fullscreen && geometry.alpha_test >= 0.0 => {
-            format!("if ({name}.a <= {:?}) discard;", geometry.alpha_test)
+    let (limits, test) = match (first, geometry.alpha_test) {
+        (Some(name), None) if camera => (
+            TERRAIN_DRAW,
+            format!("if (lvDraw.offset.w >= 0.0 && {name}.a <= lvDraw.offset.w) discard;"),
+        ),
+        (Some(name), Some(limit)) if kind != Kind::Fullscreen && limit >= 0.0 => {
+            ("", format!("if ({name}.a <= {limit:?}) discard;"))
         }
-        _ => String::new(),
+        _ => ("", String::new()),
     };
     // Dither coverage instead of blending arbitrary pack outputs (normals, ids, depth).
     // Keep the pattern stable across frames and identical for water and opaque geometry.
@@ -814,7 +824,7 @@ void main() {{
         "#define lvFragCoord gl_FragCoord\n"
     };
     let fragment = format!(
-        "#version 450\n{draw}{fragment_resources}{ins}{results}{LIBRARY}{position}{}
+        "#version 450\n{draw}{limits}{fragment_resources}{ins}{results}{LIBRARY}{position}{}
 void main() {{ {mask} lvMain(); {test} {fade} }}
 ",
         fs.body
@@ -887,8 +897,16 @@ mod tests {
                 .fragment
                 .contains("layout(location=2) in float lvVisibility")
         );
+        assert!(!terrain.fragment.contains("LvDraw"));
+        let layered = Geometry {
+            alpha_test: None,
+            ..Default::default()
+        };
+        let layered = build(Kind::Terrain, layered).fragment;
+        assert!(layered.contains("uniform LvDraw"));
+        assert!(layered.contains("lvOut0.a <= lvDraw.offset.w) discard;"));
         let water = Geometry {
-            alpha_test: -1.0,
+            alpha_test: Some(-1.0),
             separate_ao: true,
             ..Default::default()
         };
@@ -914,7 +932,7 @@ mod tests {
         let fragment = "uniform int renderStage; uniform sampler2D tex; varying vec4 c; void main(){ gl_FragColor = renderStage == 4 ? texture2D(tex, c.xy) : c; }";
         let mut layout = Layout::default();
         let shape = Geometry {
-            alpha_test: -1.0,
+            alpha_test: Some(-1.0),
             ..Geometry::default()
         };
         let sky = link(vertex, fragment, Kind::Sky, shape, &mut layout).unwrap();
