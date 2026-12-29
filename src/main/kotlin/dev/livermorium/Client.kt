@@ -9,6 +9,7 @@ import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
 import net.minecraft.client.gui.screens.TitleScreen
+import org.lwjgl.system.MemoryUtil
 import org.lwjgl.util.shaderc.Shaderc.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -24,8 +25,12 @@ internal fun compileDiagnosticShader() = compileShader("lv.frag", shaderc_fragme
 internal fun compileShader(name: String, stage: Int, source: String): ByteArray {
     val compiler = shaderc_compiler_initialize()
     check(compiler != 0L)
+    // Whole programs can exceed the native stack that string arguments are copied to.
+    val text = MemoryUtil.memUTF8(source, false)
+    val label = MemoryUtil.memUTF8(name)
+    val entry = MemoryUtil.memUTF8("main")
     try {
-        val spv = shaderc_compile_into_spv(compiler, source, stage, name, "main", 0L)
+        val spv = shaderc_compile_into_spv(compiler, text, stage, label, entry, 0L)
         check(spv != 0L)
         try {
             check(shaderc_result_get_compilation_status(spv) == shaderc_compilation_status_success) {
@@ -38,7 +43,10 @@ internal fun compileShader(name: String, stage: Int, source: String): ByteArray 
             buffer.get(bytes)
             return bytes
         } finally { shaderc_result_release(spv) }
-    } finally { shaderc_compiler_release(compiler) }
+    } finally {
+        shaderc_compiler_release(compiler)
+        listOf(text, label, entry).forEach { MemoryUtil.memFree(it) }
+    }
 }
 
 object Client {
