@@ -131,9 +131,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val owned = ArrayList<AutoCloseable>()
     private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f, source.itemIds)
     private val phases = List(3) { GpuTimer() }
-    // A water fallback can use the same program name as terrain. Keep the two draws separate.
-    private val passes = (listOfNotNull(source.shadow, source.terrain) + opaquePasses +
-        listOfNotNull(source.water) + latePasses).associateWith { GpuTimer() }
+    private val passes = linkedMapOf<String, GpuTimer>()
     private val uniforms = own(device.createBuffer({ "Livermorium uniforms" },
         GpuBuffer.USAGE_UNIFORM or GpuBuffer.USAGE_COPY_DST, 16384))
     private val linear = own(device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
@@ -158,11 +156,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     var casters = 0
         private set
     val gpuMs get() = phases.sumOf { it.ms.toDouble() }.toFloat()
-    fun passTimes() = passes.mapNotNull { (stage, timer) ->
-        if (!timer.used) return@mapNotNull null
-        val name = if (stage === source.water && stage.plan.name == source.terrain?.plan?.name)
-            "water (${stage.plan.name})" else stage.plan.name
-        name to timer.ms
+    fun passTimes() = passes.mapNotNull { (name, timer) ->
+        if (timer.used) name to timer.ms else null
     }
 
     private val Stage.camera get() = this === source.terrain || this === source.water
@@ -341,7 +336,15 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private inline fun timed(stage: Stage, body: () -> Unit) {
-        if (Client.timing) passes.getValue(stage).measure(body) else body()
+        if (!Client.timing) return body()
+        // A water fallback can use the same program name as the opaque draw.
+        val name = if (stage === source.water && stage.plan.name == source.terrain?.plan?.name)
+            "water (${stage.plan.name})" else stage.plan.name
+        timed(name, body)
+    }
+
+    private inline fun timed(name: String, body: () -> Unit) {
+        if (Client.timing) passes.getOrPut(name) { GpuTimer() }.measure(body) else body()
     }
 
     private inline fun fullscreen(label: String, pipeline: CompiledRenderPipeline, layout: RenderPassLayout,
@@ -498,7 +501,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         try {
             device.createCommandEncoder().writeToBuffer(uniforms.slice(0, uniformSize), data)
         } finally { MemoryUtil.memFree(data) }
-        clear(all = jump)
+        timed("lv/clear") { clear(all = jump) }
         phase = 0
         source.shadow?.let(::shadow)
         begun = true
@@ -510,13 +513,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         begun = false
         phases[1].measure {
             val visible = chunks
-            if (visible != null || opaquePasses.isNotEmpty()) load(main)
+            if (visible != null || opaquePasses.isNotEmpty()) timed("lv/load") { load(main) }
             visible?.let { terrain(source.terrain!!, main, it, listOf(ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT)) }
-            copyDepth(main, 0)
+            timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, listOf(ChunkSectionLayer.TRANSLUCENT))
-            if (visible != null || opaquePasses.isNotEmpty()) store(main)
-            if (visible != null) {
+            if (visible != null || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
+            if (visible != null) timed("lv/snapshot") {
                 device.createCommandEncoder().copyTextureToTexture(main.colorTexture!!, snapshot!!.texture, 0, 0, 0, 0, 0, width, height)
             }
         }
@@ -548,10 +551,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (latePasses.isEmpty()) return
         phases[2].measure {
             phase = 1
-            copyDepth(main, 1)
-            if (drawn) merge(main) else load(main)
+            timed("lv/final depth") { copyDepth(main, 1) }
+            timed(if (drawn) "lv/merge" else "lv/reload") { if (drawn) merge(main) else load(main) }
             run(latePasses, main)
-            if (latePasses.last().plan.targets.isNotEmpty()) store(main)
+            if (latePasses.last().plan.targets.isNotEmpty()) timed("lv/output") { store(main) }
         }
     }
 

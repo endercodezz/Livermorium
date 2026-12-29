@@ -73,7 +73,7 @@ object GpuSmoke {
                 val passes = WorldEffects.passTimes()
                 if (step == 52) {
                     check(passes.isNotEmpty() && passes.all { it.second > 0f }) { passes }
-                    if (index == 3) check(passes.map { it.first } == listOf("shadow", "deferred"))
+                    if (index == 3) check(passes.map { it.first }.filterNot { it.startsWith("lv/") } == listOf("shadow", "deferred"))
                 }
                 RenderSystem.queueFencedTask {
                     b.use {
