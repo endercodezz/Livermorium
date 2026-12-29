@@ -1,6 +1,7 @@
 //! Turn an untrusted pack into a validated plan of shadow and fullscreen passes.
-//! World geometry stays with the game. Programs that replace it are reported, not run.
-use crate::glsl::{self, Kind};
+//! Terrain and water run pack programs. Other geometry stays with the game and is reported.
+use crate::blocks::{self, Block};
+use crate::glsl::{self, Geometry, Kind};
 use crate::preprocess::{self, Mode};
 use crate::shaderpack::{Sources, clip};
 use crate::uniforms::Layout;
@@ -23,6 +24,8 @@ pub struct Pass {
     pub mipmaps: Vec<u8>,
     /// Buffers whose front and back images are exchanged after this pass.
     pub flips: Vec<u8>,
+    /// Blend factors per target: source and destination color, then alpha. Empty means opaque.
+    pub blend: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -39,6 +42,10 @@ pub struct Shadow {
 
 pub struct Plan {
     pub shadow: Option<Shadow>,
+    pub terrain: Option<Pass>,
+    /// Translucent terrain. Only present together with "terrain".
+    pub water: Option<Pass>,
+    pub blocks: Vec<Block>,
     pub passes: Vec<Pass>,
     pub buffers: BTreeMap<u8, Buffer>,
     /// Sampler resource, optional pass-name prefix and image path inside the shaders folder.
@@ -265,6 +272,33 @@ fn rank(stem: &str) -> Option<u32> {
     None
 }
 
+const FACTORS: [&str; 11] = [
+    "ZERO",
+    "ONE",
+    "SRC_COLOR",
+    "ONE_MINUS_SRC_COLOR",
+    "DST_COLOR",
+    "ONE_MINUS_DST_COLOR",
+    "SRC_ALPHA",
+    "ONE_MINUS_SRC_ALPHA",
+    "DST_ALPHA",
+    "ONE_MINUS_DST_ALPHA",
+    "SRC_ALPHA_SATURATE",
+];
+
+/// Parse a "blend.<program>" value. None means the value is not usable.
+fn blending(value: &str) -> Option<String> {
+    if value == "off" {
+        return Some(String::new());
+    }
+    let words: Vec<_> = value.split_whitespace().collect();
+    let words = match words.len() {
+        2 => [&words[..], &words[..]].concat(),
+        _ => words,
+    };
+    (words.len() == 4 && words.iter().all(|w| FACTORS.contains(w))).then(|| words.join(" "))
+}
+
 pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -> Result<Plan> {
     let dir = directory(files, dimension);
     // Explicit settings take precedence over the selected preset.
@@ -317,6 +351,14 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         ),
         None => Vec::new(),
     };
+    let mut blocks = match files.get("block.properties") {
+        Some(_) => {
+            let (none, mode) = (BTreeMap::new(), Mode::Properties);
+            let output = preprocess::run(files, "block.properties", &macros, &none, mode)?;
+            blocks::parse(&properties(&output.code))
+        }
+        None => Vec::new(),
+    };
     options.extend(base.map(|(k, v)| (k.to_owned(), v.to_owned())));
     let property = |key: &str| {
         props
@@ -338,7 +380,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     };
 
     let mut ranked = BTreeMap::new();
-    let mut geometry = 0;
+    let mut geometry = BTreeSet::new();
     let mut shadow_program = false;
     for key in files.keys() {
         let Some(name) = key.strip_prefix(dir.as_str()).filter(|n| !n.contains('/')) else {
@@ -362,7 +404,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                     }
                 }
                 Some(_) => (),
-                None => geometry += 1,
+                None if enabled(stem)? => {
+                    geometry.insert(stem);
+                }
+                None => (),
             },
             _ => (),
         }
@@ -370,10 +415,6 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     if ranked.is_empty() || ranked.len() > MAX_PASSES {
         return Err(format!("Expected 1-{MAX_PASSES} fullscreen passes"));
     }
-    if geometry > 0 {
-        notes.push(format!("{geometry} geometry programs"));
-    }
-
     let mut layout = Layout::with_custom(
         props.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         &mut notes,
@@ -409,9 +450,24 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             }
         }
         let code = vertex.map_or(glsl::DEFAULT_VERTEX.to_owned(), |v| v.code);
-        let linked = glsl::link(&code, &fragment.code, kind, layout)?;
+        let alpha_test = match property(&format!("alphaTest.{stem}")) {
+            Some("off" | "false") => -1.0,
+            Some(rule) => rule
+                .strip_prefix("GREATER ")
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|v| (0.0..=1.0).contains(v))
+                .unwrap_or(0.1),
+            None if kind == Kind::Water => -1.0,
+            None => 0.1,
+        };
+        let shape = Geometry {
+            keep_shade: property("oldLighting") == Some("true"),
+            separate_ao: property("separateAo") == Some("true"),
+            alpha_test,
+        };
+        let linked = glsl::link(&code, &fragment.code, kind, shape, layout)?;
         let mut targets = Vec::new();
-        if stem != "final" && kind == Kind::Fullscreen {
+        if stem != "final" && kind != Kind::Shadow {
             targets = fragment.targets.unwrap_or_else(|| (0..8).collect());
             targets.truncate(linked.outputs);
             let unique: BTreeSet<_> = targets.iter().collect();
@@ -430,8 +486,24 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .iter()
                 .any(|(name, _)| glsl::color_index(name) == Some(*m))
         });
-        let mut flips = targets.clone();
-        for index in 0..32u8 {
+        let mut blend = vec![String::new(); targets.len()];
+        if kind == Kind::Water {
+            let common = property(&format!("blend.{stem}")).and_then(blending);
+            let common = common
+                .unwrap_or_else(|| "SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA".into());
+            for (target, slot) in targets.iter().zip(&mut blend) {
+                *slot = property(&format!("blend.{stem}.colortex{target}"))
+                    .and_then(blending)
+                    .unwrap_or_else(|| common.clone());
+            }
+        }
+        // Geometry writes the current image. Only fullscreen passes swap.
+        let mut flips = if kind == Kind::Fullscreen {
+            targets.clone()
+        } else {
+            Vec::new()
+        };
+        for index in (0..32u8).filter(|_| kind == Kind::Fullscreen) {
             match property(&format!("flip.{stem}.colortex{index}")) {
                 Some("true") if !flips.contains(&index) => flips.push(index),
                 Some("false") => flips.retain(|f| *f != index),
@@ -446,6 +518,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             targets,
             mipmaps,
             flips,
+            blend,
         })
     };
     let mut passes = Vec::new();
@@ -453,9 +526,40 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         passes
             .push(build(stem, Kind::Fullscreen, &mut layout).map_err(|e| format!("{stem}: {e}"))?);
     }
+    let chain = |stems: &[&'static str]| stems.iter().copied().find(|s| geometry.contains(s));
+    let solid = [
+        "gbuffers_terrain",
+        "gbuffers_textured_lit",
+        "gbuffers_textured",
+        "gbuffers_basic",
+    ];
+    let mut terrain = None;
+    let mut water = None;
+    if let Some(stem) = chain(&solid) {
+        match build(stem, Kind::Terrain, &mut layout) {
+            Ok(pass) => terrain = Some(pass),
+            Err(e) => notes.push(format!("{stem}: {e}")),
+        }
+    }
+    if terrain.is_some()
+        && let Some(stem) = chain(&["gbuffers_water"]).or_else(|| chain(&solid))
+    {
+        match build(stem, Kind::Water, &mut layout) {
+            Ok(pass) => water = Some(pass),
+            Err(e) => notes.push(format!("{stem}: {e}")),
+        }
+    }
+    for pass in terrain.iter().chain(&water) {
+        geometry.remove(pass.name.as_str());
+    }
+    if !geometry.is_empty() {
+        notes.push(format!("{} geometry programs", geometry.len()));
+    }
     let samples = |name: &str| {
         passes
             .iter()
+            .chain(&terrain)
+            .chain(&water)
             .any(|p| p.samplers.iter().any(|(s, _)| s.starts_with(name)))
     };
     let mut shadow_pass = None;
@@ -479,7 +583,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         distance: number("shadowDistance", 160.0, 16.0, 512.0),
     });
     let mut used: BTreeSet<u8> = BTreeSet::from([0]);
-    for pass in &passes {
+    for pass in passes.iter().chain(&terrain).chain(&water) {
         used.extend(&pass.targets);
         used.extend(&pass.flips);
         used.extend(
@@ -523,7 +627,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             None if name == "noise" => ("", "noisetex"),
             None => continue,
         };
-        if !matches!(prefix, "" | "prepare" | "deferred" | "composite") {
+        if !matches!(
+            prefix,
+            "" | "gbuffers" | "prepare" | "deferred" | "composite"
+        ) {
             continue;
         }
         let index = buffer_constant(sampler, "");
@@ -534,6 +641,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         };
         if !passes
             .iter()
+            .chain(&terrain)
+            .chain(&water)
             .any(|p| p.name.starts_with(prefix) && p.samplers.iter().any(|(s, _)| *s == resource))
         {
             continue;
@@ -546,6 +655,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     }
     if passes
         .iter()
+        .chain(&terrain)
+        .chain(&water)
         .any(|p| p.samplers.iter().any(|(s, _)| s == "missing"))
     {
         notes.push("unknown samplers read black".into());
@@ -554,8 +665,15 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     if !missing.is_empty() {
         notes.push(format!("uniforms read zero: {}", missing.join(", ")));
     }
+    // Block ids matter only to programs that see terrain vertices.
+    if shadow.is_none() && terrain.is_none() {
+        blocks.clear();
+    }
     Ok(Plan {
         shadow,
+        terrain,
+        water,
+        blocks,
         passes,
         buffers,
         textures,
@@ -648,6 +766,47 @@ mod tests {
         assert!(!plan.buffers[&4].clear);
         let shadow = plan.shadow.unwrap();
         assert_eq!((shadow.size, shadow.distance), (2048, 160.0));
+    }
+
+    #[test]
+    fn plans_terrain_and_water() {
+        let vertex = "varying vec2 uv; void main(){ gl_Position = ftransform(); uv = gl_MultiTexCoord0.st; }";
+        let solid = "varying vec2 uv; uniform sampler2D texture; void main(){ /* DRAWBUFFERS:03 */ gl_FragData[0] = texture2D(texture, uv); gl_FragData[1] = vec4(1.0); }";
+        let mut files = sources(&[
+            ("final.fsh", COLOR),
+            ("gbuffers_terrain.vsh", vertex),
+            ("gbuffers_terrain.fsh", solid),
+            ("gbuffers_entities.fsh", "not compiled"),
+            (
+                "shaders.properties",
+                "separateAo=true\nblend.gbuffers_water.colortex3=off",
+            ),
+            (
+                "block.properties",
+                "block.7=water oak_leaves:persistent=true",
+            ),
+        ]);
+        let world = "minecraft:overworld";
+        let run = |files: &Sources| plan(files, world, &BTreeMap::new()).unwrap();
+        // Water falls back to the terrain program.
+        let first = run(&files);
+        assert_eq!(first.terrain.unwrap().targets, [0, 3]);
+        assert_eq!(first.water.unwrap().name, "gbuffers_terrain");
+        assert_eq!(first.blocks.len(), 2);
+        assert_eq!(first.notes, ["1 geometry programs"]);
+
+        files.insert("gbuffers_water.vsh".into(), vertex.into());
+        files.insert("gbuffers_water.fsh".into(), solid.into());
+        let water = run(&files).water.unwrap();
+        assert!(water.blend[0].starts_with("SRC_ALPHA"));
+        assert_eq!(water.blend[1], "");
+        assert!(water.flips.is_empty());
+
+        // A broken terrain program leaves the whole world to the game.
+        files.insert("gbuffers_terrain.fsh".into(), "not a shader".into());
+        let broken = run(&files);
+        assert!(broken.terrain.is_none() && broken.water.is_none());
+        assert!(broken.notes[0].starts_with("gbuffers_terrain:"));
     }
 
     #[test]

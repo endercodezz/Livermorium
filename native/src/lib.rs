@@ -1,3 +1,4 @@
+mod blocks;
 mod core;
 mod glsl;
 mod passes;
@@ -33,7 +34,7 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    3
+    4
 }
 
 /// Byte results have no room for a message, so failures raise a Java exception.

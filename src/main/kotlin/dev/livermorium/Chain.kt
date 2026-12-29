@@ -116,6 +116,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         FilterMode.NEAREST, FilterMode.NEAREST, 1, OptionalDouble.of(0.0)))
     private val repeat = own(device.createSampler(AddressMode.REPEAT, AddressMode.REPEAT,
         FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.of(0.0)))
+    private val blocks = if (source.shadow == null) null else own(device.createBuffer(
+        { "Livermorium blocks" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, source.blockIds.size * 4L))
     private val black = own(Image(device, "lv-missing", GpuFormat.RGBA8_UNORM, 1, 1))
     private val white = own(Image(device, "lv-lit", GpuFormat.RGBA8_UNORM, 1, 1))
     private val shadowColor = plan.shadow?.let { own(Image(device, "lv-shadow-color", GpuFormat.RGBA8_UNORM, it.size, it.size)) }
@@ -134,6 +136,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val encoder = device.createCommandEncoder()
         encoder.clearColorTexture(black.texture, Vector4f(0f))
         encoder.clearColorTexture(white.texture, Vector4f(1f))
+        blocks?.let {
+            val data = MemoryUtil.memAlloc(source.blockIds.size * 4)
+            try {
+                data.asIntBuffer().put(source.blockIds)
+                encoder.writeToBuffer(it.slice(), data)
+            } finally { MemoryUtil.memFree(data) }
+        }
         noise = own(Image(device, "lv-noise", GpuFormat.RGBA8_UNORM, plan.noise, plan.noise))
         val random = ByteArray(plan.noise * plan.noise * 4)
         Random(0).nextBytes(random)
@@ -207,7 +216,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun compile(stage: Stage): CompiledRenderPipeline {
         val shadow = stage === source.shadow
         val uniforms = mutableListOf(CreateInfo.Uniform("LvUniforms", 0, UNIFORM_BINDING, UniformType.UNIFORM_BUFFER, null))
-        if (shadow) uniforms += CreateInfo.Uniform("lvFaces", 0, TERRAIN_BINDING, UniformType.TEXEL_BUFFER, GpuFormat.RGBA32_UINT)
+        if (shadow) {
+            uniforms += CreateInfo.Uniform("lvFaces", 0, TERRAIN_BINDING, UniformType.TEXEL_BUFFER, GpuFormat.RGBA32_UINT)
+            uniforms += CreateInfo.Uniform("lvBlocks", 0, BLOCK_BINDING, UniformType.TEXEL_BUFFER, GpuFormat.R32_SINT)
+        }
         stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
         // The final pass writes the game's own target, whose alpha is not the pack's to change.
         val mask = if (!shadow && stage.plan.targets.isEmpty()) ColorTargetState.WRITE_COLOR else ColorTargetState.WRITE_ALL
@@ -349,6 +361,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             if (terrain == null) return@use
             pass.setPipeline(pipelines.getValue(stage))
             bind(pass, stage)
+            pass.setUniform("lvBlocks", blocks!!.slice())
             MemoryStack.stackPush().use { stack ->
                 val constants = stack.calloc(32)
                 state.block.forEachIndexed { i, v -> constants.putInt(i * 4, v) }

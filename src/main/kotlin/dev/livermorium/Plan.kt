@@ -1,30 +1,41 @@
 package dev.livermorium
 
 import com.google.gson.Gson
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.resources.Identifier
+import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.block.state.properties.Property
 import org.lwjgl.util.shaderc.Shaderc.*
 import java.util.concurrent.Callable
 import java.util.concurrent.ForkJoinPool
 
-/** Binding of the per-frame uniform block. Samplers follow the terrain faces. */
+/** Binding of the per-frame uniform block. Samplers follow the terrain data. */
 internal const val UNIFORM_BINDING = 0
 internal const val TERRAIN_BINDING = 1
+internal const val BLOCK_BINDING = 2
 
 // Filled by Gson from the native planner. Property names are the wire format.
 internal class SamplerPlan(val name: String, val binding: Int)
 internal class PassPlan(val name: String, val vertex: String, val fragment: String, val samplers: List<SamplerPlan>,
-    val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>)
+    val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>,
+    val blend: List<String>)
 internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float)
+internal class BlockPlan(val id: Int, val name: String, val states: List<String>)
 internal class BufferPlan(val index: Int, val format: String, val clear: Boolean)
 internal class TexturePlan(val resource: String, val prefix: String, val path: String)
-internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val passes: List<PassPlan>,
+internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val terrain: PassPlan?, val water: PassPlan?,
+    val blocks: List<BlockPlan>, val passes: List<PassPlan>,
     val buffers: List<BufferPlan>, val textures: List<TexturePlan>, val noise: Int, val sunRotation: Float,
     val notes: List<String>)
 
 internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: ByteArray)
 
 /** A plan with validated SPIR-V. Owns the native uniform layout until [close]. */
-internal class Prepared(val plan: Plan, val shadow: Stage?, val passes: List<Stage>, val images: Map<TexturePlan, ByteArray>) :
-    AutoCloseable {
+internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?, val passes: List<Stage>,
+    val images: Map<TexturePlan, ByteArray>, val notes: List<String>) : AutoCloseable {
+    /** Pack id per block state, or -1. Needs the game's registries. */
+    val blockIds by lazy { blockIds(plan.blocks) }
     val names get() = listOfNotNull(shadow).plus(passes).map { it.plan.name }
     override fun close() = Native.release(plan.id)
 }
@@ -32,8 +43,8 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val passes: List<Sta
 private fun stage(pass: PassPlan, terrain: Boolean): Stage {
     var fragment = 1L shl UNIFORM_BINDING
     pass.samplers.forEach { fragment = fragment or (1L shl it.binding) }
-    // A sampler may appear in either stage, the terrain faces only in the shadow vertex stage.
-    val vertex = if (terrain) fragment or (1L shl TERRAIN_BINDING) else fragment
+    // A sampler may appear in either stage, terrain data only in vertex stages that decode it.
+    val vertex = if (terrain) fragment or (1L shl TERRAIN_BINDING) or (1L shl BLOCK_BINDING) else fragment
     fun compile(extension: String, kind: Int, source: String, bindings: Long): ByteArray {
         val name = "${pass.name}.$extension"
         val code = compileShader(name, kind, source)
@@ -55,6 +66,27 @@ private fun image(bytes: ByteArray): ByteArray {
     return bytes
 }
 
+private fun blockIds(blocks: List<BlockPlan>): IntArray {
+    val ids = IntArray(Block.BLOCK_STATE_REGISTRY.size()) { -1 }
+    for (entry in blocks) {
+        val name = Identifier.tryParse(entry.name) ?: continue
+        val block = BuiltInRegistries.BLOCK.getOptional(name).orElse(null) ?: continue
+        for (state in block.stateDefinition.possibleStates) {
+            val matches = entry.states.all { rule ->
+                val (key, value) = rule.split('=', limit = 2)
+                val property = block.stateDefinition.getProperty(key)
+                property != null && name(state, property) == value
+            }
+            // The first entry that names a state wins.
+            val index = Block.BLOCK_STATE_REGISTRY.getId(state)
+            if (matches && index in ids.indices && ids[index] < 0) ids[index] = entry.id
+        }
+    }
+    return ids
+}
+
+private fun <T : Comparable<T>> name(state: BlockState, property: Property<T>) = property.getName(state.getValue(property))
+
 /** Plan, compile and validate off the rendering thread. */
 internal fun prepare(request: String): Prepared {
     val text = Native.plan(request)
@@ -62,15 +94,22 @@ internal fun prepare(request: String): Prepared {
     val plan = Gson().fromJson(text, Plan::class.java)
     try {
         val tasks = ForkJoinPool.commonPool().invokeAll(
-            listOfNotNull(plan.shadow?.pass).map { Callable { stage(it, true) } } +
+            listOf(plan.shadow?.pass, plan.terrain, plan.water).map { Callable { it?.let { pass -> stage(pass, true) } } } +
                 plan.passes.map { Callable { stage(it, false) } })
-        val stages = tasks.map { task ->
-            try { task.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+        fun result(index: Int) =
+            try { tasks[index].get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+        val shadow = result(0)
+        val notes = plan.notes.toMutableList()
+        // Without a working terrain program the game keeps drawing its own terrain.
+        fun optional(index: Int, name: String?) = try { result(index) } catch (e: IllegalStateException) {
+            notes += "$name: ${e.message.orEmpty().lineSequence().first().take(200)}"
+            null
         }
-        val shadow = stages.firstOrNull().takeIf { plan.shadow != null }
+        val terrain = optional(1, plan.terrain?.name)
+        val water = optional(2, plan.water?.name)?.takeIf { terrain != null }
         val source = request.substringBefore('\u001f').removePrefix("zip:")
-        return Prepared(plan, shadow, if (shadow == null) stages else stages.drop(1),
-            plan.textures.associateWith { image(Native.asset(source, it.path)) })
+        return Prepared(plan, shadow, terrain, water, List(plan.passes.size) { checkNotNull(result(it + 3)) },
+            plan.textures.associateWith { image(Native.asset(source, it.path)) }, notes)
     } catch (e: Throwable) {
         Native.release(plan.id)
         throw e

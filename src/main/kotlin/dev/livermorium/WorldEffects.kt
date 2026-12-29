@@ -81,7 +81,7 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val request = Preferences.request(selected, dimension)
-                pending = CompletableFuture.supplyAsync { prepare(request) to Utilities() }
+                pending = CompletableFuture.supplyAsync { prepare(request).also { it.blockIds } to Utilities() }
             }
             pending?.let {
                 if (!it.isDone) return

@@ -56,6 +56,10 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("shadowProjection", "mat4"),
     ("shadowProjectionInverse", "mat4"),
     ("strength", "float"),
+    ("atlasSize", "ivec2"),
+    ("alphaTestRef", "float"),
+    // Reversed depth terms, then the near and far planes. Packs cannot name it.
+    ("lvDepthTerms", "vec4"),
 ];
 
 /// Float count, std140 size and std140 alignment.

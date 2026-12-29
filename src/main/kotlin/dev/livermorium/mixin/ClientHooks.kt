@@ -1,10 +1,13 @@
 package dev.livermorium.mixin
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue
 import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.blaze3d.vertex.SectionBufferBuilder
 import com.mojang.renderpearl.api.commands.RenderPass
 import com.mojang.renderpearl.api.textures.FilterMode
 import com.mojang.renderpearl.backend.api.GpuDeviceBackend
 import com.mojang.renderpearl.frontend.FrontendGpuDevice
+import dev.livermorium.BlockIds
 import dev.livermorium.Client
 import dev.livermorium.WorldEffects
 import net.minecraft.client.Minecraft
@@ -13,8 +16,11 @@ import net.minecraft.client.renderer.LevelRenderer
 import net.minecraft.client.renderer.LevelTargetBundle
 import net.minecraft.client.renderer.RenderPassLayouts
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
+import net.minecraft.client.renderer.chunk.SectionCompiler
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
+import net.minecraft.world.level.block.state.BlockState
 import org.joml.Matrix4f
+import org.lwjgl.system.MemoryUtil
 import org.spongepowered.asm.mixin.Mixin
 import org.spongepowered.asm.mixin.Unique
 import org.spongepowered.asm.mixin.gen.Accessor
@@ -116,4 +122,32 @@ abstract class LevelHooks {
 
     @Inject(method = ["render"], at = [At("RETURN")])
     private fun end(ci: CallbackInfo) = WorldEffects.finish(livermoriumMain())
+}
+
+/** Remembers which block a section compiler thread is working on. */
+@Mixin(SectionCompiler::class)
+abstract class SectionHooks {
+    @ModifyExpressionValue(method = ["compile"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/chunk/RenderSectionRegion;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;")])
+    private fun block(state: BlockState): BlockState = state.also { BlockIds.current.set(it) }
+}
+
+/** Stores the block state in a word of each packed face that the game leaves unused. */
+@Mixin(SectionBufferBuilder::class)
+abstract class FaceHooks {
+    @Unique
+    private var livermoriumFluid = false
+
+    @Inject(method = ["addFluidQuad"], at = [At("HEAD")])
+    private fun fluid(ci: CallbackInfo) { livermoriumFluid = true }
+
+    @Inject(method = ["addFluidQuad"], at = [At("RETURN")])
+    private fun solid(ci: CallbackInfo) { livermoriumFluid = false }
+
+    @ModifyArg(method = ["addQuad(Lnet/minecraft/client/resources/model/geometry/BakedQuad;FFFIIJ)V"], index = 0,
+        at = [At("INVOKE", target = "Lorg/lwjgl/system/MemoryUtil;memPutInt(JI)V", ordinal = 3)])
+    private fun state(address: Long): Long {
+        MemoryUtil.memPutInt(address + 4, BlockIds.state(livermoriumFluid))
+        return address
+    }
 }
