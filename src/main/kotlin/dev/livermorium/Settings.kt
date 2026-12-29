@@ -6,19 +6,26 @@ import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 
+internal fun ui(key: String, vararg args: Any) = Component.translatable("livermorium.$key", *args)
+
+internal fun effectName(source: String) =
+    if (source in Preferences.builtIns) ui(source) else Component.literal(Preferences.label(source))
+
 class Settings(private val parent: Screen?) : Screen(Component.literal("Livermorium")) {
-    private fun label() = Component.literal("Frame timing: " + if (Client.timing) "ON" else "OFF")
+    private fun label() = ui("timing", Component.translatable(if (Client.timing) "options.on" else "options.off"))
 
     override fun onClose() {
         net.minecraft.client.Minecraft.getInstance().gui.setScreen(parent)
     }
 
+    override fun onFilesDrop(files: List<java.nio.file.Path>) = Client.install(files)
+
     override fun init() {
         val x = width / 2 - 110
-        val y = height / 2 - 8
-        val effects = Preferences.builtIns + Preferences.packs()
-        fun effect() = Component.literal(font.plainSubstrByWidth("Effect: " + Preferences.label(WorldEffects.selected), 208))
+        val y = height / 2 - 15
+        fun effect() = Component.literal(font.plainSubstrByWidth(ui("effect", effectName(WorldEffects.selected)).string, 208))
         addRenderableWidget(Button.builder(effect()) {
+            val effects = Preferences.builtIns + Preferences.packs()
             WorldEffects.choose(effects[(effects.indexOf(WorldEffects.selected) + 1) % effects.size])
             Preferences.save("", "")
             it.message = effect()
@@ -27,15 +34,20 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             Client.toggle()
             it.message = label()
         }.bounds(x, y, 220, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Test Vulkan")) { Client.probe() }
+        addRenderableWidget(Button.builder(ui("test")) { Client.probe() }
             .bounds(x, y + 24, 108, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Scan ZIPs")) { Client.inspect() }
+        addRenderableWidget(Button.builder(ui("scan")) { Client.inspect() }
             .bounds(x + 112, y + 24, 108, 20).build())
-        addRenderableWidget(Button.builder(Component.literal("Options")) {
+        addRenderableWidget(Button.builder(ui("folder")) { Client.openFolder() }
+            .bounds(x, y + 48, 108, 20).build())
+        addRenderableWidget(Button.builder(ui("compatibility")) {
+            minecraft.gui.setScreen(Compatibility(this))
+        }.bounds(x + 112, y + 48, 108, 20).build()).active = Client.isReady()
+        addRenderableWidget(Button.builder(ui("options")) {
             minecraft.gui.setScreen(PackSettings(this))
-        }.bounds(x, y + 74, 108, 20).build()).active = Client.isReady()
+        }.bounds(x, y + 100, 108, 20).build()).active = Client.isReady()
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(x + 112, y + 74, 108, 20).build())
+            .bounds(x + 112, y + 100, 108, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {
@@ -44,14 +56,19 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         fun line(offset: Int, text: String, color: Int = -1) {
             g.centeredText(font, font.plainSubstrByWidth(text, width - 12), width / 2, height / 2 + offset, color)
         }
-        line(-108, "LIVERMORIUM   /   0.2.0", 0xff77e8ce.toInt())
-        line(-94, info.backendName() + "  /  " + info.name())
-        line(-81, info.driverInfo())
+        line(-112, "LIVERMORIUM   /   0.2.0", 0xff77e8ce.toInt())
+        line(-99, info.backendName() + "  /  " + info.name())
+        line(-87, info.driverInfo())
         val rt = info.underlyingExtensions().contains("VK_KHR_ray_tracing_pipeline")
-        line(-68, "Max texture ${info.limits().maxTextureSize()} | RT pipeline extension: $rt")
-        line(-55, if (Client.timing) Client.stats else "Frame timing disabled")
-        line(-43, if (Client.timing) "Effect GPU %.3f ms".format(WorldEffects.gpuMs) else "")
-        line(42, if (WorldEffects.paused) "Paused, press F8 to resume" else WorldEffects.status)
-        line(54, Client.result, 0xff77e8ce.toInt())
+        line(-75, ui("limits", info.limits().maxTextureSize(), Component.translatable(if (rt) "gui.yes" else "gui.no")).string)
+        line(-63, if (Client.timing) Client.stats else ui("disabled").string)
+        line(-51, if (Client.timing) ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else "")
+        line(58, when {
+            !WorldEffects.paused -> WorldEffects.displayStatus
+            Controls.toggle.isUnbound -> ui("bind_toggle").string
+            else -> ui("paused", Controls.toggle.translatedKeyMessage).string
+        })
+        line(109, ui("drop").string)
+        line(70, Client.result.string, 0xff77e8ce.toInt())
     }
 }

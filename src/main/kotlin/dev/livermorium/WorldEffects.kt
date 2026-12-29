@@ -31,6 +31,11 @@ object WorldEffects {
         private set
     var status = "Off"
         private set
+    private var progress = ui("Off")
+    val displayStatus get() = progress.string
+    var failure: String? = null
+        private set
+    val loaded get() = ready && !dirty.get()
     /** What the selected pack asks for that this version does not run. */
     var notes = emptyList<String>()
         private set
@@ -50,6 +55,9 @@ object WorldEffects {
     fun choose(name: String) {
         selected = name
         paused = false
+        notes = emptyList()
+        failure = null
+        progress = ui(if (name == "Off") "Off" else "waiting")
         strength = Preferences.read("strength", "1.0").toFloatOrNull()?.takeIf { it in 0f..1f } ?: 1f
         status = if (name == "Off") "Off" else "Waiting for world"
         dirty.set(true)
@@ -81,6 +89,8 @@ object WorldEffects {
         close()
         val cause = generateSequence(e) { it.cause }.last()
         status = cause.message.orEmpty().lineSequence().first().removePrefix("Error: ").take(90)
+        failure = cause.message.orEmpty().take(1024)
+        progress = ui("failed")
         log.error("Effect disabled, retaining vanilla output", e)
     }
 
@@ -94,6 +104,8 @@ object WorldEffects {
             }
             if (dirty.getAndSet(false)) {
                 close()
+                failure = null
+                progress = ui(if (selected == "Off") "Off" else "preparing")
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val request = Preferences.request(selected, dimension)
@@ -120,6 +132,7 @@ object WorldEffects {
             if (ready) return
             val left = chain!!.build()
             if (left > 0) {
+                progress = ui("left", left)
                 status = "Preparing, $left pipelines left"
                 return
             }
@@ -129,6 +142,9 @@ object WorldEffects {
                 "pack terrain with this terrain renderer".takeIf { plan.terrain != null && !Casters.available })
             status = "Active: " + (if (plan.names.size <= 4) plan.names.joinToString(" > ") else "${plan.names.size} passes") +
                 (if (shadows) "" else " | no shadows") + if (plan.notes.isEmpty()) "" else " | partial support"
+            progress = ui("active", if (plan.names.size <= 4) plan.names.joinToString(" > ") else ui("passes", plan.names.size))
+            if (!shadows) progress.append(" | ").append(ui("no_shadows"))
+            if (notes.isNotEmpty()) progress.append(" | ").append(ui("partial"))
             log.info("World effects {} | {} | {} | {}", Preferences.label(selected), color.format, status, plan.names)
             notes.forEach { log.warn("Not supported in {}: {}", Preferences.label(selected), it) }
         } catch (e: Exception) { fail(e) }

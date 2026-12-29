@@ -5,6 +5,9 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.GpuFormat
 import com.mojang.renderpearl.api.buffers.GpuBuffer
 import net.minecraft.client.Minecraft
+import net.minecraft.client.resources.language.ClientLanguage
+import net.minecraft.client.gui.screens.TitleScreen
+import net.minecraft.client.gui.screens.PauseScreen
 import org.joml.Vector4f
 
 object GpuSmoke {
@@ -16,8 +19,27 @@ object GpuSmoke {
 
     fun tick(mc: Minecraft) {
         if (System.getProperty("lv.worldTest") != null) return WorldSmoke.tick(mc)
+        if (n == 0 && mc.gui.overlay() != null) return
         ++n
         if (n < 30) return
+        if (n == 30) {
+            check(mc.options.keyMappings.count { it === Controls.settings } == 1)
+            check(mc.options.keyMappings.count { it === Controls.toggle } == 1)
+            check(ui("folder").string != "livermorium.folder")
+            val english = ClientLanguage.loadFrom(mc.resourceManager, listOf("en_us"), false)
+            check(english.getOrDefault("livermorium.folder") == "Open shaderpacks")
+            val russian = ClientLanguage.loadFrom(mc.resourceManager, listOf("en_us", "ru_ru"), false)
+            check(russian.getOrDefault("livermorium.folder") == "Папка шейдеров")
+            check(Controls.settings.category.label().string == "Livermorium")
+            for (parent in listOf(TitleScreen(), PauseScreen(true))) {
+                val settings = Settings(parent)
+                settings.init(320, 240)
+                check(settings.children().size == 8)
+                val report = Compatibility(settings)
+                report.init(320, 240)
+                check(report.children().isNotEmpty())
+            }
+        }
         val index = (n-30)/60
         val step = (n-30)%60
         if (index >= filters.size) {

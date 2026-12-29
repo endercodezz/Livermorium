@@ -1,6 +1,5 @@
 package dev.livermorium
 
-import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
@@ -56,20 +55,19 @@ object Client {
     private val config = loader.configDir.resolve("livermorium.properties")
     private var active = false
     private var ready = false
-    private var pressed = false
-    private var pausePressed = false
+    private var toggleHeld = false
     private var width = -1
     private var height = -1
     private var last = 0L
     private val samples = LongArray(60)
     private var count = 0
     private val invalidate = java.util.concurrent.atomic.AtomicBoolean(true)
-    private var scan: CompletableFuture<String>? = null
+    private var scan: CompletableFuture<Component>? = null
     var timing = false
         private set
     var stats = "Timing off"
         private set
-    var result = "No tests run"
+    var result: Component = ui("idle")
         private set
 
     fun start() {
@@ -78,8 +76,8 @@ object Client {
             .onFailure { log.error("Native engine unavailable", it) }.isSuccess
         if (ready) Preferences.restore()
         active = true
-        if (!ready) result = "Native library unavailable (see log)"
-        log.info("Livermorium 0.2.0 | native={} | F9 settings | F8 effect on or off", ready)
+        if (!ready) result = ui("native")
+        log.info("Livermorium 0.2.0 | native={}", ready)
     }
 
     fun isReady() = ready
@@ -91,34 +89,41 @@ object Client {
             Files.writeString(config, "timing=$next\n")
             timing = next
             invalidate.set(true)
-        }.onFailure { result = "Cannot save settings" }
+        }.onFailure { result = ui("save_error") }
+    }
+
+    fun openFromMenu(window: Long): Boolean {
+        if (!active) return false
+        val mc = Minecraft.getInstance()
+        if (window != mc.window.handle() || !mc.isWindowActive || mc.gui.overlay() != null) return false
+        val parent = mc.gui.screen()
+        if (parent !is TitleScreen && parent !is PauseScreen) return false
+        mc.gui.setScreen(Settings(parent))
+        return true
     }
 
     fun frame() {
         if (!active) return
         val mc = Minecraft.getInstance()
-        val down = mc.isWindowActive && InputConstants.isKeyDown(InputConstants.KEY_F9)
-        if (down && !pressed && mc.gui.overlay() == null) {
-            val parent = mc.gui.screen()
-            if (parent == null || parent is TitleScreen || parent is PauseScreen) {
-                mc.gui.setScreen(Settings(parent))
-            }
-        }
-        pressed = down
-        val pause = mc.isWindowActive && InputConstants.isKeyDown(InputConstants.KEY_F8)
-        if (pause && !pausePressed && ready && mc.level != null && mc.gui.screen() == null) {
+        val gameplay = mc.isWindowActive && mc.gui.overlay() == null && mc.gui.screen() == null
+        if (Controls.settings.consumeClick() && gameplay) mc.gui.setScreen(Settings(null))
+        // Ignore keyboard repeat, but keep quick presses released between frames.
+        val toggle = Controls.toggle.consumeClick() && !toggleHeld
+        while (Controls.toggle.consumeClick()) { /* coalesce buffered repeats */ }
+        toggleHeld = Controls.toggle.isDown
+        if (toggle && gameplay && ready && mc.level != null && mc.gui.screen() == null) {
             WorldEffects.pause()
-            val name = Preferences.label(WorldEffects.selected)
-            mc.gui.hud.setOverlayMessage(Component.literal(when {
-                WorldEffects.selected == "Off" -> "No effect selected. Press F9 to choose one"
-                WorldEffects.paused -> "$name off"
-                else -> "$name on"
-            }), false)
+            val name = effectName(WorldEffects.selected)
+            mc.gui.hud.setOverlayMessage(when {
+                WorldEffects.selected == "Off" && Controls.settings.isUnbound -> ui("bind_settings")
+                WorldEffects.selected == "Off" -> ui("choose", Controls.settings.translatedKeyMessage)
+                WorldEffects.paused -> ui("off", name)
+                else -> ui("on", name)
+            }, false)
         }
-        pausePressed = pause
         scan?.let {
             if (it.isDone) {
-                result = it.getNow("Scan failed")
+                result = it.join()
                 scan = null
             }
         }
@@ -153,11 +158,35 @@ object Client {
         }
     }
 
+    fun openFolder() {
+        runCatching { com.mojang.blaze3d.Blaze3D.openPath(Files.createDirectories(Preferences.folder)) }
+            .onFailure {
+                log.warn("Cannot open shaderpacks", it)
+                result = ui("folder_error")
+            }
+    }
+
+    fun install(files: List<java.nio.file.Path>) {
+        if (!ready || scan != null) return
+        val source = files.singleOrNull()
+        if (source == null) {
+            result = ui("single")
+            return
+        }
+        result = ui("scanning")
+        scan = CompletableFuture.supplyAsync<Component> {
+            ui(importPack(source, Preferences.folder))
+        }.exceptionally {
+            log.warn("Cannot install shader pack", it)
+            ui("install_error")
+        }
+    }
+
     fun inspect() {
         if (!ready || scan != null) return
-        val folder = loader.gameDir.resolve("shaderpacks")
-        result = "Scanning..."
-        scan = CompletableFuture.supplyAsync {
+        val folder = Preferences.folder
+        result = ui("scanning")
+        scan = CompletableFuture.supplyAsync<Component> {
             Files.createDirectories(folder)
             var failures = 0
             val total = Files.list(folder).use { paths ->
@@ -169,24 +198,24 @@ object Client {
                         1
                     }.toList().size
             }
-            "Scanned $total ZIPs | $failures errors (see log)"
+            ui("scanned", total, failures)
         }.exceptionally {
             log.error("Scan failed", it)
-            "Scan failed (see log)"
+            ui("scan_error")
         }
     }
 
     fun probe() {
         if (!ready) return
-        result = runCatching {
+        result = Component.literal(runCatching {
             val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()
             val vk = (backend as? VulkanDevice)?.vkDevice() ?: error("Vulkan backend unavailable")
             val physical = vk.physicalDevice
             Native.probe(longArrayOf(vk.address(), physical.address(),
                 physical.capabilities.vkGetPhysicalDeviceMemoryProperties,
                 vk.capabilities.vkCreateShaderModule, vk.capabilities.vkDestroyShaderModule), compileDiagnosticShader())
-        }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" }
-        log.info("Vulkan probe | {}", result)
+        }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" })
+        log.info("Vulkan probe | {}", result.string)
     }
 
     fun stop() {
