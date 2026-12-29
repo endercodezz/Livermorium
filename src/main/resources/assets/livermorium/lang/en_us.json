@@ -59,5 +59,6 @@
   "livermorium.ray.UNKNOWN": "unknown",
   "livermorium.ray.UNSUPPORTED": "unsupported",
   "livermorium.ray.DISABLED": "supported, off",
-  "livermorium.ray.ENABLED": "enabled"
+  "livermorium.ray.ENABLED": "enabled",
+  "livermorium.ray.passed": "Ray Query passed (4/4) · %s"
 }

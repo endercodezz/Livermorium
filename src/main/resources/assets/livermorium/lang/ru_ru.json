@@ -59,5 +59,6 @@
   "livermorium.ray.UNKNOWN": "нет данных",
   "livermorium.ray.UNSUPPORTED": "нет поддержки",
   "livermorium.ray.DISABLED": "доступно, выкл.",
-  "livermorium.ray.ENABLED": "вкл."
+  "livermorium.ray.ENABLED": "вкл.",
+  "livermorium.ray.passed": "Проверка лучей пройдена (4/4) · %s"
 }

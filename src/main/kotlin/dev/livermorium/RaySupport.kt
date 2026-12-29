@@ -6,6 +6,8 @@ import com.mojang.renderpearl.backend.vulkan.init.FeatureSet
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature
 import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct
 import dev.livermorium.mixin.RayDeviceAccess
+import org.lwjgl.util.shaderc.Shaderc.shaderc_compute_shader
+import org.lwjgl.vulkan.VK
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructureFeaturesKHR
 import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR
 import org.slf4j.LoggerFactory
@@ -42,5 +44,37 @@ object RaySupport {
             }
         }.onFailure { log.warn("Cannot check Ray Query", it) }.getOrDefault(State.UNKNOWN)
         return state
+    }
+
+    // Synchronous render-thread diagnostic, outside RenderPearl queue submission.
+    // No pack source, frame resources or borrowed pointers survive this call.
+    internal fun test(device: VulkanDevice): String {
+        require(check(device) == State.ENABLED)
+        val vk = device.vkDevice()
+        val physical = vk.physicalDevice
+        val queue = device.graphicsQueue()
+        val code = compileShader("ray-test.comp", shaderc_compute_shader, """
+            #version 460
+            #extension GL_EXT_ray_query : require
+            layout(local_size_x=1) in;
+            layout(set=0,binding=0) uniform accelerationStructureEXT scene;
+            layout(set=0,binding=1,std430) writeonly buffer Output { uint hits[]; };
+            layout(push_constant) uniform Offset { uint base; };
+            void main() {
+                uint lane = gl_GlobalInvocationID.x;
+                vec3 origin = vec3(4.0 * float(lane), 0.0, 1.0);
+                rayQueryEXT ray;
+                rayQueryInitializeEXT(ray, scene, gl_RayFlagsOpaqueEXT, 255u,
+                    origin, 0.001, vec3(0.0, 0.0, -1.0), 2.0);
+                while (rayQueryProceedEXT(ray)) {}
+                hits[base + lane] = rayQueryGetIntersectionTypeEXT(ray, true)
+                    == gl_RayQueryCommittedIntersectionTriangleEXT ? 1u : 0u;
+            }
+        """.trimIndent())
+        return Native.trace(longArrayOf(
+            VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
+            physical.instance.address(), physical.address(), vk.address(),
+            queue.vkQueue().address(), queue.queueFamilyIndex().toLong()
+        ), code)
     }
 }
