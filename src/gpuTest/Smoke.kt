@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.GpuFormat
 import com.mojang.renderpearl.api.buffers.GpuBuffer
 import net.minecraft.client.Minecraft
+import net.minecraft.client.Screenshot
 import net.minecraft.client.resources.language.ClientLanguage
 import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.client.gui.screens.PauseScreen
@@ -28,6 +29,13 @@ object GpuSmoke {
         val probe = Client.probe()
         check("Module OK" in probe && !probe.startsWith("Error:")) { probe }
         check(("Ray Query [1, 0, 0, 1]" in probe) == (rayState == RaySupport.State.ENABLED)) { probe }
+        val metrics = RaySupport.metrics
+        if (rayState == RaySupport.State.ENABLED) {
+            check(RaySupport.features.size == 3 && RaySupport.features.all { it.supported && it.enabled })
+            checkNotNull(metrics)
+            check(metrics.blasBytes > 0 && metrics.tlasBytes > 0 && metrics.scratchBytes > 0)
+            check((metrics.blasNs >= 0 && metrics.tlasNs >= 0) || (metrics.blasNs == -1L && metrics.tlasNs == -1L))
+        } else check(metrics == null)
     }
 
     fun tick(mc: Minecraft) {
@@ -44,14 +52,27 @@ object GpuSmoke {
             check(english.getOrDefault("livermorium.folder") == "Open shaderpacks")
             val russian = ClientLanguage.loadFrom(mc.resourceManager, listOf("en_us", "ru_ru"), false)
             check(russian.getOrDefault("livermorium.folder") == "Папка шейдеров")
+            check(russian.getOrDefault("livermorium.ray.time") == "Время GPU")
             check(Controls.settings.category.label().string == "Livermorium")
             for (parent in listOf(TitleScreen(), PauseScreen(true))) {
                 val settings = Settings(parent)
                 settings.init(320, 240)
                 check(settings.children().size == 8)
+                val diagnostics = RayDiagnostics(settings)
+                diagnostics.init(320, 240)
+                check(diagnostics.children().size == 2)
                 val report = Compatibility(settings)
                 report.init(320, 240)
                 check(report.children().isNotEmpty())
+            }
+            mc.gui.setScreen(RayDiagnostics(Settings(mc.gui.screen())))
+        }
+        if (n == 40) {
+            check(mc.gui.screen() is RayDiagnostics)
+            val name = if (RaySupport.metrics != null) "ray-query" else "ray-fallback"
+            val folder = java.nio.file.Files.createDirectories(java.nio.file.Path.of("../shots"))
+            Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget()) { image ->
+                image.use { it.writeToFile(folder.resolve("$name.png")) }
             }
         }
         val index = (n-30)/60

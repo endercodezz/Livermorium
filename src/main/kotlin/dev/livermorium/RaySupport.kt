@@ -27,6 +27,9 @@ object RaySupport {
     enum class State { UNKNOWN, UNSUPPORTED, DISABLED, ENABLED }
     private var last = java.lang.ref.WeakReference<VulkanDevice>(null)
     private var state = State.UNKNOWN
+    internal data class Feature(val name: String, val supported: Boolean, val enabled: Boolean)
+    internal var features = emptyList<Feature>()
+        private set
     internal data class Metrics(val blasBytes: Long, val tlasBytes: Long, val scratchBytes: Long,
                                 val blasNs: Long, val tlasNs: Long)
     internal var metrics: Metrics? = null
@@ -38,11 +41,18 @@ object RaySupport {
     internal fun check(device: VulkanDevice): State {
         if (last.get() === device) return state
         clearMetrics()
+        features = emptyList()
         last = java.lang.ref.WeakReference(device)
         val log = LoggerFactory.getLogger("Livermorium")
         state = runCatching {
-            val supported = required.isSupported(device.vkDevice().physicalDevice)
-            val enabled = (device as RayDeviceAccess).livermoriumFeatures().contains(required)
+            val physical = device.vkDevice().physicalDevice
+            val selected = (device as RayDeviceAccess).livermoriumFeatures()
+            val supported = required.isSupported(physical)
+            val enabled = selected.contains(required)
+            val available = if (supported) required.features() else required.supportedFeatures(physical)
+            features = required.features().sortedBy { it.name() }.map {
+                Feature(it.name(), it in available, it in selected.features())
+            }
             log.info("Ray Query supported={} enabled={} optOut={}", supported, enabled, disabled)
             when {
                 !supported -> State.UNSUPPORTED
