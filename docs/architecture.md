@@ -20,7 +20,7 @@ The limits above also apply to packs that are rendered. The inspection report ne
 
 ## Pack planning
 
-Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, terrain, water, prepare, deferred, composite and final programs. `blocks.rs` reads `block.properties`. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites both stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
+Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, terrain, water, prepare, deferred, composite and final programs. `ids.rs` reads `block.properties` and `item.properties`. A worker resolves the names against the game registries when loading the pack. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites both stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
 
 Kotlin receives a JSON plan, compiles it with shaderc on worker threads and passes each module to `spirv.rs`. That gate allows a short list of capabilities, one entry point, descriptor set zero and the declared bindings. It forbids image writes, atomics and extensions. RenderPearl then validates and reflects the module. The gate does not bound loops.
 

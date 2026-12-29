@@ -1,7 +1,7 @@
 //! Turn an untrusted pack into a validated plan of shadow and fullscreen passes.
 //! Terrain and water run pack programs. Other geometry stays with the game and is reported.
-use crate::blocks::{self, Block};
 use crate::glsl::{self, Geometry, Kind};
+use crate::ids::{self, Block};
 use crate::preprocess::{self, Mode};
 use crate::shaderpack::{Sources, clip};
 use crate::uniforms::Layout;
@@ -46,6 +46,8 @@ pub struct Plan {
     /// Translucent terrain. Only present together with "terrain".
     pub water: Option<Pass>,
     pub blocks: Vec<Block>,
+    /// No file means zero for both hands. An empty file maps every item to -1.
+    pub items: Option<Vec<(String, u16)>>,
     pub passes: Vec<Pass>,
     pub buffers: BTreeMap<u8, Buffer>,
     /// Sampler resource, optional pass-name prefix and image path inside the shaders folder.
@@ -338,27 +340,16 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             .filter(|(_, v)| *v != "false")
             .map(|(k, v)| (k.as_str(), if v == "true" { "" } else { v.as_str() })),
     );
-    let props = match files.get("shaders.properties") {
-        Some(_) => properties(
-            &preprocess::run(
-                files,
-                "shaders.properties",
-                &macros,
-                &BTreeMap::new(),
-                Mode::Properties,
-            )?
-            .code,
-        ),
-        None => Vec::new(),
-    };
-    let mut blocks = match files.get("block.properties") {
-        Some(_) => {
-            let (none, mode) = (BTreeMap::new(), Mode::Properties);
-            let output = preprocess::run(files, "block.properties", &macros, &none, mode)?;
-            blocks::parse(&properties(&output.code))
+    let read = |path: &str| -> Result<_> {
+        if !files.contains_key(path) {
+            return Ok(None);
         }
-        None => Vec::new(),
+        let output = preprocess::run(files, path, &macros, &BTreeMap::new(), Mode::Properties)?;
+        Ok(Some(properties(&output.code)))
     };
+    let props = read("shaders.properties")?.unwrap_or_default();
+    let mut blocks = ids::blocks(&read("block.properties")?.unwrap_or_default());
+    let items = read("item.properties")?.map(|entries| ids::items(&entries));
     options.extend(base.map(|(k, v)| (k.to_owned(), v.to_owned())));
     let property = |key: &str| {
         props
@@ -684,6 +675,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         terrain,
         water,
         blocks,
+        items,
         passes,
         buffers,
         textures,

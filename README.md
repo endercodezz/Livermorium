@@ -26,6 +26,8 @@ Built-in effects are Identity (no change, for testing), Depth, Monochrome and Su
 
 While a world is open, saving or replacing the selected ZIP reloads it automatically once the file settles. If a broken ZIP disables the effect, save a corrected copy at the same path to try again.
 
+Packs can assign IDs to held items in `shaders/item.properties`. The uniforms `heldItemId` and `heldItemId2` report the main and off hand respectively. Both default to 0 without that file. With it, empty hands and unmapped items report -1.
+
 Livermorium runs a pack's shadow, terrain, water, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties`. Minecraft still draws the sky, entities, block entities, the hand, particles and weather, so those look different from Iris. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |

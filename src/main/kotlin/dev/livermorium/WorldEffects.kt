@@ -121,7 +121,15 @@ object WorldEffects {
                 watch = file
                 pending = CompletableFuture.supplyAsync {
                     file?.start()
-                    prepare(request).also { it.blockIds } to Utilities()
+                    val plan = prepare(request)
+                    try {
+                        plan.blockIds
+                        plan.itemIds
+                        plan to Utilities()
+                    } catch (e: Throwable) {
+                        plan.close()
+                        throw e
+                    }
                 }
             }
             pending?.let {
