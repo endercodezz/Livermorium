@@ -1,158 +1,196 @@
-use crate::core::Graph;
-use std::collections::BTreeMap;
+//! Requests from the client: built-in effects and packs share one planning path.
+use crate::pipeline::{self, Pass, Plan};
+use crate::shaderpack::{self, Sources};
+use crate::uniforms::Layout;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write;
+use std::sync::Mutex;
 
-const HEADER: &str = r#"#version 450
-layout(binding=0) uniform sampler2D colortex0;
-layout(binding=1) uniform sampler2D depthtex0;
-layout(push_constant) uniform Frame { vec4 data; mat4 inverseViewProjection; vec4 sun; } frame;
-layout(location=0) out vec4 fragColor;
-#define viewWidth frame.data.x
-#define viewHeight frame.data.y
-#define frameTimeCounter frame.data.z
-#define strength frame.data.w
-#define texcoord (gl_FragCoord.xy / frame.data.xy)
-"#;
+/// Uniform state of live plans. The client releases an entry when it drops the plan.
+static LAYOUTS: Mutex<Option<(i64, HashMap<i64, Layout>)>> = Mutex::new(None);
 
-pub fn plan(source: &str) -> Result<String, String> {
-    if source == "Sunlight" {
-        return schedule(vec![(
-            "deferred".into(),
-            include_str!("../glsl/deferred.fsh").into(),
-        )]);
-    }
-    if let Some(path) = source.strip_prefix("options:") {
-        return crate::compatibility::options(&crate::shaderpack::load(path)?);
-    }
-    if let Some(request) = source.strip_prefix("zip:") {
-        let mut parts = request.split('\x1f');
-        let path = parts.next().unwrap();
-        let settings = parts.filter_map(|s| s.split_once('=')).collect();
-        return schedule(crate::compatibility::programs(
-            &crate::shaderpack::load(path)?,
-            &settings,
-        )?);
-    }
-    let body = match source {
-        "Identity" => "fragColor = texelFetch(colortex0, ivec2(gl_FragCoord.xy), 0);",
-        "Depth" => {
-            "vec4 c=texture(colortex0,texcoord); float d=texture(depthtex0,texcoord).r;
-            fragColor=vec4(mix(c.rgb,vec3(pow(clamp(d,0.0,1.0),0.25)),strength),c.a);"
-        }
-        "Monochrome" => {
-            "vec4 c=texture(colortex0,texcoord); fragColor=vec4(mix(c.rgb,vec3(dot(c.rgb,vec3(0.2126,0.7152,0.0722))),strength),c.a);"
-        }
-        _ => return Err("Unknown effect".into()),
+/// Not a pack option. Scales the game's display-referred color on its way into a pack.
+const GAIN: &str = "SCENE_GAIN";
+
+fn builtin(name: &str) -> Option<Sources> {
+    let sampler = "varying vec2 texcoord; uniform sampler2D colortex0, depthtex0; uniform float strength; void main(){ vec4 c = texture2D(colortex0, texcoord);";
+    let files: &[(&str, String)] = &match name {
+        "Identity" => vec![("final.fsh", format!("{sampler} gl_FragColor = c; }}"))],
+        "Depth" => vec![(
+            "final.fsh",
+            format!(
+                "{sampler} float d = 1.0 - texture2D(depthtex0, texcoord).r; gl_FragColor = vec4(mix(c.rgb, vec3(pow(clamp(d, 0.0, 1.0), 0.25)), strength), c.a); }}"
+            ),
+        )],
+        "Monochrome" => vec![(
+            "final.fsh",
+            format!(
+                "{sampler} gl_FragColor = vec4(mix(c.rgb, vec3(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722))), strength), c.a); }}"
+            ),
+        )],
+        "Sunlight" => vec![
+            ("deferred.fsh", include_str!("../glsl/sunlight.fsh").into()),
+            ("shadow.vsh", include_str!("../glsl/caster.vsh").into()),
+            ("shadow.fsh", include_str!("../glsl/caster.fsh").into()),
+        ],
+        _ => return None,
     };
-    schedule(vec![("final".into(), format!("void main(){{{body}}}"))])
+    Some(
+        files
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect(),
+    )
 }
 
-// JNI protocol: one record per draw. Target indices alternate to avoid feedback.
-// The last result is copied only after all render passes have succeeded.
-fn schedule(programs: Vec<(String, String)>) -> Result<String, String> {
-    let mut graph = Graph::default();
-    let mut sources = BTreeMap::new();
-    let shadow = programs
-        .iter()
-        .any(|(_, body)| body.contains("lvShadow") || body.contains("shadowtex0"));
-    let mut prev = None;
-    if shadow {
-        graph.0.insert("shadow".into(), Default::default());
-        prev = Some("shadow".to_owned());
+/// "name", "zip:path" or "options:path", then unit-separated dimension and key=value settings.
+pub fn plan(request: &str) -> Result<String, String> {
+    if request == "schema" {
+        return Ok(crate::uniforms::schema());
     }
-    for (name, body) in programs {
-        if body.contains('\x1e') || sources.insert(name.clone(), body).is_some() {
-            return Err("Invalid pass".into());
+    if let Some(path) = request.strip_prefix("options:") {
+        let files = shaderpack::load(path)?;
+        let mut lines: Vec<_> = pipeline::options(&files)
+            .into_iter()
+            .take(1024)
+            .map(|(name, (default, values))| format!("{name} {default} {}", values.join(" ")))
+            .collect();
+        lines.insert(0, format!("{GAIN} 1.0 0.5 0.75 1.0 1.25 1.5"));
+        let profiles = pipeline::profiles(&files);
+        if !profiles.is_empty() {
+            lines.insert(0, format!("PROFILE none none {}", profiles.join(" ")));
         }
-        graph.0.insert(name.clone(), prev.into_iter().collect());
-        prev = Some(name);
+        return Ok(lines.join("\n"));
     }
-    Ok(graph
-        .schedule()?
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| {
-            let light = include_str!("../glsl/light.glsl");
-            if name == "shadow" {
-                let vertex_header = HEADER
-                    .replace("layout(location=0) out vec4 fragColor;", "")
-                    .replace("layout(binding=0) uniform sampler2D colortex0;", "");
-                return format!(
-                    "shadow\n-1\n{vertex_header}{light}\n{}",
-                    include_str!("../glsl/shadow.vert")
-                );
+    let mut parts = request.split('\x1f');
+    let source = parts.next().unwrap_or_default();
+    let dimension = parts.next().unwrap_or("minecraft:overworld");
+    let settings: BTreeMap<_, _> = parts.filter_map(|s| s.split_once('=')).collect();
+    let files = match source.strip_prefix("zip:") {
+        Some(path) => shaderpack::load(path)?,
+        None => builtin(source).ok_or("Unknown effect")?,
+    };
+    let plan = pipeline::plan(&files, dimension, &settings)?;
+    let gain = match settings.get(GAIN).and_then(|v| v.parse::<f32>().ok()) {
+        Some(value) if (0.05..=4.0).contains(&value) => value,
+        _ => 1.0,
+    };
+    let mut guard = LAYOUTS.lock().map_err(|_| "Layout lock")?;
+    let (next, layouts) = guard.get_or_insert_with(Default::default);
+    if layouts.len() >= 16 {
+        return Err("Too many live plans".into());
+    }
+    *next += 1;
+    let text = serialize(&plan, *next, gain);
+    layouts.insert(*next, plan.layout);
+    Ok(text)
+}
+
+pub fn uniforms(id: i64, values: &[f32]) -> Result<Vec<u8>, String> {
+    let mut guard = LAYOUTS.lock().map_err(|_| "Layout lock")?;
+    guard
+        .as_mut()
+        .and_then(|(_, layouts)| layouts.get_mut(&id))
+        .ok_or("Unknown plan")?
+        .write(values)
+}
+
+/// Drop one plan, or every plan for a negative id.
+pub fn release(id: i64) {
+    if let Ok(mut guard) = LAYOUTS.lock()
+        && let Some((_, layouts)) = guard.as_mut()
+    {
+        if id < 0 {
+            layouts.clear();
+        } else {
+            layouts.remove(&id);
+        }
+    }
+}
+
+fn quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            // Modified UTF-8 and JSON both dislike raw control characters.
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
             }
-            let extra = if shadow {
-                format!("{light}\n{}\n", include_str!("../glsl/visibility.glsl"))
-            } else {
-                String::new()
-            };
-            format!(
-                "{name}\n{}\n{HEADER}{extra}{}",
-                (i - usize::from(shadow)) % 2,
-                sources[&name]
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\x1e"))
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn list<T>(items: impl IntoIterator<Item = T>, text: impl Fn(T) -> String) -> String {
+    let items: Vec<_> = items.into_iter().map(text).collect();
+    format!("[{}]", items.join(","))
+}
+
+fn pass(p: &Pass) -> String {
+    let numbers = |v: &[u8]| list(v, ToString::to_string);
+    format!(
+        r#"{{"name":{},"vertex":{},"fragment":{},"samplers":{},"targets":{},"mipmaps":{},"flips":{}}}"#,
+        quote(&p.name),
+        quote(&p.vertex),
+        quote(&p.fragment),
+        list(&p.samplers, |(name, binding)| format!(
+            r#"{{"name":{},"binding":{binding}}}"#,
+            quote(name)
+        )),
+        numbers(&p.targets),
+        numbers(&p.mipmaps),
+        numbers(&p.flips),
+    )
+}
+
+fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
+    let shadow = plan.shadow.as_ref().map_or("null".into(), |s| {
+        format!(
+            r#"{{"pass":{},"size":{},"distance":{}}}"#,
+            pass(&s.pass),
+            s.size,
+            s.distance
+        )
+    });
+    format!(
+        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
+        list(&plan.passes, pass),
+        list(&plan.buffers, |(index, b)| format!(
+            r#"{{"index":{index},"format":{},"clear":{}}}"#,
+            quote(&b.format),
+            b.clear
+        )),
+        list(&plan.textures, |(resource, prefix, path)| format!(
+            r#"{{"resource":{},"prefix":{},"path":{}}}"#,
+            quote(resource),
+            quote(prefix),
+            quote(path)
+        )),
+        plan.noise,
+        plan.sun_rotation,
+        list(&plan.notes, |n| quote(n)),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaderpack::Sources;
 
     #[test]
-    fn deferred_precedes_composite_and_reuses_targets() {
-        let files: Sources = [
-            "final",
-            "deferred",
-            "composite2",
-            "composite10",
-            "composite",
-            "deferred1",
-        ]
-        .into_iter()
-        .map(|stem| {
-            (
-                format!("{stem}.fsh"),
-                "void main(){gl_FragColor=texture2D(colortex0,texcoord);}".to_owned(),
-            )
-        })
-        .collect();
-        let plan =
-            schedule(crate::compatibility::programs(&files, &BTreeMap::new()).unwrap()).unwrap();
-        let draws: Vec<_> = plan
-            .split('\x1e')
-            .map(|record| {
-                let mut fields = record.lines();
-                (fields.next().unwrap(), fields.next().unwrap())
-            })
-            .collect();
-        assert_eq!(
-            draws,
-            [
-                ("deferred", "0"),
-                ("deferred1", "1"),
-                ("composite", "0"),
-                ("composite2", "1"),
-                ("composite10", "0"),
-                ("final", "1")
-            ]
-        );
-    }
-
-    #[test]
-    fn rejects_world_programs_and_empty_chains() {
-        for file in [
-            "gbuffers_water.fsh",
-            "world0/final.fsh",
-            "shadow.fsh",
-            "final.csh",
-            "readme.glsl",
-        ] {
-            let files =
-                Sources::from([(file.into(), "void main(){gl_FragColor=vec4(1.0);}".into())]);
-            assert!(crate::compatibility::programs(&files, &BTreeMap::new()).is_err());
+    fn builtins_share_the_pack_path() {
+        for name in ["Identity", "Depth", "Monochrome", "Sunlight"] {
+            let text = plan(name).unwrap();
+            assert_eq!(text.contains(r#""shadow":null"#), name != "Sunlight");
+            assert!(text.contains(r#""notes":[]"#), "{text}");
         }
+        assert!(plan("Missing").is_err());
+        assert!(uniforms(-1, &[]).is_err());
+        assert_eq!(quote("a\"\\\n\u{1}"), "\"a\\\"\\\\\\n\\u0001\"");
     }
 }
