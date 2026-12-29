@@ -41,6 +41,8 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("skyColor", "vec3"),
     ("cameraPosition", "vec3"),
     ("previousCameraPosition", "vec3"),
+    ("relativeEyePosition", "vec3"),
+    ("velocity", "float"),
     ("sunPosition", "vec3"),
     ("moonPosition", "vec3"),
     ("shadowLightPosition", "vec3"),
@@ -559,6 +561,27 @@ mod tests {
         assert_eq!(float(28), 0.5);
         assert_eq!(block[32], 1);
         assert!(layout.write(&[0.0]).is_err());
+    }
+
+    #[test]
+    fn camera_motion_is_available_to_shaders_and_expressions() {
+        let mut layout = Layout::with_custom(
+            [("uniform.float.motion", "relativeEyePosition.z + velocity")].into_iter(),
+            &mut Vec::new(),
+        );
+        assert_eq!(layout.declare("relativeEyePosition", "vec3").unwrap(), 0);
+        assert_eq!(layout.declare("velocity", "float").unwrap(), 12);
+        assert_eq!(layout.declare("motion", "float").unwrap(), 16);
+        assert!(layout.missing().next().is_none());
+        let block = layout
+            .write(&client(&[
+                ("relativeEyePosition", -4.0),
+                ("velocity", 0.25),
+            ]))
+            .unwrap();
+        assert_eq!(&block[8..12], &(-4.0_f32).to_le_bytes());
+        assert_eq!(&block[12..16], &0.25_f32.to_le_bytes());
+        assert_eq!(&block[16..20], &(-3.75_f32).to_le_bytes());
     }
 
     #[test]

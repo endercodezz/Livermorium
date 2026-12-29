@@ -13,6 +13,7 @@ import org.joml.Vector3f
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.sqrt
 
 /** Camera, sky and history values for one plan. Render thread only. */
 internal class FrameState(private val rotation: Float, private val shadowDistance: Float,
@@ -94,7 +95,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         val dx = pos.x - lastX
         val dy = pos.y - lastY
         val dz = pos.z - lastZ
-        val jump = fresh || dx * dx + dy * dy + dz * dz > 32.0 * 32.0
+        val distanceSquared = dx * dx + dy * dy + dz * dz
+        val jump = fresh || distanceSquared > 32.0 * 32.0
         if (jump) {
             lastModelView.set(modelView)
             lastProjection.set(projection)
@@ -172,6 +174,11 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         put("cameraPosition", pos.x.toFloat(), pos.y.toFloat(), pos.z.toFloat())
         if (jump) put("previousCameraPosition", pos.x.toFloat(), pos.y.toFloat(), pos.z.toFloat())
         else put("previousCameraPosition", lastX.toFloat(), lastY.toFloat(), lastZ.toFloat())
+        // Subtract in world coordinates before narrowing to floats, even near the world border.
+        val eyes = mc.cameraEntity?.getEyePosition(camera.cameraEntityPartialTicks) ?: pos
+        put("relativeEyePosition", (pos.x - eyes.x).toFloat(), (pos.y - eyes.y).toFloat(), (pos.z - eyes.z).toFloat())
+        // Packs use distance per frame and divide by frameTime themselves when needed.
+        put("velocity", if (jump) 0f else sqrt(distanceSquared).toFloat())
         put("sunPosition", view(direction(sky.sunAngle)))
         put("moonPosition", view(direction(sky.sunAngle + PI.toFloat())))
         put("shadowLightPosition", view(direction(lightAngle)))
