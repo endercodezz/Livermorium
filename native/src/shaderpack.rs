@@ -8,6 +8,11 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 pub(crate) type Sources = BTreeMap<String, String>;
 
+/// Bound untrusted text before it reaches a status line or log.
+pub(crate) fn clip(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(64).collect()
+}
+
 pub fn inspect(path: &str) -> Result<String> {
     let files = load(path)?;
     let mut reports = Vec::new();
@@ -43,6 +48,38 @@ pub(crate) fn load(path: &str) -> Result<Sources> {
         return Err("Archive exceeds 64 MiB".into());
     }
     read_pack(file)
+}
+
+/// Read one image named by a validated plan. Paths are relative to the shaders folder.
+pub(crate) fn asset(path: &str, name: &str) -> Result<Vec<u8>> {
+    let name = include_path("shaders.properties", name)?;
+    let file = File::open(Path::new(path)).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > 64 << 20 {
+        return Err("Archive exceeds 64 MiB".into());
+    }
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    if zip.len() > 4096 {
+        return Err("Too many entries".into());
+    }
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let matches = entry.name().is_ok_and(|n| {
+            n.split_once("shaders/")
+                .is_some_and(|(p, r)| (p.is_empty() || p.ends_with('/')) && r == name)
+        });
+        if matches {
+            let mut data = Vec::new();
+            entry
+                .take((16 << 20) + 1)
+                .read_to_end(&mut data)
+                .map_err(|e| e.to_string())?;
+            if data.len() > 16 << 20 {
+                return Err("Image exceeds 16 MiB".into());
+            }
+            return Ok(data);
+        }
+    }
+    Err(format!("Missing image {}", clip(&name)))
 }
 
 fn read_pack(reader: impl Read + Seek) -> Result<Sources> {
@@ -98,7 +135,7 @@ fn read_pack(reader: impl Read + Seek) -> Result<Sources> {
     Ok(files)
 }
 
-fn include_path(parent: &str, child: &str) -> Result<String> {
+pub(crate) fn include_path(parent: &str, child: &str) -> Result<String> {
     let mut parts: Vec<_> = parent.split('/').collect();
     parts.pop();
     if child.starts_with('/') {

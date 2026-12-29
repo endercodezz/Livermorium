@@ -1,13 +1,17 @@
-mod compatibility;
 mod core;
+mod glsl;
 mod passes;
+mod pipeline;
+mod preprocess;
 mod shaderpack;
+mod spirv;
+mod uniforms;
 mod vulkan;
 
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JLongArray, JObject, JString},
-    sys::{jboolean, jstring},
+    objects::{JByteArray, JFloatArray, JLongArray, JObject, JString},
+    sys::{jboolean, jbyteArray, jstring},
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -29,7 +33,75 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    2
+    3
+}
+
+/// Byte results have no room for a message, so failures raise a Java exception.
+fn bytes(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<Vec<u8>, String>) -> jbyteArray {
+    let result = match catch_unwind(AssertUnwindSafe(|| f(&mut env))) {
+        Ok(result) => result.and_then(|b| env.byte_array_from_slice(&b).map_err(|e| e.to_string())),
+        Err(_) => Err("Native panic".into()),
+    };
+    match result {
+        Ok(array) => array.into_raw(),
+        Err(reason) => {
+            if !env.exception_check().unwrap_or(true) {
+                let _ = env.throw_new("java/lang/IllegalStateException", reason);
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_uniforms(
+    env: JNIEnv,
+    _: JObject,
+    id: i64,
+    values: JFloatArray,
+) -> jbyteArray {
+    bytes(env, |env| {
+        let n = env.get_array_length(&values).map_err(|e| e.to_string())? as usize;
+        if n > 1024 {
+            return Err("Too many uniform values".into());
+        }
+        let mut batch = [0.0; 1024];
+        env.get_float_array_region(&values, 0, &mut batch[..n])
+            .map_err(|e| e.to_string())?;
+        passes::uniforms(id, &batch[..n])
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_asset(
+    env: JNIEnv,
+    _: JObject,
+    path: JString,
+    name: JString,
+) -> jbyteArray {
+    bytes(env, |env| {
+        let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
+        let name: String = env.get_string(&name).map_err(|e| e.to_string())?.into();
+        shaderpack::asset(&path, &name)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_validate(
+    env: JNIEnv,
+    _: JObject,
+    code: JByteArray,
+    bindings: i64,
+) -> jstring {
+    response(env, |env| {
+        let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
+        spirv::validate(&bytes, bindings as u64).map(|()| "valid".into())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_release(_: JNIEnv, _: JObject, id: i64) {
+    let _ = catch_unwind(|| passes::release(id));
 }
 
 #[unsafe(no_mangle)]
@@ -103,5 +175,6 @@ extern "system" fn Java_dev_livermorium_Native_stop(_: JNIEnv, _: JObject) {
     if let Ok(mut state) = STATS.lock() {
         *state = None;
     }
+    let _ = catch_unwind(|| passes::release(-1));
 }
 pub mod temporal;

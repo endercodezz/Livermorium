@@ -2,7 +2,7 @@
 
 ## Ownership and control flow
 
-Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 1. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. A separate accessor reads FrontendGpuDevice.backend. The accessor is version-sensitive, so support is restricted to the two tested game versions.
+Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 3. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
 
 RenderPearl owns presentation, command recording, synchronization, allocation and all long-lived GPU resources. DeviceInfo supplies backend, driver, capabilities and texture limits. The RT indicator reports the extension string exposed by the game. That alone cannot demonstrate that ray tracing features are enabled.
 
@@ -16,7 +16,33 @@ Frame timing is opt-in. Kotlin reuses a 60-element array. Rust keeps a rolling w
 
 The Rust reader accepts a single shaders root, including one nested in an archive folder. It rejects traversal, duplicate source names, multiple roots, cycles and excessive work. Limits include 64 MiB per archive, 4096 entries, 2 MiB per source, 16 MiB total source, 4 MiB expanded text, 32 levels and 4096 expansions. Only text input is analyzed. The properties reader counts distinct simple key=value assignments. The include resolver supports quoted relative and root paths. Root fragment programs and optional matching vertex files feed a candidate graph. Numeric suffixes determine pass order. Selected translucent variants follow deferred. Uniform counts are lexical and can include repeats. Ordering is an inspection aid.
 
-Missing features include dimension overrides, fallback rules, full Java properties syntax, conditional preprocessing, GLSL compatibility rewriting, sampler and uniform binding, target flipping, compute stages and pack settings. Disabled includes can produce false errors. The probe compiler never receives pack bytes.
+The limits above also apply to packs that are rendered. The inspection report never decides what runs.
+
+## Pack planning
+
+Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, prepare, deferred, composite and final programs. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites both stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
+
+Kotlin receives a JSON plan, compiles it with shaderc on worker threads and passes each module to `spirv.rs`. That gate allows a short list of capabilities, one entry point, descriptor set zero and the declared bindings. It forbids image writes, atomics and extensions. RenderPearl then validates and reflects the module. The gate does not bound loops.
+
+Each frame makes one JNI call. Kotlin passes one float array in schema order and Rust returns the std140 block, including custom uniforms. Uniforms that are not supplied read zero and are listed in the log.
+
+## World rendering
+
+All work uses the game's device, queue and encoder on the render thread. No device or swapchain is created.
+
+1. `LevelRenderer.render` starts. The chain builds one pipeline per frame until it is ready, so loading does not stall one long frame.
+2. The game draws opaque geometry and the sky. While an effect is active, classic transparency is held back and the main pass ends. Improved transparency already uses its own pass.
+3. The chain converts reversed-Z depth to the 0..1 depth packs expect, draws the shadow map, then runs prepare and deferred passes and writes the result back.
+4. The game draws translucent objects, clouds and weather in a new pass that loads the same targets.
+5. Before the hand and HUD, composite and final passes run on the finished world.
+
+With effects off, the game keeps its original single pass.
+
+The shadow map reads the game's own chunk buffers with indirect draws. It includes compiled sections outside the camera view. Sections the game has not compiled yet are missing. Entities, block entities, water and other translucent blocks do not cast shadows. This path needs multi-draw indirect terrain.
+
+Each color buffer has a front and a back image. A pass writes back images, then the listed buffers swap. Buffers that a pack does not clear keep their content between frames. Resize recreates all images. A dimension change or reload replaces the chain. A camera jump of more than 32 blocks clears history. Chunk buffers are borrowed for the current frame only. The chain owns everything else, and RenderPearl delays destruction until submitted frames finish.
+
+Known gaps are `gbuffers` programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes, more than four color attachments, a second shadow color buffer and separate translucent shadow depth.
 
 ## Renderer contracts for subsequent work
 

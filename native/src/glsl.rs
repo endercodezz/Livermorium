@@ -1,0 +1,710 @@
+//! Rewrite legacy pack GLSL to the Vulkan dialect. Resource declarations are replaced by
+//! generated ones, so a pack can only name resources this module chose to expose.
+use crate::preprocess::{identifier, tokenize};
+use crate::uniforms::Layout;
+use std::collections::{BTreeMap, HashMap};
+
+type Result<T> = std::result::Result<T, String>;
+
+const MAX_TOKENS: usize = 1 << 20;
+
+pub const UNIFORM_BINDING: u32 = 0;
+/// First binding for pack samplers. Binding 1 holds the terrain faces, see terrain.glsl.
+const SAMPLER_BINDING: u32 = 2;
+/// Across both stages of one program.
+const MAX_SAMPLERS: usize = 32;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Fullscreen,
+    Shadow,
+}
+
+#[derive(Debug)]
+pub struct Linked {
+    pub vertex: String,
+    pub fragment: String,
+    /// Sampler resource names in binding order, starting at SAMPLER_BINDING.
+    pub samplers: Vec<(String, u32)>,
+    pub outputs: usize,
+}
+
+const FULLSCREEN: &str = "
+vec4 lvVertex; vec4 lvTexCoord;
+const mat4 lvModelView = mat4(1.0);
+const mat4 lvProjection = mat4(2,0,0,0, 0,2,0,0, 0,0,1,0, -1,-1,0,1);
+const vec3 lvNormal = vec3(0.0, 0.0, 1.0);
+const vec4 lvColor = vec4(1.0);
+const vec4 lv_mc_Entity = vec4(-1.0);
+const vec4 lv_mc_midTexCoord = vec4(0.5, 0.5, 0.0, 1.0);
+const vec4 lv_at_midBlock = vec4(0.0);
+const vec4 lv_at_tangent = vec4(1.0, 0.0, 0.0, 1.0);
+void lvLoad() {
+    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    lvVertex = vec4(p, 0.0, 1.0);
+    lvTexCoord = vec4(p, 0.0, 1.0);
+}
+";
+
+const SHADOW: &str = concat!(
+    include_str!("../glsl/terrain.glsl"),
+    "
+vec4 lvVertex; vec4 lvTexCoord; vec3 lvNormal; vec4 lvColor;
+vec4 lv_mc_midTexCoord;
+#define lvModelView shadowModelView
+#define lvProjection shadowProjection
+const vec4 lv_mc_Entity = vec4(-1.0);
+const vec4 lv_at_midBlock = vec4(0.0);
+const vec4 lv_at_tangent = vec4(1.0, 0.0, 0.0, 1.0);
+void lvLoad() {
+    LvTerrain t = lvTerrain();
+    lvVertex = vec4(t.position, 1.0);
+    lvTexCoord = vec4(t.uv, 0.0, 1.0);
+    lvNormal = t.normal;
+    lvColor = t.color;
+    lv_mc_midTexCoord = vec4(t.center, 0.0, 1.0);
+}
+"
+);
+
+const LIBRARY: &str = "
+float lvShadowTexture(sampler2D s, vec3 p) {
+    vec4 lit = step(vec4(p.z), textureGather(s, p.xy));
+    vec2 f = fract(p.xy * vec2(textureSize(s, 0)) - 0.5);
+    return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
+}
+float lvShadowTexture(sampler2D s, vec4 p) { return lvShadowTexture(s, p.xyz); }
+float lvShadowTexture(sampler2D s, vec3 p, float bias) { return lvShadowTexture(s, p); }
+vec4 lvShadow2D(sampler2D s, vec3 p) { return vec4(lvShadowTexture(s, p)); }
+vec4 lvShadow2D(sampler2D s, vec3 p, float lod) { return vec4(lvShadowTexture(s, p)); }
+";
+
+const FOG: &str = "
+struct LvFog { vec4 color; float density; float start; float end; float scale; };
+#define lvFog LvFog(vec4(fogColor, 1.0), 0.0, fogStart, fogEnd, 1.0 / max(fogEnd - fogStart, 1e-4))
+";
+
+/// Map a sampler uniform to the resource bound by the client.
+fn resource(name: &str) -> String {
+    let alias = match name {
+        "gcolor" => "colortex0",
+        "gdepth" => "colortex1",
+        "gnormal" => "colortex2",
+        "composite" => "colortex3",
+        "gaux1" => "colortex4",
+        "gaux2" => "colortex5",
+        "gaux3" => "colortex6",
+        "gaux4" => "colortex7",
+        "gdepthtex" => "depthtex0",
+        // Hands are drawn after the pack, so the third depth image equals the second.
+        "depthtex2" => "depthtex1",
+        "shadow" | "watershadow" => "shadowtex0",
+        "shadowcolor" => "shadowcolor0",
+        "tex" | "texture" | "gtexture" => "atlas",
+        _ => name,
+    };
+    let known = matches!(
+        alias,
+        "depthtex0"
+            | "depthtex1"
+            | "shadowtex0"
+            | "shadowtex1"
+            | "shadowcolor0"
+            | "noisetex"
+            | "atlas"
+    ) || color_index(alias).is_some();
+    if known { alias } else { "missing" }.into()
+}
+
+pub fn color_index(name: &str) -> Option<u8> {
+    name.strip_prefix("colortex")?
+        .parse()
+        .ok()
+        .filter(|n| *n < 32)
+}
+
+/// Rename identifiers that legacy GLSL allowed and GLSL 4.50 reserves or removed.
+fn legacy(token: &str) -> Option<&'static str> {
+    Some(match token {
+        "texture2D" | "texture3D" => "texture",
+        "texture2DLod" | "texture2DLodEXT" => "textureLod",
+        "texture2DGrad" | "texture2DGradARB" => "textureGrad",
+        "texture2DProj" => "textureProj",
+        "texelFetch2D" => "texelFetch",
+        "shadow2D" | "shadow2DLod" => "lvShadow2D",
+        "ftransform" => "lvTransform",
+        "gl_Vertex" => "lvVertex",
+        "gl_MultiTexCoord0" => "lvTexCoord",
+        "gl_MultiTexCoord1" | "gl_MultiTexCoord2" => "lvLightCoord",
+        "gl_Normal" => "lvNormal",
+        "gl_Color" => "lvColor",
+        "gl_ModelViewMatrix" => "lvModelView",
+        "gl_ProjectionMatrix" => "lvProjection",
+        "gl_ModelViewProjectionMatrix" => "(lvProjection*lvModelView)",
+        "gl_NormalMatrix" => "mat3(lvModelView)",
+        "gl_TextureMatrix" => "lvTextureMatrix",
+        "gl_FragColor" => "lvOut0",
+        "gl_Fog" => "lvFog",
+        "gl_VertexID" => "gl_VertexIndex",
+        "gl_InstanceID" => "gl_InstanceIndex",
+        "sample" => "lv_sample",
+        "sampler" => "lv_sampler",
+        "buffer" => "lv_buffer",
+        "shared" => "lv_shared",
+        "patch" => "lv_patch",
+        "resource" => "lv_resource",
+        _ => return None,
+    })
+}
+
+struct Varying {
+    qualifiers: String,
+    kind: String,
+    array: String,
+    slots: usize,
+}
+
+#[derive(Default)]
+struct Stage {
+    body: String,
+    uniforms: Vec<(String, String)>,
+    samplers: Vec<(String, String)>,
+    varyings: BTreeMap<String, Varying>,
+    /// Name, type and explicit location.
+    outputs: Vec<(String, String, Option<usize>)>,
+    fragments: usize,
+}
+
+struct Statement<'a> {
+    tokens: &'a [String],
+    function: bool,
+}
+
+/// Split translated code into global declarations and function definitions.
+fn statements(tokens: &[String]) -> Result<Vec<Statement<'_>>> {
+    let mut list = Vec::new();
+    let (mut start, mut parens, mut braces) = (0, 0i32, 0i32);
+    let mut function = false;
+    for (index, token) in tokens.iter().enumerate() {
+        match token.as_str() {
+            "(" | "[" => parens += 1,
+            ")" | "]" => parens -= 1,
+            "{" => {
+                if braces == 0 {
+                    function = index > start && tokens[index - 1] == ")";
+                }
+                braces += 1;
+            }
+            "}" => braces -= 1,
+            _ => (),
+        }
+        if parens < 0 || braces < 0 {
+            return Err("Unbalanced shader source".into());
+        }
+        let done = parens == 0
+            && braces == 0
+            && (token == ";" || (token == "}" && function && index > start));
+        if done {
+            if index > start {
+                list.push(Statement {
+                    tokens: &tokens[start..=index],
+                    function,
+                });
+            }
+            start = index + 1;
+            function = false;
+        }
+    }
+    if start != tokens.len() {
+        return Err("Incomplete shader source".into());
+    }
+    Ok(list)
+}
+
+/// Split "a, b[2] = {..}, c" at top-level commas into name, array suffix and initializer.
+fn declarators(tokens: &[String]) -> Result<Vec<(String, String, Option<String>)>> {
+    let mut result = Vec::new();
+    let mut depth = 0;
+    for part in tokens.split(|t| {
+        match t.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            _ => (),
+        }
+        depth == 0 && t == ","
+    }) {
+        let name = part.first().filter(|n| identifier(n));
+        let name = name.ok_or("Invalid declaration")?.clone();
+        let equals = part.iter().position(|t| t == "=").unwrap_or(part.len());
+        let initializer = part.get(equals + 1..).map(|t| t.join(" "));
+        result.push((name, part[1..equals].join(" "), initializer));
+    }
+    Ok(result)
+}
+
+fn slots(kind: &str, array: &str) -> Result<usize> {
+    let base = match kind {
+        "mat2" => 2,
+        "mat3" => 3,
+        "mat4" => 4,
+        "float" | "int" | "uint" | "vec2" | "vec3" | "vec4" | "ivec2" | "ivec3" | "ivec4"
+        | "uvec2" | "uvec3" | "uvec4" => 1,
+        _ => return Err(format!("Unsupported varying type {kind}")),
+    };
+    if array.is_empty() {
+        return Ok(base);
+    }
+    let count: usize = array
+        .trim_matches(['[', ']', ' '])
+        .parse()
+        .ok()
+        .filter(|n| (1..=16).contains(n))
+        .ok_or("Unsupported varying array")?;
+    Ok(base * count)
+}
+
+fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
+    let raw: Vec<String> = tokenize(source).into_iter().filter(|t| t != " ").collect();
+    *budget = budget.checked_sub(raw.len()).ok_or("Shader too large")?;
+    if raw.iter().any(|t| {
+        !t.is_ascii()
+            || t.strip_prefix("lv")
+                .is_some_and(|r| r.starts_with(|c: char| c == '_' || c.is_ascii_uppercase()))
+            || matches!(t.as_str(), "#" | "\\" | "\"" | "'" | "@" | "$" | "`")
+    }) {
+        return Err("Invalid or reserved shader token".into());
+    }
+    let mut stage = Stage::default();
+    // Shadow samplers become plain depth textures with an explicit comparison.
+    let mut comparison: Vec<&str> = raw
+        .windows(2)
+        .filter(|w| w[0] == "sampler2DShadow")
+        .map(|w| w[1].as_str())
+        .collect();
+    for group in raw.split(|t| t == ";") {
+        if let Some(at) = group.iter().position(|t| t == "sampler2DShadow")
+            && group.iter().any(|t| t == "uniform")
+        {
+            comparison.extend(group[at + 1..].iter().map(String::as_str));
+        }
+    }
+    let mut tokens = Vec::with_capacity(raw.len());
+    let mut index = 0;
+    while index < raw.len() {
+        let token = raw[index].as_str();
+        let call = raw.get(index + 1).is_some_and(|t| t == "(");
+        let compared = call
+            && raw
+                .get(index + 2)
+                .is_some_and(|t| comparison.contains(&t.as_str()));
+        if token == "gl_FragData" {
+            let slot: usize = raw
+                .get(index + 2)
+                .and_then(|t| t.parse().ok())
+                .filter(|n| *n < 8 && raw[index + 1] == "[")
+                .ok_or("Unsupported gl_FragData index")?;
+            stage.fragments = stage.fragments.max(slot + 1);
+            tokens.push(format!("lvOut{slot}"));
+            index += 4;
+            continue;
+        }
+        let member = index > 0 && raw[index - 1] == ".";
+        tokens.push(match token {
+            "sampler2DShadow" => "sampler2D".into(),
+            "texture" | "texture2D" | "textureLod" if compared => "lvShadowTexture".into(),
+            "texture" if !call => "gtexture".into(),
+            _ if member => token.into(),
+            _ => legacy(token).unwrap_or(token).into(),
+        });
+        if token == "gl_FragColor" {
+            stage.fragments = stage.fragments.max(1);
+        }
+        index += 1;
+    }
+    let mut unsupported: Vec<(String, String)> = Vec::new();
+    for statement in statements(&tokens)? {
+        let mut words = statement.tokens;
+        if statement.function {
+            if words.len() > 2 && words[0] == "void" && words[1] == "main" {
+                stage.body.push_str("void lvMain ");
+                words = &words[2..];
+            }
+            emit(&mut stage.body, words);
+            continue;
+        }
+        let mut location = None;
+        let mut qualifiers = Vec::new();
+        let mut storage = None;
+        while let Some(word) = words.first() {
+            match word.as_str() {
+                "layout" => {
+                    let end = words
+                        .iter()
+                        .position(|t| t == ")")
+                        .ok_or("Invalid layout")?;
+                    location = words[..end]
+                        .windows(3)
+                        .find(|w| w[0] == "location")
+                        .and_then(|w| w[2].parse().ok());
+                    words = &words[end + 1..];
+                    continue;
+                }
+                "flat" | "smooth" | "noperspective" | "centroid" | "invariant" => {
+                    qualifiers.push(word.as_str());
+                }
+                "highp" | "mediump" | "lowp" => (),
+                "uniform" | "in" | "out" | "varying" | "attribute" => {
+                    storage = Some(word.as_str());
+                }
+                "readonly" | "writeonly" | "coherent" | "restrict" | "volatile" | "lv_buffer"
+                | "lv_shared" => {
+                    return Err("Storage resources are unsupported".into());
+                }
+                "precision" => {
+                    storage = Some("precision");
+                    break;
+                }
+                _ => break,
+            }
+            words = &words[1..];
+        }
+        let Some(storage) = storage else {
+            emit(&mut stage.body, statement.tokens);
+            continue;
+        };
+        if storage == "precision" || words.first().is_none_or(|t| t == ";") {
+            continue;
+        }
+        let kind = words[0].as_str();
+        if words.iter().any(|t| t == "{") && !words.iter().any(|t| t == "=") {
+            return Err("Interface blocks are unsupported".into());
+        }
+        for (name, array, initializer) in declarators(&words[1..words.len() - 1])? {
+            match storage {
+                "uniform" if kind == "sampler2D" => {
+                    if !array.is_empty() {
+                        unsupported.push((name, "sampler array".into()));
+                        continue;
+                    }
+                    stage.samplers.push((name.clone(), resource(&name)));
+                }
+                "uniform" if kind.contains("sampler") || kind.contains("image") => {
+                    unsupported.push((name, kind.into()));
+                }
+                // An initializer is only a default for values the client does not supply.
+                "uniform" if initializer.is_some() => {
+                    emit(
+                        &mut stage.body,
+                        &[
+                            kind.into(),
+                            name,
+                            "=".into(),
+                            initializer.unwrap(),
+                            ";".into(),
+                        ],
+                    );
+                }
+                "uniform" => {
+                    if !array.is_empty() {
+                        unsupported.push((name, "uniform array".into()));
+                        continue;
+                    }
+                    stage.uniforms.push((name, kind.into()));
+                }
+                "attribute" | "in" if vertex => {
+                    let known = matches!(
+                        name.as_str(),
+                        "mc_Entity" | "mc_midTexCoord" | "at_midBlock" | "at_tangent"
+                    );
+                    if !known {
+                        return Err(format!("Unsupported vertex input {name}"));
+                    }
+                    stage
+                        .body
+                        .push_str(&format!("{kind} {name} = {kind}(lv_{name});\n"));
+                    // Assigned again once the vertex has been decoded.
+                    stage.outputs.push((name, kind.into(), None));
+                }
+                "out" if !vertex => stage.outputs.push((name, kind.into(), location)),
+                "varying" | "in" | "out" => {
+                    let count = slots(kind, &array)?;
+                    stage.varyings.insert(
+                        name,
+                        Varying {
+                            qualifiers: qualifiers.join(" "),
+                            kind: kind.into(),
+                            array,
+                            slots: count,
+                        },
+                    );
+                }
+                _ => return Err("Unsupported declaration".into()),
+            }
+        }
+    }
+    if !stage.body.contains("void lvMain ") {
+        return Err("Expected void main".into());
+    }
+    // Shared includes declare far more than a program reads. Keep what the code mentions.
+    let mut mentions: HashMap<&str, usize> = HashMap::new();
+    for token in &tokens {
+        *mentions.entry(token).or_default() += 1;
+    }
+    let mut declared: HashMap<String, usize> = HashMap::new();
+    for name in (stage
+        .samplers
+        .iter()
+        .chain(&stage.uniforms)
+        .chain(&unsupported))
+    .map(|(n, _)| n)
+    {
+        *declared.entry(name.clone()).or_default() += 1;
+    }
+    let used = |name: &String| mentions.get(name.as_str()) > declared.get(name);
+    if let Some((name, kind)) = unsupported.iter().find(|(n, _)| used(n)) {
+        return Err(format!("Unsupported resource {kind} {name}"));
+    }
+    stage.samplers.retain(|(n, _)| used(n));
+    stage.uniforms.retain(|(n, _)| used(n));
+    if tokens.iter().any(|t| t == "lvFog") {
+        for (name, kind) in [
+            ("fogColor", "vec3"),
+            ("fogStart", "float"),
+            ("fogEnd", "float"),
+        ] {
+            stage.uniforms.push((name.into(), kind.into()));
+        }
+        stage.body.insert_str(0, FOG);
+    }
+    Ok(stage)
+}
+
+fn emit(out: &mut String, tokens: &[String]) {
+    for token in tokens {
+        out.push_str(token);
+        out.push(match token.as_str() {
+            ";" | "{" | "}" => '\n',
+            _ => ' ',
+        });
+    }
+}
+
+pub const DEFAULT_VERTEX: &str = "varying vec2 texcoord; varying vec2 texCoord; void main(){ gl_Position = ftransform(); texcoord = gl_MultiTexCoord0.xy; texCoord = texcoord; }";
+
+pub fn link(vertex: &str, fragment: &str, kind: Kind, layout: &mut Layout) -> Result<Linked> {
+    let mut budget = MAX_TOKENS;
+    let vs = parse(vertex, true, &mut budget).map_err(|e| format!("vertex: {e}"))?;
+    let mut fs = parse(fragment, false, &mut budget).map_err(|e| format!("fragment: {e}"))?;
+
+    let mut samplers: Vec<(String, u32)> = Vec::new();
+    let mut declare = |stage: &Stage, shadow: bool| -> Result<String> {
+        let mut text = String::new();
+        // Members keep their pack names in global scope, so parameters and locals may shadow them.
+        let mut members: BTreeMap<usize, String> = BTreeMap::new();
+        let light = ["shadowModelView", "shadowProjection"].map(|n| (n.to_owned(), "mat4".into()));
+        let light = if shadow { &light[..] } else { &[] };
+        for (name, kind) in light.iter().chain(&stage.uniforms) {
+            let offset = layout.declare(name, kind)?;
+            members.insert(offset, format!("{kind} {name}"));
+        }
+        let mut aliases = String::new();
+        // std140 members must be declared in offset order.
+        if !members.is_empty() {
+            text.push_str(&format!(
+                "layout(std140, set=0, binding={UNIFORM_BINDING}) uniform LvUniforms {{\n"
+            ));
+            for (offset, member) in &members {
+                text.push_str(&format!("layout(offset={offset}) {member};\n"));
+            }
+            text.push_str("};\n");
+        }
+        let mut names = Vec::new();
+        for (name, source) in &stage.samplers {
+            if names.contains(name) {
+                continue;
+            }
+            names.push(name.clone());
+            let binding = match samplers.iter().find(|(s, _)| s == source) {
+                Some((_, binding)) => *binding,
+                None => {
+                    let binding = SAMPLER_BINDING + samplers.len() as u32;
+                    if samplers.len() == MAX_SAMPLERS {
+                        return Err("Too many samplers".into());
+                    }
+                    samplers.push((source.clone(), binding));
+                    binding
+                }
+            };
+            // Two names can refer to one image. Declare it once per stage.
+            let first = stage
+                .samplers
+                .iter()
+                .find(|(_, s)| s == source)
+                .map(|(n, _)| n)
+                .unwrap();
+            if first == name {
+                text.push_str(&format!(
+                    "layout(set=0, binding={binding}) uniform sampler2D {name};\n"
+                ));
+            } else {
+                aliases.push_str(&format!("#define {name} {first}\n"));
+            }
+        }
+        Ok(text + &aliases)
+    };
+    let vertex_resources = declare(&vs, kind == Kind::Shadow)?;
+    let fragment_resources = declare(&fs, false)?;
+
+    // The fragment stage decides interpolation. Unread vertex outputs become globals.
+    let (mut outs, mut ins) = (String::new(), String::new());
+    let mut location = 0;
+    for (name, varying) in &vs.varyings {
+        let Varying {
+            kind, array, slots, ..
+        } = varying;
+        let Some(read) = fs.varyings.get(name) else {
+            outs.push_str(&format!("{kind} {name} {array};\n"));
+            continue;
+        };
+        if read.kind != *kind || read.array != *array {
+            return Err(format!("Mismatched varying {name}"));
+        }
+        let mut qualifiers = read.qualifiers.clone();
+        if qualifiers.is_empty() {
+            qualifiers = varying.qualifiers.clone();
+        }
+        if !kind.contains("vec") && !kind.contains("mat") && kind != "float"
+            || kind.starts_with(['i', 'u'])
+        {
+            qualifiers = "flat".into();
+        }
+        outs.push_str(&format!(
+            "layout(location={location}) {qualifiers} out {kind} {name} {array};\n"
+        ));
+        ins.push_str(&format!(
+            "layout(location={location}) {qualifiers} in {kind} {name} {array};\n"
+        ));
+        location += slots;
+    }
+    if location > 16 {
+        return Err("Too many varyings".into());
+    }
+    if let Some(name) = fs.varyings.keys().find(|n| !vs.varyings.contains_key(*n)) {
+        return Err(format!("Varying {name} is not written"));
+    }
+
+    let mut results = String::new();
+    let mut outputs = fs.fragments;
+    for slot in 0..fs.fragments {
+        results.push_str(&format!("layout(location={slot}) out vec4 lvOut{slot};\n"));
+    }
+    if !fs.outputs.is_empty() {
+        if fs.fragments != 0 {
+            return Err("Mixed fragment output styles".into());
+        }
+        for (index, (name, kind, location)) in fs.outputs.drain(..).enumerate() {
+            let slot = location.unwrap_or(index);
+            outputs = outputs.max(slot + 1);
+            results.push_str(&format!("layout(location={slot}) out {kind} {name};\n"));
+        }
+    }
+    if outputs == 0 {
+        return Err("No fragment outputs".into());
+    }
+
+    let assign: String = vs
+        .outputs
+        .iter()
+        .map(|(name, kind, _)| format!("{name} = {kind}(lv_{name}); "))
+        .collect();
+    let input = if kind == Kind::Shadow {
+        SHADOW
+    } else {
+        FULLSCREEN
+    };
+    let vertex = format!(
+        "#version 450\n{vertex_resources}{outs}{input}{LIBRARY}
+const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));
+const vec4 lvLightCoord = vec4(0.0, 240.0, 0.0, 1.0);
+vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
+{}
+void main() {{
+    lvLoad();
+    {assign}
+    lvMain();
+    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+}}
+",
+        vs.body
+    );
+    // Shadow casters keep the fixed-function alpha test packs rely on.
+    let test = match (kind, fs.fragments) {
+        (Kind::Shadow, 1..) => "if (lvOut0.a <= 0.1) discard;",
+        _ => "",
+    };
+    let fragment = format!(
+        "#version 450\n{fragment_resources}{ins}{results}{LIBRARY}{}
+void main() {{ lvMain(); {test} }}
+",
+        fs.body
+    );
+    Ok(Linked {
+        vertex,
+        fragment,
+        samplers,
+        outputs,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_legacy_stages() {
+        let mut layout = Layout::default();
+        let linked = link(
+            "varying vec2 uv, unused; uniform mat4 gbufferModelView; attribute vec4 mc_Entity; void main(){ gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }",
+            "varying vec2 uv; uniform sampler2D gcolor, colortex0; uniform sampler2DShadow shadowtex0; uniform float viewWidth, sky; float pw = 1.0 / viewWidth;
+             void main(){ gl_FragData[0] = sky * texture2D(gcolor, uv) * texture2D(colortex0, uv) * shadow2D(shadowtex0, vec3(uv, 1.0)).x; gl_FragData[1] = vec4(texture(shadowtex0, vec3(uv, pw))); }",
+            Kind::Fullscreen,
+            &mut layout,
+        )
+        .unwrap();
+        assert_eq!(linked.outputs, 2);
+        assert_eq!(
+            linked.samplers,
+            [("colortex0".into(), 2), ("shadowtex0".into(), 3)]
+        );
+        assert!(linked.fragment.contains("#define colortex0 gcolor"));
+        assert!(linked.fragment.contains("lvShadow2D ( shadowtex0"));
+        assert!(linked.fragment.contains("lvShadowTexture ( shadowtex0"));
+        assert!(linked.vertex.contains("layout(location=0)  out vec2 uv"));
+        assert!(linked.vertex.contains("\nvec2 unused ;"));
+        assert_eq!(layout.missing().collect::<Vec<_>>(), ["sky"]);
+    }
+
+    #[test]
+    fn rejects_unsupported_resources() {
+        for source in [
+            "layout(rgba8) uniform image2D x; void main(){ gl_FragColor = imageLoad(x, ivec2(0)); }",
+            "uniform sampler3D x; void main(){ gl_FragColor = texture3D(x, vec3(0.0)); }",
+            "buffer B { float x; }; void main(){ gl_FragColor = vec4(0.0); }",
+            "varying vec2 missing; void main(){ gl_FragColor = vec4(0.0); }",
+            "void main(){ lvOut0 = vec4(0.0); }",
+            "void main(){ }",
+            "void main(){ gl_FragColor = vec4(0.0);",
+        ] {
+            assert!(
+                link(
+                    DEFAULT_VERTEX,
+                    source,
+                    Kind::Fullscreen,
+                    &mut Layout::default()
+                )
+                .is_err(),
+                "{source}"
+            );
+        }
+    }
+}

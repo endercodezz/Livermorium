@@ -29,7 +29,9 @@ internal fun compileShader(name: String, stage: Int, source: String): ByteArray 
         check(spv != 0L)
         try {
             check(shaderc_result_get_compilation_status(spv) == shaderc_compilation_status_success) {
-                shaderc_result_get_error_message(spv).orEmpty()
+                val message = shaderc_result_get_error_message(spv).orEmpty()
+                val line = Regex(":(\\d+): error").find(message)?.groupValues?.get(1)?.toInt()
+                message.trim() + line?.let { " near: " + source.lines().getOrNull(it - 1)?.trim()?.take(160) }.orEmpty()
             }
             val buffer = checkNotNull(shaderc_result_get_bytes(spv))
             val bytes = ByteArray(buffer.remaining())

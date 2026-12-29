@@ -8,22 +8,24 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 - [x] Run identity, depth and monochrome passes before the HUD on the existing Vulkan device. Measure CPU frame intervals and effect GPU timestamps separately.
 - [x] Check synthetic RGBA readback, target resize and resource recreation on Windows.
-- [ ] Compare full frames against vanilla in water, translucent geometry and HUD scenes. Verify minimize, fullscreen, repeated reload and shutdown under Vulkan validation on Windows and Linux.
+- [x] Compare full frames against vanilla with water, stained glass and the HUD. Exercise resize, minimize, fullscreen, repeated reload and shutdown on Windows.
+- [ ] Repeat these checks under Vulkan validation layers and on Linux.
 
 ## 0.1.0-alpha.3 — Fullscreen ZIP packs
 
 - [x] Load a restricted GLSL subset with literal includes, numeric defines, simple conditionals, color/depth sampling and alternating render targets. Verify the Amber composite and final passes on the GPU.
-- [ ] Support general GLSL preprocessing, custom vertex programs, complete properties syntax, profiles, dimension selection, fallback rules, custom textures, multiple outputs, buffer flips and SPIR-V reflection.
+- [x] Support general GLSL preprocessing, custom vertex programs, profiles, dimension selection, fallback rules, custom PNG textures, multiple outputs, buffer flips and a SPIR-V gate before RenderPearl's reflection.
+- [ ] Complete the properties syntax: custom buffer sizes, blend and alpha overrides, raw textures and option screens.
 
 ## 0.2.0 — In development, unreleased
 
-The build version identifies the current development target. The README and architecture notes still describe the first alpha.
-
-- [x] Add numeric pack options and a Sunlight effect. The shadow map uses visible depth samples. Lighting runs after world composition.
-- [x] Exercise identity, sunlight, reload and fallback in a temporary Minecraft 26.4.1 world on Windows.
-- [ ] Render off-screen shadow casters from world geometry. Implement pack-defined shadow and geometry passes, true deferred lighting before translucency and temporal buffer ownership.
-- [ ] Complete end-to-end pack rendering. Complementary Reimagined and Unbound r5.10.1, BSL 10.1.10 and Photon 1.4 were inspected only. Dimension-specific and compute programs remain unsupported. Solas, Bliss and Rethinking Voxels remain untested. No third-party pack is verified.
-- [ ] Verify saved settings and controls manually, repeat world tests on 26.4, and test Linux, AMD, Intel and non-Vulkan fallback. Update installation, architecture and validation documentation before release.
+- [x] Add pack options and a Sunlight effect.
+- [x] Render shadow casters from world geometry, including sections outside the view. Run pack-defined shadow programs. Light opaque geometry before translucent objects. Own temporal buffers and reset them on camera jumps.
+- [x] Run the fullscreen and shadow programs of BSL 10.1.10 and Complementary Reimagined and Unbound r5.10.1 in a world.
+- [x] Exercise effects, reload, dimension changes and fallback on Windows with 26.4 and 26.4.1.
+- [ ] Run pack `gbuffers` programs for terrain, water, entities and sky. Without them packs cannot show their own materials or shadows.
+- [ ] Cast shadows from entities and translucent blocks. Support compute programs and 3D textures, which Photon 1.4 needs. Solas, Bliss and Rethinking Voxels remain untested.
+- [ ] Compare pack output with a reference renderer. Verify saved settings and controls manually. Test Linux, AMD, Intel and non-Vulkan fallback.
 
 ## Performance and hardware
 
