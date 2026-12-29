@@ -147,7 +147,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         { "Livermorium blocks" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, source.blockIds.size * 4L))
     private val black = own(Image(device, "lv-missing", GpuFormat.RGBA8_UNORM, 1, 1))
     private val white = own(Image(device, "lv-lit", GpuFormat.RGBA8_UNORM, 1, 1))
-    private val shadowColor = plan.shadow?.let { own(Image(device, "lv-shadow-color", GpuFormat.RGBA8_UNORM, it.size, it.size)) }
+    private val shadowColors = plan.shadow?.let { shadow -> shadow.pass.targets.associateWith {
+        own(Image(device, "lv-shadow-color$it", GpuFormat.RGBA8_UNORM, shadow.size, shadow.size)) } }.orEmpty()
     private val shadowDepth = plan.shadow?.let { own(Image(device, "lv-shadow-depth", GpuFormat.D32_FLOAT, it.size, it.size)) }
     private val custom = ArrayList<Pair<TexturePlan, Image>>()
     private val noise: Image
@@ -239,7 +240,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     private fun layout(stage: Stage): RenderPassLayout {
         val name = "Livermorium " + stage.plan.name
-        if (stage === source.shadow) return RenderPassLayout.simple(name, GpuFormat.RGBA8_UNORM, 1, GpuFormat.D32_FLOAT)
+        if (stage === source.shadow) return RenderPassLayout.simple(name, GpuFormat.RGBA8_UNORM,
+            stage.plan.targets.size, GpuFormat.D32_FLOAT)
         val targets = stage.plan.targets.map { formats.getValue(it) }
         if (stage.camera) return RenderPassLayout.simple(name, targets[0], *targets.drop(1).toTypedArray(), GpuFormat.D32_FLOAT)
         if (targets.isEmpty()) return RenderPassLayout.simple(name, format, 1)
@@ -383,7 +385,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 name == "depthtex0" -> pass.setUniform(name, depths[phase].view, nearest)
                 name == "depthtex1" -> pass.setUniform(name, depths[0].view, nearest)
                 name.startsWith("shadowtex") -> pass.setUniform(name, (shadowDepth ?: white).view, nearest)
-                name == "shadowcolor0" -> pass.setUniform(name, (shadowColor ?: white).view, linear)
+                name.startsWith("shadowcolor") ->
+                    pass.setUniform(name, (shadowColors[name.drop(11).toInt()] ?: white).view, linear)
                 name == "noisetex" -> pass.setUniform(name, noise.view, repeat)
                 name == "atlas" -> pass.setUniform(name, Minecraft.getInstance().textureManager
                     .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), if (stage.camera) terrainSampler else nearest)
@@ -411,7 +414,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             state.block, state.offset) else null
         casters = terrain?.count ?: 0
         val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
-        descriptor.withAttachment(shadowColor!!.view, Vector4f(1f))
+        stage.plan.targets.forEach { descriptor.withAttachment(shadowColors.getValue(it).view, Vector4f(1f)) }
         descriptor.withAttachment(shadowDepth!!.view, 1f)
         device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
             if (terrain == null) return@use

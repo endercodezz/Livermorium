@@ -142,6 +142,7 @@ fn resource(name: &str) -> String {
             | "shadowtex0"
             | "shadowtex1"
             | "shadowcolor0"
+            | "shadowcolor1"
             | "noisetex"
             | "atlas"
             | "lightmap"

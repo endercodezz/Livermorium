@@ -467,7 +467,17 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         };
         let linked = glsl::link(&code, &fragment.code, kind, shape, layout)?;
         let mut targets = Vec::new();
-        if stem != "final" && kind != Kind::Shadow {
+        if kind == Kind::Shadow {
+            // Shadow maps have two color images. Outputs meant for others are dropped.
+            targets = fragment.targets.unwrap_or_else(|| vec![0, 1]);
+            targets.truncate(linked.outputs);
+            let known = targets.iter().take_while(|t| **t < 2).count();
+            targets.truncate(known);
+            targets.dedup();
+            if targets.is_empty() {
+                targets.push(0);
+            }
+        } else if stem != "final" {
             targets = fragment.targets.unwrap_or_else(|| (0..8).collect());
             targets.truncate(linked.outputs);
             let unique: BTreeSet<_> = targets.iter().collect();
@@ -766,6 +776,7 @@ mod tests {
         assert!(!plan.buffers[&4].clear);
         let shadow = plan.shadow.unwrap();
         assert_eq!((shadow.size, shadow.distance), (2048, 160.0));
+        assert_eq!(shadow.pass.targets, [0]);
     }
 
     #[test]
