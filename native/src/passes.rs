@@ -135,7 +135,7 @@ fn list<T>(items: impl IntoIterator<Item = T>, text: impl Fn(T) -> String) -> St
 fn pass(p: &Pass) -> String {
     let numbers = |v: &[u8]| list(v, ToString::to_string);
     format!(
-        r#"{{"name":{},"vertex":{},"fragment":{},"samplers":{},"targets":{},"mipmaps":{},"flips":{}}}"#,
+        r#"{{"name":{},"vertex":{},"fragment":{},"samplers":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
         quote(&p.name),
         quote(&p.vertex),
         quote(&p.fragment),
@@ -146,6 +146,7 @@ fn pass(p: &Pass) -> String {
         numbers(&p.targets),
         numbers(&p.mipmaps),
         numbers(&p.flips),
+        list(&p.blend, |b| quote(b)),
     )
 }
 
@@ -158,8 +159,17 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
             s.distance
         )
     });
+    let optional = |p: &Option<Pass>| p.as_ref().map_or("null".into(), pass);
     format!(
-        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
+        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"blocks":{},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
+        optional(&plan.terrain),
+        optional(&plan.water),
+        list(&plan.blocks, |b| format!(
+            r#"{{"id":{},"name":{},"states":{}}}"#,
+            b.id,
+            quote(&b.name),
+            list(&b.states, |(k, v)| quote(&format!("{k}={v}")))
+        )),
         list(&plan.passes, pass),
         list(&plan.buffers, |(index, b)| format!(
             r#"{{"index":{index},"format":{},"clear":{}}}"#,

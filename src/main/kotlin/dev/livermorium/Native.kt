@@ -22,7 +22,7 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 3)
+        check(abi() == 4)
     }
 
     external fun abi(): Int

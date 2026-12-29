@@ -9,8 +9,8 @@ type Result<T> = std::result::Result<T, String>;
 const MAX_TOKENS: usize = 1 << 20;
 
 pub const UNIFORM_BINDING: u32 = 0;
-/// First binding for pack samplers. Binding 1 holds the terrain faces, see terrain.glsl.
-const SAMPLER_BINDING: u32 = 2;
+/// First binding for pack samplers. Bindings 1 and 2 hold terrain data, see terrain.glsl.
+const SAMPLER_BINDING: u32 = 3;
 /// Across both stages of one program.
 const MAX_SAMPLERS: usize = 32;
 
@@ -18,6 +18,30 @@ const MAX_SAMPLERS: usize = 32;
 pub enum Kind {
     Fullscreen,
     Shadow,
+    /// Opaque or translucent terrain drawn from the camera.
+    Terrain,
+    Water,
+}
+
+/// How terrain vertices and the fixed-function alpha test behave.
+#[derive(Clone, Copy)]
+pub struct Geometry {
+    /// Keep the game's fixed brightness per face direction.
+    pub keep_shade: bool,
+    /// Pass ambient occlusion in the vertex color's alpha.
+    pub separate_ao: bool,
+    /// Discard fragments whose first output has at most this alpha. Negative disables the test.
+    pub alpha_test: f32,
+}
+
+impl Default for Geometry {
+    fn default() -> Self {
+        Self {
+            keep_shade: false,
+            separate_ao: false,
+            alpha_test: 0.1,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -46,26 +70,34 @@ void lvLoad() {
 }
 ";
 
-const SHADOW: &str = concat!(
+const TERRAIN: &str = concat!(
     include_str!("../glsl/terrain.glsl"),
     "
-vec4 lvVertex; vec4 lvTexCoord; vec3 lvNormal; vec4 lvColor;
-vec4 lv_mc_midTexCoord;
-#define lvModelView shadowModelView
-#define lvProjection shadowProjection
-const vec4 lv_mc_Entity = vec4(-1.0);
-const vec4 lv_at_midBlock = vec4(0.0);
-const vec4 lv_at_tangent = vec4(1.0, 0.0, 0.0, 1.0);
+vec4 lvVertex; vec4 lvTexCoord; vec4 lvLightCoord; vec3 lvNormal; vec4 lvColor;
+vec4 lv_mc_midTexCoord; vec4 lv_mc_Entity; vec4 lv_at_midBlock; vec4 lv_at_tangent;
 void lvLoad() {
     LvTerrain t = lvTerrain();
     lvVertex = vec4(t.position, 1.0);
     lvTexCoord = vec4(t.uv, 0.0, 1.0);
     lvNormal = t.normal;
     lvColor = t.color;
+    lvLightCoord = vec4(t.light, 0.0, 1.0);
     lv_mc_midTexCoord = vec4(t.center, 0.0, 1.0);
+    lv_mc_Entity = vec4(t.block, 0.0, 0.0, 1.0);
+    lv_at_midBlock = vec4(t.middle * 64.0, 0.0);
+    lv_at_tangent = t.tangent;
 }
 "
 );
+
+/// Packs expect window depth from near 0 to far 1. The game's target holds reversed depth.
+const DEPTH: &str = "
+float lvFragDepth() {
+    float near = lvDepthTerms.z, far = lvDepthTerms.w;
+    return clamp(far * (1.0 - near * gl_FragCoord.w) / (far - near), 0.0, 1.0);
+}
+#define lvFragCoord vec4(gl_FragCoord.xy, lvFragDepth(), gl_FragCoord.w)
+";
 
 const LIBRARY: &str = "
 float lvShadowTexture(sampler2D s, vec3 p) {
@@ -110,8 +142,12 @@ fn resource(name: &str) -> String {
             | "shadowtex0"
             | "shadowtex1"
             | "shadowcolor0"
+            | "shadowcolor1"
             | "noisetex"
             | "atlas"
+            | "lightmap"
+            | "normals"
+            | "specular"
     ) || color_index(alias).is_some();
     if known { alias } else { "missing" }.into()
 }
@@ -145,6 +181,7 @@ fn legacy(token: &str) -> Option<&'static str> {
         "gl_TextureMatrix" => "lvTextureMatrix",
         "gl_FragColor" => "lvOut0",
         "gl_Fog" => "lvFog",
+        "gl_FragCoord" => "lvFragCoord",
         "gl_VertexID" => "gl_VertexIndex",
         "gl_InstanceID" => "gl_InstanceIndex",
         "sample" => "lv_sample",
@@ -491,19 +528,24 @@ fn emit(out: &mut String, tokens: &[String]) {
 
 pub const DEFAULT_VERTEX: &str = "varying vec2 texcoord; varying vec2 texCoord; void main(){ gl_Position = ftransform(); texcoord = gl_MultiTexCoord0.xy; texCoord = texcoord; }";
 
-pub fn link(vertex: &str, fragment: &str, kind: Kind, layout: &mut Layout) -> Result<Linked> {
+pub fn link(
+    vertex: &str,
+    fragment: &str,
+    kind: Kind,
+    geometry: Geometry,
+    layout: &mut Layout,
+) -> Result<Linked> {
     let mut budget = MAX_TOKENS;
     let vs = parse(vertex, true, &mut budget).map_err(|e| format!("vertex: {e}"))?;
     let mut fs = parse(fragment, false, &mut budget).map_err(|e| format!("fragment: {e}"))?;
 
     let mut samplers: Vec<(String, u32)> = Vec::new();
-    let mut declare = |stage: &Stage, shadow: bool| -> Result<String> {
+    let mut declare = |stage: &Stage, own: &[(&str, &str)]| -> Result<String> {
         let mut text = String::new();
         // Members keep their pack names in global scope, so parameters and locals may shadow them.
         let mut members: BTreeMap<usize, String> = BTreeMap::new();
-        let light = ["shadowModelView", "shadowProjection"].map(|n| (n.to_owned(), "mat4".into()));
-        let light = if shadow { &light[..] } else { &[] };
-        for (name, kind) in light.iter().chain(&stage.uniforms) {
+        let pack = stage.uniforms.iter().map(|(n, k)| (n.as_str(), k.as_str()));
+        for (name, kind) in own.iter().copied().chain(pack) {
             let offset = layout.declare(name, kind)?;
             members.insert(offset, format!("{kind} {name}"));
         }
@@ -552,8 +594,24 @@ pub fn link(vertex: &str, fragment: &str, kind: Kind, layout: &mut Layout) -> Re
         }
         Ok(text + &aliases)
     };
-    let vertex_resources = declare(&vs, kind == Kind::Shadow)?;
-    let fragment_resources = declare(&fs, false)?;
+    let camera = matches!(kind, Kind::Terrain | Kind::Water);
+    const DEPTH_TERMS: &[(&str, &str)] = &[("lvDepthTerms", "vec4")];
+    const LIGHT: &[(&str, &str)] = &[("shadowModelView", "mat4"), ("shadowProjection", "mat4")];
+    const CAMERA: &[(&str, &str)] = &[
+        ("gbufferModelView", "mat4"),
+        ("gbufferProjection", "mat4"),
+        DEPTH_TERMS[0],
+    ];
+    let own = match kind {
+        Kind::Fullscreen => &[],
+        Kind::Shadow => LIGHT,
+        Kind::Terrain | Kind::Water => CAMERA,
+    };
+    let vertex_resources = declare(&vs, own)?;
+    if kind == Kind::Water {
+        fs.samplers.push(("lvWaterMask".into(), "watermask".into()));
+    }
+    let fragment_resources = declare(&fs, if camera { DEPTH_TERMS } else { &[] })?;
 
     // The fragment stage decides interpolation. Unread vertex outputs become globals.
     let (mut outs, mut ins) = (String::new(), String::new());
@@ -595,6 +653,7 @@ pub fn link(vertex: &str, fragment: &str, kind: Kind, layout: &mut Layout) -> Re
 
     let mut results = String::new();
     let mut outputs = fs.fragments;
+    let mut first = (fs.fragments > 0).then(|| "lvOut0".to_owned());
     for slot in 0..fs.fragments {
         results.push_str(&format!("layout(location={slot}) out vec4 lvOut{slot};\n"));
     }
@@ -605,6 +664,9 @@ pub fn link(vertex: &str, fragment: &str, kind: Kind, layout: &mut Layout) -> Re
         for (index, (name, kind, location)) in fs.outputs.drain(..).enumerate() {
             let slot = location.unwrap_or(index);
             outputs = outputs.max(slot + 1);
+            if slot == 0 && kind == "vec4" {
+                first = Some(name.clone());
+            }
             results.push_str(&format!("layout(location={slot}) out {kind} {name};\n"));
         }
     }
@@ -617,34 +679,69 @@ pub fn link(vertex: &str, fragment: &str, kind: Kind, layout: &mut Layout) -> Re
         .iter()
         .map(|(name, kind, _)| format!("{name} = {kind}(lv_{name}); "))
         .collect();
-    let input = if kind == Kind::Shadow {
-        SHADOW
+    let input = match kind {
+        Kind::Fullscreen => {
+            format!("{FULLSCREEN}const vec4 lvLightCoord = vec4(0.0, 240.0, 0.0, 1.0);\n")
+        }
+        _ => {
+            let view = if camera { "gbuffer" } else { "shadow" };
+            format!(
+                "{}{}#define lvModelView {view}ModelView\n#define lvProjection {view}Projection\n{TERRAIN}",
+                if geometry.keep_shade {
+                    "#define LV_KEEP_SHADE\n"
+                } else {
+                    ""
+                },
+                if geometry.separate_ao {
+                    "#define LV_SEPARATE_AO\n"
+                } else {
+                    ""
+                },
+            )
+        }
+    };
+    // The camera pass shares the game's reversed depth target, so rebuild its exact depth.
+    let clip = if camera {
+        "lvDepthTerms.y - lvDepthTerms.x * gl_Position.w"
     } else {
-        FULLSCREEN
+        "(gl_Position.z + gl_Position.w) * 0.5"
     };
     let vertex = format!(
         "#version 450\n{vertex_resources}{outs}{input}{LIBRARY}
-const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));
-const vec4 lvLightCoord = vec4(0.0, 240.0, 0.0, 1.0);
+const mat4 lvLightMatrix = mat4(1.0/256.0,0,0,0, 0,1.0/256.0,0,0, 0,0,1.0/256.0,0, 1.0/32.0,1.0/32.0,1.0/32.0,1);
+const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),lvLightMatrix,lvLightMatrix,mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));
 vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
 {}
 void main() {{
     lvLoad();
     {assign}
     lvMain();
-    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+    gl_Position.z = {clip};
 }}
 ",
         vs.body
     );
-    // Shadow casters keep the fixed-function alpha test packs rely on.
-    let test = match (kind, fs.fragments) {
-        (Kind::Shadow, 1..) => "if (lvOut0.a <= 0.1) discard;",
-        _ => "",
+    // Geometry keeps the fixed-function alpha test packs rely on.
+    let test = match first {
+        Some(name) if kind != Kind::Fullscreen && geometry.alpha_test >= 0.0 => {
+            format!("if ({name}.a <= {:?}) discard;", geometry.alpha_test)
+        }
+        _ => String::new(),
+    };
+    // Boats hide the water inside them.
+    let mask = if kind == Kind::Water {
+        "if (gl_FragCoord.z <= texelFetch(lvWaterMask, ivec2(gl_FragCoord.xy), 0).r) discard;"
+    } else {
+        ""
+    };
+    let position = if camera {
+        DEPTH
+    } else {
+        "#define lvFragCoord gl_FragCoord\n"
     };
     let fragment = format!(
-        "#version 450\n{fragment_resources}{ins}{results}{LIBRARY}{}
-void main() {{ lvMain(); {test} }}
+        "#version 450\n{fragment_resources}{ins}{results}{LIBRARY}{position}{}
+void main() {{ {mask} lvMain(); {test} }}
 ",
         fs.body
     );
@@ -668,13 +765,14 @@ mod tests {
             "varying vec2 uv; uniform sampler2D gcolor, colortex0; uniform sampler2DShadow shadowtex0; uniform float viewWidth, sky; float pw = 1.0 / viewWidth;
              void main(){ gl_FragData[0] = sky * texture2D(gcolor, uv) * texture2D(colortex0, uv) * shadow2D(shadowtex0, vec3(uv, 1.0)).x; gl_FragData[1] = vec4(texture(shadowtex0, vec3(uv, pw))); }",
             Kind::Fullscreen,
+            Geometry::default(),
             &mut layout,
         )
         .unwrap();
         assert_eq!(linked.outputs, 2);
         assert_eq!(
             linked.samplers,
-            [("colortex0".into(), 2), ("shadowtex0".into(), 3)]
+            [("colortex0".into(), 3), ("shadowtex0".into(), 4)]
         );
         assert!(linked.fragment.contains("#define colortex0 gcolor"));
         assert!(linked.fragment.contains("lvShadow2D ( shadowtex0"));
@@ -682,6 +780,40 @@ mod tests {
         assert!(linked.vertex.contains("layout(location=0)  out vec2 uv"));
         assert!(linked.vertex.contains("\nvec2 unused ;"));
         assert_eq!(layout.missing().collect::<Vec<_>>(), ["sky"]);
+    }
+
+    #[test]
+    fn links_terrain_stages() {
+        let vertex = "attribute vec4 mc_Entity; varying vec2 lm; flat out int id; void main(){ gl_Position = ftransform(); lm = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy; id = int(mc_Entity.x); }";
+        let fragment = "varying vec2 lm; flat in int id; uniform sampler2D lightmap; void main(){ gl_FragData[0] = texture2D(lightmap, lm) * gl_FragCoord.z * float(id); }";
+        let build = |kind, geometry| {
+            link(vertex, fragment, kind, geometry, &mut Layout::default()).unwrap()
+        };
+        let terrain = build(Kind::Terrain, Geometry::default());
+        assert!(
+            terrain
+                .vertex
+                .contains("#define lvProjection gbufferProjection")
+        );
+        assert!(terrain.vertex.contains("gl_Position.z = lvDepthTerms.y"));
+        assert!(terrain.fragment.contains("if (lvOut0.a <= 0.1) discard;"));
+        assert!(terrain.fragment.contains("#define lvFragCoord vec4("));
+        let water = Geometry {
+            alpha_test: -1.0,
+            separate_ao: true,
+            ..Default::default()
+        };
+        let water = build(Kind::Water, water);
+        assert!(water.vertex.contains("#define LV_SEPARATE_AO"));
+        assert!(!water.fragment.contains("lvOut0.a"));
+        assert_eq!(water.samplers[1], ("watermask".into(), 4));
+        let shadow = build(Kind::Shadow, Geometry::default());
+        assert!(
+            shadow
+                .vertex
+                .contains("#define lvProjection shadowProjection")
+        );
+        assert!(shadow.fragment.contains("#define lvFragCoord gl_FragCoord"));
     }
 
     #[test]
@@ -700,6 +832,7 @@ mod tests {
                     DEFAULT_VERTEX,
                     source,
                     Kind::Fullscreen,
+                    Geometry::default(),
                     &mut Layout::default()
                 )
                 .is_err(),

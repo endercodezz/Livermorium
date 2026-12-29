@@ -5,7 +5,10 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.textures.GpuTexture
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import dev.livermorium.mixin.DeviceAccess
+import com.mojang.renderpearl.api.textures.GpuTextureView
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import org.joml.Matrix4f
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
@@ -28,6 +31,9 @@ object WorldEffects {
     var notes = emptyList<String>()
         private set
     var strength = 1f
+    /** False when another mod draws terrain, so the selected effect runs with an empty shadow map. */
+    var shadows = true
+        private set
     val gpuMs get() = chain?.gpuMs ?: 0f
     val casters get() = chain?.casters ?: 0
 
@@ -78,7 +84,7 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val request = Preferences.request(selected, dimension)
-                pending = CompletableFuture.supplyAsync { prepare(request) to Utilities() }
+                pending = CompletableFuture.supplyAsync { prepare(request).also { it.blockIds } to Utilities() }
             }
             pending?.let {
                 if (!it.isDone) return
@@ -105,13 +111,25 @@ object WorldEffects {
                 return
             }
             ready = true
-            notes = plan.plan.notes
+            shadows = plan.plan.shadow == null || Casters.available
+            notes = plan.notes + listOfNotNull("shadows with this terrain renderer".takeIf { !shadows },
+                "pack terrain with this terrain renderer".takeIf { plan.terrain != null && !Casters.available })
             status = "Active: " + (if (plan.names.size <= 4) plan.names.joinToString(" > ") else "${plan.names.size} passes") +
-                if (notes.isEmpty()) "" else " | partial support"
+                (if (shadows) "" else " | no shadows") + if (plan.notes.isEmpty()) "" else " | partial support"
             log.info("World effects {} | {} | {} | {}", Preferences.label(selected), color.format, status, plan.names)
             notes.forEach { log.warn("Not supported in {}: {}", Preferences.label(selected), it) }
         } catch (e: Exception) { fail(e) }
     }
+
+    /** Before the main world pass: capture the camera and draw the shadow map. */
+    fun begin(main: RenderTarget) {
+        if (!ready) return
+        try { chain!!.begin(main, strength) } catch (e: Exception) { fail(e) }
+    }
+
+    /** Offered each terrain draw of the main world. True when a pack program will draw it instead. */
+    fun takes(chunks: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, waterMask: GpuTextureView?) =
+        ready && chain!!.takes(chunks, layers, waterMask)
 
     fun opaque(main: RenderTarget) {
         if (!ready) return

@@ -1,6 +1,7 @@
 package dev.livermorium
 
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.texture.TextureAtlas
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.material.FogType
 import org.joml.Matrix4f
@@ -180,6 +181,10 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         put("shadowProjection", shadowProjection)
         put("shadowProjectionInverse", Matrix4f(shadowProjection).invert())
         put("strength", strength)
+        val atlas = mc.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).textureView()
+        put("atlasSize", atlas.getWidth(0).toFloat(), atlas.getHeight(0).toFloat())
+        put("alphaTestRef", 0.1f)
+        put("lvDepthTerms", *depth)
 
         lastModelView.set(modelView)
         lastProjection.set(projection)

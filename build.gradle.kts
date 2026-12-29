@@ -84,7 +84,7 @@ val worldTest = providers.gradleProperty("worldTest").orNull
 val runFolder = when {
     !gpuTest -> ".tmp/run"
     worldTest == null -> ".tmp/gpu-run"
-    else -> ".tmp/gpu-run-$worldTest"
+    else -> ".tmp/gpu-run-$worldTest" + providers.gradleProperty("runSuffix").map { "-$it" }.getOrElse("")
 }
 if (gpuTest) tasks.named("runClient") {
     dependsOn(examplePack)
@@ -110,6 +110,7 @@ tasks.test {
 loom {
     runs.named("client") {
         if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")
+        providers.gradleProperty("runSuffix").orNull?.let { jvmArguments.add("-Dlv.runSuffix=-$it") }
         if (gpuTest && providers.gradleProperty("showWindow").isPresent) jvmArguments.add("-Dlv.showWindow=true")
         runDirectory.set(layout.projectDirectory.dir(runFolder))
         jvmArguments.add("--enable-native-access=ALL-UNNAMED")
