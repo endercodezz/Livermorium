@@ -38,5 +38,13 @@
   "livermorium.no_shadows": "без теней",
   "key.category.livermorium.controls": "Livermorium",
   "key.livermorium.settings": "Открыть настройки Livermorium",
-  "key.livermorium.toggle": "Включить или выключить эффект"
+  "key.livermorium.toggle": "Включить или выключить эффект",
+  "livermorium.drop": "Перетащите сюда ZIP с шейдерами",
+  "livermorium.invalid": "Нужен ZIP с шейдерами",
+  "livermorium.large": "Размер ZIP превышает 64 МиБ",
+  "livermorium.duplicate": "Пак с таким именем уже существует",
+  "livermorium.full": "Достигнут лимит паков (32)",
+  "livermorium.installed": "Пак установлен. Выберите его в списке эффектов",
+  "livermorium.single": "Перетащите один ZIP",
+  "livermorium.install_error": "Ошибка установки (см. журнал)"
 }

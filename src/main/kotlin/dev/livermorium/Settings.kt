@@ -18,12 +18,14 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         net.minecraft.client.Minecraft.getInstance().gui.setScreen(parent)
     }
 
+    override fun onFilesDrop(files: List<java.nio.file.Path>) = Client.install(files)
+
     override fun init() {
         val x = width / 2 - 110
         val y = height / 2 - 15
-        val effects = Preferences.builtIns + Preferences.packs()
         fun effect() = Component.literal(font.plainSubstrByWidth(ui("effect", effectName(WorldEffects.selected)).string, 208))
         addRenderableWidget(Button.builder(effect()) {
+            val effects = Preferences.builtIns + Preferences.packs()
             WorldEffects.choose(effects[(effects.indexOf(WorldEffects.selected) + 1) % effects.size])
             Preferences.save("", "")
             it.message = effect()
@@ -59,6 +61,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         line(-63, if (Client.timing) Client.stats else ui("disabled").string)
         line(-51, if (Client.timing) ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else "")
         line(58, if (WorldEffects.paused) ui("paused", Controls.toggle.translatedKeyMessage).string else WorldEffects.displayStatus)
+        line(109, ui("drop").string)
         line(70, Client.result.string, 0xff77e8ce.toInt())
     }
 }

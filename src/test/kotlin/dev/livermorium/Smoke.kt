@@ -26,6 +26,22 @@ class Smoke {
                     it.write("uniform float time;".toByteArray())
                 }
                 check("1 uniform lines" in Native.inspect(pack.toString()))
+                val folder = Files.createTempDirectory(temp, "import-")
+                val installed = folder.resolve(pack.fileName)
+                try {
+                    check(importPack(pack, folder) == "installed")
+                    check(Files.mismatch(pack, installed) == -1L)
+                    Files.writeString(pack, "broken")
+                    check(importPack(pack, folder) == "duplicate")
+                    check("1 uniform lines" in Native.inspect(installed.toString()))
+                    Files.delete(installed)
+                    check(importPack(pack, folder) == "invalid")
+                    check(importPack(folder, folder) == "invalid")
+                    check(Files.list(folder).use { it.count() } == 0L)
+                } finally {
+                    Files.deleteIfExists(installed)
+                    Files.delete(folder)
+                }
             } finally { Files.deleteIfExists(pack) }
             println("JNI smoke passed")
             val amber = "zip:build/packs/Amber.zip"

@@ -160,6 +160,22 @@ object Client {
             }
     }
 
+    fun install(files: List<java.nio.file.Path>) {
+        if (!ready || scan != null) return
+        val source = files.singleOrNull()
+        if (source == null) {
+            result = ui("single")
+            return
+        }
+        result = ui("scanning")
+        scan = CompletableFuture.supplyAsync<Component> {
+            ui(importPack(source, Preferences.folder))
+        }.exceptionally {
+            log.warn("Cannot install shader pack", it)
+            ui("install_error")
+        }
+    }
+
     fun inspect() {
         if (!ready || scan != null) return
         val folder = Preferences.folder

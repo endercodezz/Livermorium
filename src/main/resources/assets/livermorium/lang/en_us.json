@@ -38,5 +38,13 @@
   "livermorium.no_shadows": "no shadows",
   "key.category.livermorium.controls": "Livermorium",
   "key.livermorium.settings": "Open Livermorium settings",
-  "key.livermorium.toggle": "Toggle effect"
+  "key.livermorium.toggle": "Toggle effect",
+  "livermorium.drop": "Drop a shader ZIP here to install",
+  "livermorium.invalid": "Expected a valid shader pack ZIP",
+  "livermorium.large": "ZIP exceeds 64 MiB",
+  "livermorium.duplicate": "A pack with this name already exists",
+  "livermorium.full": "Pack limit reached (32)",
+  "livermorium.installed": "Installed. Select the pack under Effect",
+  "livermorium.single": "Drop one ZIP at a time",
+  "livermorium.install_error": "Could not install pack (see log)"
 }
