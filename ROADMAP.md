@@ -180,6 +180,13 @@ Latency and frame generation:
 - [ ] M: Multi Frame Generation on RTX 50.
 - [ ] S: Show rendered FPS, displayed FPS and latency separately, so generated frames never hide a slow game.
 
+Very heavy packs at a comfortable frame rate. This is a main direction for the mod: run shaders that are too slow on their own, and let upscaling and frame generation make up the difference.
+
+- [ ] M: Pick two or three of the heaviest packs as targets and record their frame rate without help. Some need [compute programs](#run-more-packs) first.
+- [ ] M: Draw the pack below screen resolution and upscale it, to raise the real frame rate first. Input lag follows real frames, so frame generation alone would look smooth but feel slow.
+- [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
+- [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
+
 Ray-traced light. The first steps are in [performance and hardware](#performance-and-hardware):
 
 - [ ] L: Sun shadows, ambient occlusion and reflections.
