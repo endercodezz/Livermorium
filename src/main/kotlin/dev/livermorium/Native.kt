@@ -22,11 +22,16 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 2)
+        check(abi() == 3)
     }
 
     external fun abi(): Int
     external fun plan(source: String): String
+    /** Pack one frame of schema-ordered values into the plan's std140 block. */
+    external fun uniforms(id: Long, values: FloatArray): ByteArray
+    external fun asset(path: String, name: String): ByteArray
+    external fun validate(code: ByteArray, bindings: Long): String
+    external fun release(id: Long)
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
