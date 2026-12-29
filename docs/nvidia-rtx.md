@@ -62,6 +62,22 @@ Build this in parallel with the ray-query experiment. Keep one documented conven
 
 **Frame generation is a separate decision.** Streamline's DLSS-G guide [8] describes asynchronous interception of Vulkan acquire and present. Document ownership of frame IDs, HUD-less color, UI composition, latency markers, error callbacks, resize and shutdown before any integration. Do not add a presentation hook as part of DLSS SR. Measure real rendered FPS, displayed FPS and input latency separately.
 
+### Vulkan support by feature
+
+Checked in NVIDIA's public sources on 2026-12-29. Nothing here has been run in Livermorium. Query support at runtime instead of trusting this table.
+
+| Feature | Vulkan | Source |
+| --- | --- | --- |
+| DLSS Super Resolution, DLAA, Ray Reconstruction | Direct Vulkan NGX entry points exist | [6] and [7] below |
+| Reflex | Yes. Streamline 2.14.0 uses `VK_NV_low_latency2` where available | [Changelog](https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/changelog.txt) |
+| Frame Generation, Multi Frame Generation | Yes, by intercepting acquire and present. Requires Reflex through Streamline. VSync together with frame generation is Direct3D 12 only | [Guide](https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/docs/ProgrammingGuideDLSS_G.md) |
+| Dynamic Multi Frame Generation | No. The guide limits it to Direct3D 12 | Same guide, section 6.3 |
+| DLSS 5 neural rendering | Not confirmed. The changelog adds the `sl.dlss_nr` plugin in 2.14.0 but does not mention Vulkan | [Changelog](https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/changelog.txt) |
+| RTX Mega Geometry | Yes, with `VK_NV_cluster_acceleration_structure` | [RTXMG](https://github.com/NVIDIA-RTX/RTXMG/blob/5895f731f0f39c496333bb67cc62e3a25b8c9b57/README.md) |
+| Neural shaders | Yes, with `VK_NV_cooperative_vector` on RTX 20 and newer | [RTXNS](https://github.com/NVIDIA-RTX/RTXNS/blob/cf17371cd6bf5bfa90f825f95549489ad4e3d141/README.md) |
+
+The frame generation plugin is only distributed as a prebuilt library. Settle its license and packaging before any code depends on it.
+
 ## 4. Lighting after the first shadow
 
 **Direct lights [10–11].** Start with an emissive-block list keyed by dimension, block position and emitting face. Maintain a mapping from stable IDs to current GPU indices. Removing a torch must invalidate its old reservoir even if another light immediately reuses its slot. The minimal sample builds a geometry-to-light mapping, samples candidates, reuses temporal then neighboring samples and shades the final selection. Preserve ordering between writes and neighbor reads. Validate an initial-sampling-only mode against a small scene with exhaustive lighting before turning on reuse. Test flicker, newly visible surfaces, moving lights and reservoir memory per pixel.
