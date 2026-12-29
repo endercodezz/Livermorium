@@ -6,7 +6,7 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 | Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, 27 Rust tests | Passed |
+| Cargo format, Clippy with warnings denied, 29 Rust tests | Passed |
 | Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber, a small terrain pack and the local packs |
 | Pack import, JVM | Verified byte-for-byte installation, duplicate protection, invalid ZIP rejection and cleanup in a temporary directory |
 | Menu, 26.4.1 GPU client | Verified both key mappings, English and Russian resources, and settings and compatibility screen initialization at 320 × 240 with title and pause parents. Physical key presses, OS file drops and opening the file manager were not tested manually. |
