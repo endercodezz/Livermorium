@@ -317,7 +317,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun resize(w: Int, h: Int) {
         if (w == width && h == height) return
         releaseTargets()
-        val levels = 32 - Integer.numberOfLeadingZeros(maxOf(w, h))
+        // The renderer does not round a level up to one pixel, so stop at the shorter side.
+        val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
         repeat(2) { depths += Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
             fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index), w, h,
