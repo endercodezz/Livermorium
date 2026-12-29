@@ -28,6 +28,21 @@ class Smoke {
                 check("1 uniform lines" in Native.inspect(pack.toString()))
             } finally { Files.deleteIfExists(pack) }
             println("JNI smoke passed")
+            val amber = prepare("zip:build/packs/Amber.zip")
+            check(amber.map { it.name } == listOf("composite", "final"))
+            check(amber.map { it.target } == listOf(0, 1))
+            check(Native.plan("options:build/packs/Amber.zip") == "RED 0.8 0.6 0.8 1.0")
+            check("vec3 ( 0.6" in Native.plan("zip:build/packs/Amber.zip\u001fRED=0.6"))
+            check("vec3 ( 0.8" in Native.plan("zip:build/packs/Amber.zip\u001fRED=bad"))
+            check(prepare("Sunlight").map { it.name } == listOf("shadow", "deferred"))
+            val packs = temp.resolve("packs")
+            if (Files.isDirectory(packs)) Files.list(packs).use { paths ->
+                paths.filter { it.toString().endsWith(".zip") }.forEach {
+                    val report = Native.inspect(it.toString())
+                    val plan = Native.plan("zip:$it")
+                    println("Local inspection ${it.fileName} | ${report.take(180)} | ${if (plan.startsWith("Error:")) plan.take(120) else "plan available"}")
+                }
+            }
         } finally { Native.stop() }
     }
 }

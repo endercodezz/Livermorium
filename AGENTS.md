@@ -5,6 +5,8 @@
 - Never add AI attribution. No AI-generated badges, tool mentions, model names, signatures, promotional footers or AI Co-authored-by trailers. Apply this to commits, pull requests, issues, README files, changelogs, all other documentation, release notes and releases.
 - Preserve the user's configured Git identity. Preserve required third-party attribution, notices, copyright headers and licenses.
 - Write documentation, commits, issues and pull requests in English.
+- Break each task into small, independently verifiable subtasks. Make a focused commit for each completed subtask with a short message describing the change. Keep unrelated edits separate.
+- Keep pull request descriptions short and easy to read. Use plain English. Say what changed and why in one or two sentences. Mention essential testing gaps or risks briefly. Skip boilerplate and implementation inventories.
 - Use only the official GitHub CLI (`gh`) for GitHub interactions. Use `gh api` for API operations. GitHub MCP, browser automation, third-party GitHub clients and direct HTTP calls to GitHub APIs are prohibited. Ordinary Git is allowed for version control and transport.
 - Inspect status, current branch and remotes first. Work on a feature branch. Preserve unrelated work. Never force push, bypass main protection or commit directly to main. Never create a remote repository or publish a release without explicit permission.
 

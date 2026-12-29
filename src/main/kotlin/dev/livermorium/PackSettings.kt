@@ -1,0 +1,117 @@
+package dev.livermorium
+
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.gui.components.Button
+import net.minecraft.client.gui.screens.Screen
+import net.minecraft.network.chat.Component
+import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
+import java.util.concurrent.CompletableFuture
+
+object Preferences {
+    private val file = FabricLoader.getInstance().configDir.resolve("livermorium-effects.properties")
+    private val values = Properties()
+    val builtIns = listOf("Off", "Identity", "Depth", "Monochrome", "Sunlight")
+
+    fun packs(): List<String> = runCatching {
+        val folder = FabricLoader.getInstance().gameDir.resolve("shaderpacks")
+        Files.list(folder).use { paths ->
+            paths.filter { it.fileName.toString().endsWith(".zip", true) && Files.isRegularFile(it)
+                && !it.fileName.toString().any(Char::isISOControl) }
+                .limit(32).sorted().map { "zip:" + it.toAbsolutePath() }.toList()
+        }
+    }.getOrDefault(emptyList())
+
+    fun label(source: String) = if (source.startsWith("zip:")) Path.of(source.drop(4)).fileName.toString() else source
+
+    fun restore() {
+        if (!Files.isRegularFile(file)) return
+        runCatching {
+            Files.newBufferedReader(file).use { values.load(it) }
+            val name = values.getProperty("effect")
+            val selected = builtIns.find { it == name } ?: packs().find { label(it) == name } ?: "Off"
+            WorldEffects.choose(selected)
+        }.onFailure { LoggerFactory.getLogger("Livermorium").warn("Ignoring invalid settings", it) }
+    }
+
+    private fun key(name: String) = label(WorldEffects.selected) + "/" + name
+    fun read(name: String, default: String): String = values.getProperty(key(name), default)
+    fun save(name: String, value: String) {
+        values.setProperty("effect", label(WorldEffects.selected))
+        if (name.isNotEmpty()) values.setProperty(key(name), value)
+        runCatching {
+            Files.createDirectories(file.parent)
+            Files.newBufferedWriter(file).use { values.store(it, "Livermorium effects") }
+        }.onFailure { LoggerFactory.getLogger("Livermorium").warn("Cannot save settings", it) }
+    }
+
+    fun request(source: String): String {
+        if (!source.startsWith("zip:")) return source
+        val prefix = label(source) + "/"
+        return source + values.stringPropertyNames().filter { it.startsWith(prefix) }
+            .joinToString("") { "\u001f" + it.removePrefix(prefix) + "=" + values.getProperty(it) }
+    }
+}
+
+class PackSettings(private val parent: Screen) : Screen(Component.literal("Effect options")) {
+    private val source = WorldEffects.selected
+    private var page = 0
+    private var options = emptyList<List<String>>()
+    private var message = "Reading options..."
+    private var load: CompletableFuture<String>? = CompletableFuture.supplyAsync {
+        if (source.startsWith("zip:")) Native.plan("options:" + source.drop(4))
+        else if (source in listOf("Identity", "Off")) "" else "strength 1.0 0.25 0.5 0.75 1.0"
+    }.exceptionally { "Error: cannot read options" }
+
+    override fun tick() {
+        super.tick()
+        val job = load ?: return
+        if (!job.isDone) return
+        load = null
+        val text = job.join()
+        message = when {
+            text.startsWith("Error:") -> text.take(50)
+            text.isBlank() -> "No adjustable options"
+            else -> {
+                options = text.lines().map { it.split(' ') }
+                ""
+            }
+        }
+        rebuildWidgets()
+    }
+
+    override fun onClose() = minecraft.gui.setScreen(parent)
+
+    override fun init() {
+        val x = width / 2 - 110
+        val y = height / 2 - 66
+        options.drop(page * 5).take(5).forEachIndexed { index, row ->
+            val name = row[0]
+            val domain = row.drop(2)
+            fun label() = Component.literal(font.plainSubstrByWidth("$name = " + Preferences.read(name, row[1]), 212))
+            addRenderableWidget(Button.builder(label()) {
+                val now = domain.indexOf(Preferences.read(name, row[1]))
+                Preferences.save(name, domain[(now + 1) % domain.size])
+                WorldEffects.choose(source)
+                it.message = label()
+            }.bounds(x, y + 22 * index, 220, 20).build())
+        }
+        if (options.size > 5) {
+            addRenderableWidget(Button.builder(Component.literal("Page " + (page + 1) + " / " + (options.size+4)/5)) {
+                page = (page + 1) % ((options.size+4)/5)
+                rebuildWidgets()
+            }.bounds(x, y + 114, 220, 20).build())
+        }
+        addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
+            .bounds(x, y + 138, 220, 20).build())
+    }
+
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
+        super.extractRenderState(g)
+        g.centeredText(font, title, width/2, height/2-90, -1)
+        g.centeredText(font, message, width/2, height/2-16, -1)
+    }
+}

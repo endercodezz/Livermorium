@@ -22,10 +22,11 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 1)
+        check(abi() == 2)
     }
 
     external fun abi(): Int
+    external fun plan(source: String): String
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
