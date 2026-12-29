@@ -267,6 +267,8 @@ object WorldSmoke {
                         if (renderStage == MC_RENDER_STAGE_STARS) discard;
                         gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
                     }""")
+                // The game's clouds would show up as gaps.
+                shader("gbuffers_clouds.fsh", "void main() { discard; gl_FragColor = vec4(1.0); }")
                 shader("gbuffers_skytextured.vsh", vertex)
                 shader("gbuffers_skytextured.fsh", """uniform int renderStage; uniform sampler2D tex; varying vec2 uv;
                     void main() {
@@ -297,7 +299,7 @@ object WorldSmoke {
                 println("WORLD sky $shot rgb=${(it and 0xffffff).toString(16)}")
                 check(like(it, expected)) { "$shot: ${it.toUInt().toString(16)}" }
             }
-            mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF)
+            mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.FANCY)
             command("gamemode spectator @s")
             for (improved in listOf(false, true)) {
                 mc.options.improvedTransparency().set(improved)
