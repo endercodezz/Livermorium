@@ -20,6 +20,7 @@ import kotlin.math.abs
 /**
  * Only present in the opt-in test client, which has its own working directory.
  * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
+ * "terrain" repeats the "life" events while local packs draw the terrain,
  * "speed" measures frame time over natural terrain, "reference" shoots the pack scene with every effect off,
  * so another shader mod can draw it.
  */
@@ -152,6 +153,7 @@ object WorldSmoke {
             "image" -> image()
             "life" -> life()
             "packs" -> packs()
+            "terrain" -> terrain()
             "speed" -> speed()
             "reference" -> {
                 packScene()
@@ -253,6 +255,47 @@ object WorldSmoke {
         yield { false }
     }
 
+    /** Resize, reload, both dimensions and shutdown with packs that own terrain passes. */
+    private suspend fun SequenceScope<() -> Boolean>.terrain() {
+        val packs = listOf("bsl-shaders", "complementary-reimagined").map { Path.of("../packs/$it.zip") }
+        check(packs.all(Files::exists)) { "Place packs in .tmp/packs" }
+        packScene()
+        for (pack in packs) {
+            WorldEffects.choose("zip:" + pack.toAbsolutePath().normalize())
+            suspend fun SequenceScope<() -> Boolean>.healthy(event: String) {
+                yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
+                yield(after(600))
+                println("WORLD $event ${WorldEffects.status} ${mc.window.width}x${mc.window.height}")
+                check(WorldEffects.status.startsWith("Active")) { "$event: ${WorldEffects.status}" }
+            }
+            healthy("select")
+            for ((w, h) in listOf(1100 to 620, 854 to 480)) {
+                SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
+                yield(after(600))
+                healthy("resize")
+            }
+            var loaded = false
+            mc.reloadResourcePacks().thenRun { loaded = true }
+            yield { loaded && mc.gui.overlay() == null }
+            healthy("reload")
+            for (dimension in listOf("the_nether", "overworld")) {
+                command("execute in minecraft:$dimension run tp @s 0.5 200 0.5")
+                yield { mc.level?.dimension()?.identifier()?.path == dimension && mc.gui.screen() == null }
+                healthy(dimension)
+            }
+            for (fancy in listOf(true, false)) {
+                mc.options.improvedTransparency().set(fancy)
+                healthy("improved transparency $fancy")
+                shoot("${pack.fileName.toString().removeSuffix(".zip")}-$fancy")
+            }
+        }
+        // Leave while a pack draws the terrain.
+        ready = { false }
+        println("WORLD terrain passed")
+        mc.stop()
+        yield { false }
+    }
+
     /** Frame times with no limiter, at a size where the GPU has real work. */
     private suspend fun SequenceScope<() -> Boolean>.measure(name: String) {
         mc.options.enableVsync().set(false)
@@ -328,7 +371,8 @@ object WorldSmoke {
             val name = pack.fileName.toString().removeSuffix(".zip")
             WorldEffects.choose("zip:" + pack.toAbsolutePath().normalize())
             yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
-            yield(after(2500))
+            // As long as the reference part waits, so slow adaptation has settled alike.
+            yield(after(4000))
             println("WORLD $name ${WorldEffects.status} casters=${WorldEffects.casters} gpu=${WorldEffects.gpuMs}ms notes=${WorldEffects.notes}")
             if (WorldEffects.status.startsWith("Active")) shoot(name)
         }
