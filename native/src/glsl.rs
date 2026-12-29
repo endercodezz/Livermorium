@@ -25,6 +25,8 @@ pub enum Kind {
     Sky,
     /// Entities, block entities, items, particles and weather drawn from the camera.
     Feature,
+    /// Clouds the game packs into cells.
+    Clouds,
     /// The same geometry held in front of the camera, with the hand's own projection.
     Hand,
     /// The same geometry drawn into the shadow map.
@@ -36,13 +38,16 @@ impl Kind {
     pub fn camera(self) -> bool {
         matches!(
             self,
-            Kind::Terrain | Kind::Water | Kind::Feature | Kind::Hand
+            Kind::Terrain | Kind::Water | Kind::Feature | Kind::Clouds | Kind::Hand
         )
     }
 
-    /// Uses vertices the game builds on the CPU.
+    /// Drawn from batches the client records.
     pub fn feature(self) -> bool {
-        matches!(self, Kind::Feature | Kind::Hand | Kind::Caster)
+        matches!(
+            self,
+            Kind::Feature | Kind::Clouds | Kind::Hand | Kind::Caster
+        )
     }
 
     pub fn shadow(self) -> bool {
@@ -124,7 +129,8 @@ const TERRAIN_DRAW: &str =
     "layout(push_constant) uniform LvDraw { ivec4 block; vec4 offset; } lvDraw;\n";
 
 /// Values that change between feature draws, visible to both stages.
-const FEATURE_DRAW: &str = "layout(push_constant) uniform LvFeature { int lvParts; int lvStage; };
+const FEATURE_DRAW: &str =
+    "layout(push_constant) uniform LvFeature { int lvParts; int lvStage; float lvShine; };
 #define renderStage lvStage
 ";
 
@@ -172,6 +178,7 @@ float lvFragDepth() {
 ";
 
 const FEATURES: &str = include_str!("../glsl/feature.glsl");
+const CLOUDS: &str = include_str!("../glsl/clouds.glsl");
 
 const LIBRARY: &str = "
 float lvShadowTexture(sampler2D s, vec3 p) {
@@ -739,7 +746,7 @@ pub fn link(
     let own = match kind {
         Kind::Fullscreen => &[],
         Kind::Shadow | Kind::Caster => LIGHT,
-        Kind::Terrain | Kind::Water => CAMERA,
+        Kind::Terrain | Kind::Water | Kind::Clouds => CAMERA,
         Kind::Feature => FEATURE,
         Kind::Hand => HAND,
         Kind::Sky => &[("gbufferProjection", "mat4")],
@@ -858,6 +865,9 @@ pub fn link(
             format!("{FULLSCREEN}const vec4 lvLightCoord = vec4(0.0, 240.0, 0.0, 1.0);\n")
         }
         Kind::Sky => SKY.into(),
+        Kind::Clouds => format!(
+            "#define lvModelView gbufferModelView\n#define lvProjection gbufferProjection\n{CLOUDS}"
+        ),
         _ if kind.feature() => {
             // Entities arrive relative to the camera. The game keeps view bobbing in its projection.
             let (view, projection) = match kind {
@@ -886,7 +896,7 @@ pub fn link(
     };
     // The camera pass shares the game's reversed depth target, so rebuild its exact depth.
     let clip = match kind {
-        Kind::Terrain | Kind::Water | Kind::Feature => {
+        Kind::Terrain | Kind::Water | Kind::Feature | Kind::Clouds => {
             "lvDepthTerms.y - lvDepthTerms.x * gl_Position.w"
         }
         // Packs recognize the hand by a depth range close to the camera. Store the depth that
@@ -898,7 +908,7 @@ pub fn link(
         Kind::Sky => "0.0",
         _ => "(gl_Position.z + gl_Position.w) * 0.5",
     };
-    let matrices = if kind.feature() {
+    let matrices = if kind.feature() && kind != Kind::Clouds {
         ""
     } else {
         "const mat4 lvTextureMatrix[8] = mat4[8](mat4(1.0),lvLightMatrix,lvLightMatrix,mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0),mat4(1.0));"

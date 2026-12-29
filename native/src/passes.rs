@@ -32,6 +32,8 @@ fn builtin(name: &str) -> Option<Sources> {
             ("deferred.fsh", include_str!("../glsl/sunlight.fsh").into()),
             ("shadow.vsh", include_str!("../glsl/caster.vsh").into()),
             ("shadow.fsh", include_str!("../glsl/caster.fsh").into()),
+            // The effect has no tinted light, so glass must not block it.
+            ("shaders.properties", "shadowTranslucent=false".into()),
         ],
         _ => return None,
     };

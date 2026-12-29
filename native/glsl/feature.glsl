@@ -28,6 +28,8 @@ void lvLoad() {
     lvVertex = vec4(lvPosition, 1.0);
     lvTexCoord = vec4((lvParts & 1) != 0 ? lvUv : vec2(0.0), 0.0, 1.0);
     lvColor = (lvParts & 2) != 0 ? lvGameTint * lvPaint : lvGameTint;
+    // The game scales its glint by an option and ignores the color of the item below it.
+    if (lvShine >= 0.0) lvColor = vec4(lvShine);
     lvLightCoord = vec4((lvParts & 8) != 0 ? vec2(lvLight) : vec2(240.0), 0.0, 1.0);
     if ((lvParts & 32) != 0) lvTextureMatrix[0] = lvGameTexture;
     // Flat sprites without a normal face the camera.
