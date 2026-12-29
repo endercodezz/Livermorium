@@ -49,7 +49,8 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 ### Match and beat Iris and Sodium in speed
 
 - [x] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
-- [ ] S: Find why BSL is about 14% slower than in Iris.
+- [x] S: Profile BSL and isolate the cost of preserving translucent draws. See [measurements](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti).
+- [ ] S: Compare terrain and fullscreen costs with Iris to explain the remaining BSL gap.
 - [ ] S: Find the cause of the long frames in Complementary.
 - [x] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.
 - [ ] M: Skip work that cannot change the image, such as passes whose output nothing reads.

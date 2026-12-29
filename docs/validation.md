@@ -125,6 +125,8 @@ Two additional Livermorium rounds sample GPU timers every eighth frame. The tabl
 
 BSL took 0.324 ms longer per frame here (20.4%). The effect alone exceeded the entire Iris frame. GPU utilization averaged 95% across the uncapped BSL rounds. Terrain was the most expensive individual pass. The renderer also clears both sides of each clearable buffer (0.066 ms) and converts or transfers full-resolution images (0.089 ms). These are absolute costs. Iris uses different geometry and draws more of the scene through the pack, so subtracting all of these costs from the gap would overstate the evidence.
 
+A separate diagnostic copy of `ba71f32` tested how much of the BSL cost comes from preserving the game's translucent draws. In the same frozen view (376 loaded chunks, 413 shadow casters), six five-second rounds kept one BSL instance warm with Frame timing off. A ran normally. B omitted only the opaque color store, snapshot copy and late merge in `Chain`. In A/B/B/A/A/B order the means were 1.919, 1.849, 1.852, 1.910, 1.901 and 1.868 ms. The difference between group means was 0.054 ms, close to the 0.044 ms summed GPU readings for these operations. The bypass loses later game draws and the screenshots differed. It is not shipped. This isolates one contributor but leaves most of the Iris gap unexplained. A matching Iris terrain and fullscreen breakdown is still needed.
+
 Complementary's three round means were 2.102, 2.109 and 2.129 ms. Of 7,098 intervals, one lasted at least 5 ms (11.41 ms). It overlapped a JVM garbage collection pause. The other two rounds peaked at 3.56 and 3.13 ms. This run did not reproduce the sustained slow rounds on the 5060 Ti.
 
 ### GPU load with a frame limit
