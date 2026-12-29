@@ -76,6 +76,10 @@ Checked in NVIDIA's public sources on 2026-12-29. Nothing here has been run in L
 | RTX Mega Geometry | Yes, with `VK_NV_cluster_acceleration_structure` | [RTXMG](https://github.com/NVIDIA-RTX/RTXMG/blob/5895f731f0f39c496333bb67cc62e3a25b8c9b57/README.md) |
 | Neural shaders | Yes, with `VK_NV_cooperative_vector` on RTX 20 and newer | [RTXNS](https://github.com/NVIDIA-RTX/RTXNS/blob/cf17371cd6bf5bfa90f825f95549489ad4e3d141/README.md) |
 
+**Direct3D 12 presentation.** The game has OpenGL and Vulkan backends and no Direct3D 12 renderer. Writing one is out of scope. On Windows its Vulkan backend can still present through Direct3D 12: `D3D12GpuSurface` in 26.4.1 shares images and a fence between Vulkan and a DXGI swapchain. The RTX 5060 Ti test client reports `dxgiSurface=true`. This only shows that the device supports it. Whether that surface was active was not recorded.
+
+Rendering would stay in Vulkan, with frame generation attached to the DXGI swapchain. This could allow Dynamic Multi Frame Generation and VSync with frame generation. Before choosing it over the native Vulkan path, check that Streamline can attach to the game's Direct3D 12 device and swapchain, that depth, motion and HUD-less color can be shared too, and what the extra copy costs. Linux keeps the Vulkan path.
+
 The frame generation plugin is only distributed as a prebuilt library. Settle its license and packaging before any code depends on it.
 
 ## 4. Lighting after the first shadow

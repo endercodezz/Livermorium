@@ -160,6 +160,7 @@ Upscaling and antialiasing:
 Latency and frame generation:
 
 - [ ] M: Reflex. Frame generation requires it, and it lowers input lag on its own.
+- [ ] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the notes](docs/nvidia-rtx.md#vulkan-support-by-feature).
 - [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
 - [ ] M: Multi Frame Generation on RTX 50.
 - [ ] S: Show rendered FPS, displayed FPS and latency separately, so generated frames never hide a slow game.
@@ -179,7 +180,7 @@ Research, not promised:
 - [ ] Shader Execution Reordering for path tracing.
 - [ ] Neural texture compression for high-resolution packs, and neural shaders.
 - [ ] DLSS 5 neural rendering, once NVIDIA documents Vulkan support. Check that it keeps Minecraft's look.
-- [ ] Dynamic Multi Frame Generation, once it works outside Direct3D 12.
+- [ ] Dynamic Multi Frame Generation, if the Direct3D 12 output works for it.
 
 Done when each feature has image and timing comparisons with the switch on and off, and unsupported hardware falls back cleanly.
 
