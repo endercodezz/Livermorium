@@ -45,6 +45,8 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("velocity", "float"),
     ("sunPosition", "vec3"),
     ("moonPosition", "vec3"),
+    ("endFlashPosition", "vec3"),
+    ("endFlashIntensity", "float"),
     ("shadowLightPosition", "vec3"),
     ("upPosition", "vec3"),
     ("gbufferModelView", "mat4"),
@@ -582,6 +584,23 @@ mod tests {
         assert_eq!(&block[8..12], &(-4.0_f32).to_le_bytes());
         assert_eq!(&block[12..16], &0.25_f32.to_le_bytes());
         assert_eq!(&block[16..20], &(-3.75_f32).to_le_bytes());
+    }
+
+    #[test]
+    fn end_flash_packs_position_and_intensity_and_clears_on_exit() {
+        let mut layout = Layout::default();
+        assert_eq!(layout.declare("endFlashPosition", "vec3").unwrap(), 0);
+        assert_eq!(layout.declare("endFlashIntensity", "float").unwrap(), 12);
+        assert!(layout.missing().next().is_none());
+        let block = layout
+            .write(&client(&[
+                ("endFlashPosition", 50.0),
+                ("endFlashIntensity", 0.75),
+            ]))
+            .unwrap();
+        assert_eq!(&block[8..12], &50.0_f32.to_le_bytes());
+        assert_eq!(&block[12..16], &0.75_f32.to_le_bytes());
+        assert_eq!(layout.write(&client(&[])).unwrap(), [0; 16]);
     }
 
     #[test]

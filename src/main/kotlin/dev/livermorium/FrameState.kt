@@ -2,11 +2,13 @@ package dev.livermorium
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.TextureAtlas
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.material.FogType
+import net.minecraft.world.phys.Vec3
 import org.joml.Matrix4f
 import org.joml.Matrix4fc
 import org.joml.Vector3f
@@ -181,6 +183,15 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         put("velocity", if (jump) 0f else sqrt(distanceSquared).toFloat())
         put("sunPosition", view(direction(sky.sunAngle)))
         put("moonPosition", view(direction(sky.sunAngle + PI.toFloat())))
+        if (level?.dimension() == Level.END && level.endFlashState() != null) {
+            // Like the sun and moon, the flash is a direction in view space, 100 units from the camera.
+            val flash = Vec3.directionFromRotation(sky.endFlashXAngle, sky.endFlashYAngle)
+            put("endFlashPosition", view(flash.toVector3f()))
+            put("endFlashIntensity", sky.endFlashIntensity)
+        } else {
+            put("endFlashPosition", 0f, 0f, 0f)
+            put("endFlashIntensity", 0f)
+        }
         put("shadowLightPosition", view(direction(lightAngle)))
         put("upPosition", view(Vector3f(0f, 1f, 0f)))
         put("gbufferModelView", modelView)
