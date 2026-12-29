@@ -4,18 +4,26 @@
 
 The starting point is a working Fabric client, native Vulkan probe, frame interval diagnostics, bounded ZIP inspection and tested temporal input checks. These features do not replace the vanilla renderer.
 
-## Next pull request — one visible, reversible pass
+## 0.1.0-alpha.2 — World effects
 
-1. Locate the RenderPearl world-color boundary before GUI composition on both supported versions. Document usage flags, formats, ownership and the command submission that releases each image.
-2. Import the frame into a minimal executable Rust graph. Build one original fullscreen identity shader and a clearly labeled diagnostic visualization. Use the game command path and reuse its swapchain.
-3. Compare the identity output against vanilla captures. Check alpha, underwater scenes, translucent blocks and HUD. Disable the pass if resources cannot be imported safely.
-4. Test repeated reload, resize, minimize, fullscreen transitions and shutdown under Vulkan validation. Collect CPU intervals and GPU timestamps separately on Windows and Linux. Require a clean fallback path before enabling any effect by default.
+- [x] Run identity, depth and monochrome passes before the HUD on the existing Vulkan device. Measure CPU frame intervals and effect GPU timestamps separately.
+- [x] Check synthetic RGBA readback, target resize and resource recreation on Windows.
+- [ ] Compare full frames against vanilla in water, translucent geometry and HUD scenes. Verify minimize, fullscreen, repeated reload and shutdown under Vulkan validation on Windows and Linux.
 
-## Pack compatibility
+## 0.1.0-alpha.3 — Fullscreen ZIP packs
 
-Build fixtures for macros, includes, option profiles, dimension folders, fallback selection, uniform values, samplers, render targets and buffer flips. Add stage rewriting and SPIR-V reflection, followed by shadow, deferred, composite and final execution. Preserve interface ordering and temporal data across passes.
+- [x] Load a restricted GLSL subset with literal includes, numeric defines, simple conditionals, color/depth sampling and alternating render targets. Verify the Amber composite and final passes on the GPU.
+- [ ] Support general GLSL preprocessing, custom vertex programs, complete properties syntax, profiles, dimension selection, fallback rules, custom textures, multiple outputs, buffer flips and SPIR-V reflection.
 
-Test Complementary Reimagined, Complementary Unbound, BSL, Solas, Bliss, Photon and Rethinking Voxels with user-supplied, licensed local copies. Every pack is currently unverified. Record exact pack revision, options, game build, hardware, driver, reference captures and known differences. Keep archives out of Git and CI artifacts.
+## 0.2.0 — In development, unreleased
+
+The build version identifies the current development target. The README and architecture notes still describe the first alpha.
+
+- [x] Add numeric pack options and a Sunlight effect. The shadow map uses visible depth samples. Lighting runs after world composition.
+- [x] Exercise identity, sunlight, reload and fallback in a temporary Minecraft 26.4.1 world on Windows.
+- [ ] Render off-screen shadow casters from world geometry. Implement pack-defined shadow and geometry passes, true deferred lighting before translucency and temporal buffer ownership.
+- [ ] Complete end-to-end pack rendering. Complementary Reimagined and Unbound r5.10.1, BSL 10.1.10 and Photon 1.4 were inspected only. Dimension-specific and compute programs remain unsupported. Solas, Bliss and Rethinking Voxels remain untested. No third-party pack is verified.
+- [ ] Verify saved settings and controls manually, repeat world tests on 26.4, and test Linux, AMD, Intel and non-Vulkan fallback. Update installation, architecture and validation documentation before release.
 
 ## Performance and hardware
 
