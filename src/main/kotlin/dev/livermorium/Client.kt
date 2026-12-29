@@ -153,9 +153,17 @@ object Client {
         }
     }
 
+    fun openFolder() {
+        runCatching { com.mojang.blaze3d.Blaze3D.openPath(Files.createDirectories(Preferences.folder)) }
+            .onFailure {
+                log.warn("Cannot open shaderpacks", it)
+                result = "Cannot open shaderpacks"
+            }
+    }
+
     fun inspect() {
         if (!ready || scan != null) return
-        val folder = loader.gameDir.resolve("shaderpacks")
+        val folder = Preferences.folder
         result = "Scanning..."
         scan = CompletableFuture.supplyAsync {
             Files.createDirectories(folder)

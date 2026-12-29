@@ -16,8 +16,9 @@ object Preferences {
     private val values = Properties()
     val builtIns = listOf("Off", "Identity", "Depth", "Monochrome", "Sunlight")
 
+    val folder = FabricLoader.getInstance().gameDir.resolve("shaderpacks")
+
     fun packs(): List<String> = runCatching {
-        val folder = FabricLoader.getInstance().gameDir.resolve("shaderpacks")
         Files.list(folder).use { paths ->
             paths.filter { it.fileName.toString().endsWith(".zip", true) && Files.isRegularFile(it)
                 && !it.fileName.toString().any(Char::isISOControl) }
