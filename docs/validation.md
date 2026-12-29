@@ -65,6 +65,26 @@ Same scene as below, 376 loaded chunks, measured in one session with one client 
 
 BSL is about 14% slower than in Iris. Complementary has a similar mean, but its rounds range from 2.88 to 3.92 ms and the slow ones have long frames. The cause is unknown. The frame rate is unlimited here, so GPU load is high by design. Load at a normal frame limit was not measured.
 
+### GPU load with a frame limit
+
+Windows 11, Ryzen 7 5700X, RTX 5070 Ti, NVIDIA 617.42, Minecraft 26.4.1 Vulkan, JDK 25.0.5.1. The hidden client used the frozen `speed` view (seed 42, 1500.5 130 -1500.5, yaw 0°, pitch 20°, render distance 8, 376 loaded chunks), 1920×1080, VSync and Frame timing off, default pack settings. The test sets the game's limiter directly for 144 FPS.
+
+| Effect | Mean FPS at 60 / 144 | GPU load at 60 / 144 | Board power at 60 / 144 |
+| --- | --- | --- | --- |
+| Off | 59.9 / 142.9 | 3.7% / 7.2% | 32.9 / 39.3 W |
+| Sunlight | 59.8 / 143.0 | 5.6% / 9.6% | 35.6 / 43.6 W |
+| BSL 10.1.10 | 59.8 / 142.9 | 13.3% / 27.7% | 52.9 / 89.3 W |
+| Complementary Reimagined r5.10.1 | 59.9 / 143.1 | 15.0% / 30.4% | 56.3 / 97.3 W |
+
+Place the original ZIPs at `.tmp/packs/bsl-shaders.zip` and `.tmp/packs/complementary-reimagined.zip`. Run the following in separate terminals with the README environment. Keep sampling for 20 seconds after the test to flush buffered rows.
+
+```sh
+nvidia-smi --query-gpu=timestamp,utilization.gpu,power.draw --format=csv,noheader,nounits -lms 200 -f .tmp/power.csv
+bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=power
+```
+
+Average the device readings between each logged `startMs` and `endMs` (Unix milliseconds, convert the CSV from local time). Each row uses one five-second interval per limit after 2.5 seconds of settling, with 24–25 samples per interval. FPS is 1000 divided by mean frame time in ms. These are short whole-board readings including the desktop. They do not measure energy attributable to the mod alone.
+
 ### Load and memory before pack terrain
 
 These runs predate terrain programs, so the pack rows for Livermorium are out of date.

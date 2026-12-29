@@ -24,7 +24,8 @@ import kotlin.math.abs
  * Parts: "image" compares frames, "life" covers window and reload events, "packs" runs local packs,
  * "terrain" repeats the "life" events while local packs draw the terrain,
  * "items" checks both hands and edits the selected ZIP in place,
- * "speed" measures frame time over natural terrain, "reference" shoots the pack scene with every effect off,
+ * "speed" measures frame time over natural terrain, "power" repeats it at 60 and 144 FPS,
+ * "reference" shoots the pack scene with every effect off,
  * so another shader mod can draw it.
  */
 object WorldSmoke {
@@ -73,7 +74,8 @@ object WorldSmoke {
 
     private suspend fun SequenceScope<() -> Boolean>.select(source: String) {
         WorldEffects.choose(source)
-        yield { source == "Off" && WorldEffects.status == "Off" || WorldEffects.status.startsWith("Active") }
+        yield { WorldEffects.failure != null || source == "Off" && WorldEffects.status == "Off" || WorldEffects.status.startsWith("Active") }
+        check(WorldEffects.failure == null) { WorldEffects.status }
         check(source == "Off" || WorldEffects.splitsWorld)
         yield(after(700))
         println("WORLD ${Preferences.label(source)} ${WorldEffects.status} casters=${WorldEffects.casters} gpu=${WorldEffects.gpuMs}ms")
@@ -158,7 +160,7 @@ object WorldSmoke {
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
-            "speed" -> speed()
+            "speed", "power" -> speed()
             "reference" -> {
                 packScene()
                 yield(after(4000))
@@ -380,22 +382,24 @@ object WorldSmoke {
         yield { false }
     }
 
-    /** Frame times with no limiter, at a size where the GPU has real work. */
-    private suspend fun SequenceScope<() -> Boolean>.measure(name: String) {
+    /** Use the tracker directly for 144 Hz, between two steps of the options slider. */
+    private suspend fun SequenceScope<() -> Boolean>.measure(name: String, limit: Int = 260) {
         mc.options.enableVsync().set(false)
-        mc.options.framerateLimit().set(260)
+        mc.framerateLimitTracker.framerateLimit = limit
         mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
         System.gc()
         val heap = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } shr 20
         yield(after(2500))
-        println("WORLD begin $name heap=${heap}MB")
+        check(mc.framerateLimitTracker.framerateLimit == limit)
+        println("WORLD begin $name heap=${heap}MB startMs=${System.currentTimeMillis()}")
         frames = ArrayList(20_000)
         yield(after(5000))
+        val end = System.currentTimeMillis()
         val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
         frames = null
         check(times.size > 60) { "Too few frames: ${times.size}" }
-        println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} " +
+        println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} endMs=$end " +
             "mean=%.3f median=%.3f p95=%.3f p99=%.3f ms gpu=%.3f".format(java.util.Locale.ROOT, times.average(),
                 times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
     }
@@ -419,6 +423,15 @@ object WorldSmoke {
         println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
         val packs = listOf("bsl-shaders", "complementary-reimagined")
             .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
+        if (part == "power") {
+            check(!Client.timing) { "Disable Frame timing before measuring GPU load" }
+            for (source in listOf("Off", "Sunlight") + packs) {
+                select(source)
+                check(WorldEffects.notes.none { it.startsWith("gbuffers_") }) { WorldEffects.notes }
+                for (limit in listOf(60, 144)) measure("${Preferences.label(source)} cap $limit", limit)
+            }
+            return
+        }
         if ("iris" in label) return repeat(3) { measure("Off round $it") }
         // The order repeats, so drift during the run shows up as a difference between rounds.
         repeat(2) { round ->
