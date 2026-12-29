@@ -97,7 +97,9 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - Profile representative worlds before choosing bottlenecks. The tasks are in [0.4.0](#040--faster-game).
 - Validate jitter, motion vectors and depth reprojection first. Then evaluate DLSS Super Resolution, DLAA, FSR, XeSS and dynamic resolution against the same captures. Review the current official SDK and license for each platform before integration.
 - Evaluate frame generation and multi-frame generation only after establishing latency, UI separation, present ownership and lifetime guarantees.
-- Introduce portable Vulkan ray queries or ray tracing pipelines behind feature gates. Budget acceleration structure builds, updates and memory. Investigate path tracing separately after establishing denoising and temporal stability.
+- [x] Request optional Vulkan ray queries, report support and enablement, and verify hit and miss results on a translated test triangle. See [the probe results](docs/validation.md#vulkan-ray-query).
+- [ ] M: Schedule section geometry builds in Rust. Reject stale rebuilds and budget acceleration structure memory, updates and retirement.
+- [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
 ## 0.3.0 — Light shader pack

@@ -6,7 +6,7 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 | Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, 23 Rust tests | Passed |
+| Cargo format, Clippy with warnings denied, 27 Rust tests | Passed |
 | Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber, a small terrain pack and the local packs |
 | Pack import, JVM | Verified byte-for-byte installation, duplicate protection, invalid ZIP rejection and cleanup in a temporary directory |
 | Menu, 26.4.1 GPU client | Verified both key mappings, English and Russian resources, and settings and compatibility screen initialization at 320 × 240 with title and pause parents. Physical key presses, OS file drops and opening the file manager were not tested manually. |
@@ -15,6 +15,18 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 | `life` world test, 26.4.1 | Passed. Three resizes, three reloads, Nether and back, exit with an effect running. Minimize and fullscreen passed in one run with a visible window |
 | `terrain` world test, 26.4.1 | Passed. BSL and Complementary Reimagined survive two resizes, a reload, Nether and back, both transparency modes and exit |
 | `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon is refused with a reason |
+
+## Vulkan ray query
+
+Windows 11, GeForce RTX 5060 Ti, driver 610.88, Vulkan 1.4.341, hidden 854×480 client. The smoke tests used Khronos validation layer 1.4.370 from a local SDK directory. To reproduce in the README build environment, point `VK_LAYER_PATH` at the directory containing its manifest and DLL. Set `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`, `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT` and `VK_LOADER_DEBUG=layer`. Confirm that the loader inserted the device layer.
+
+| Gradle runClient arguments | Observed |
+| --- | --- |
+| `-PgpuTest` on 26.4.1 and with `-PminecraftVersion=26.4` | Ray Query enabled. The GPU returned `[1, 0, 0, 1]` on each version. All 15 raster readbacks passed per run. |
+| `-PgpuTest -PdisableRayQuery` on 26.4.1 | Physical support true, device feature disabled. Only the module probe ran. All 15 raster readbacks passed. |
+| `-PgpuTest -PworldTest=life` on 26.4.1 | All four rays matched after each resize (640×480, 1100×620, 854×480) and each of three resource reloads. Dimension changes and shutdown passed. |
+
+No Vulkan validation errors or synchronization hazards appeared in these runs. The loader reported a missing third-party overlay manifest. The opt-out run uses the same capable GPU. Hardware without ray query support and manual menu interaction remain untested. These probes trace only built-in test geometry.
 
 ## Held items and ZIP reload
 
@@ -88,7 +100,7 @@ Longer render distances, moving cameras and chunk loading were not measured.
 
 ## Not verified
 
-- Vulkan validation layers were not installed, so no run used them.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query.
 - Linux, AMD, Intel and non-Vulkan backends.
 - Pack images were inspected by eye. Sky, entity, hand, particle and weather programs do not run.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
