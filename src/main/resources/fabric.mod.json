@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "livermorium",
+  "version": "${version}",
+  "name": "Livermorium",
+  "description": "Native graphics diagnostics and shader pack inspection for RenderPearl.",
+  "environment": "client",
+  "entrypoints": {"client": ["dev.livermorium.Livermorium"]},
+  "mixins": ["livermorium.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "fabric-language-kotlin": ">=1.14.4",
+    "minecraft": ["26.4", "26.4.1"],
+    "java": ">=25"
+  }
+}

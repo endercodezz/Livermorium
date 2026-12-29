@@ -1,0 +1,8 @@
+.tmp/
+.gradle/
+.kotlin/
+build/
+target/
+run/
+.idea/
+*.iml
