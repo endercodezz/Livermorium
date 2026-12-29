@@ -70,7 +70,7 @@ The `fade` test passed on Windows 11, GeForce RTX 5070 Ti, NVIDIA 617.42, Minecr
 
 Windows 11, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, 854x480.
 
-The `sky` test uses a temporary pack that paints each part of the sky in one color, with the game's clouds enabled. Looking level from 100 blocks above the platform, none of the 286,944 pixels in the upper 70% of the frame was a gap, checked in the middle half of each row, with classic and improved transparency. With `sunPathRotation` at -40, the sun and moon were drawn where `sunPosition` and `moonPosition` point. Blocks stayed in front of the sky, and the End used the textured program.
+The `sky` test uses a temporary pack that paints each part of the sky in one color, with the game's clouds enabled. Looking level from 100 blocks above the platform, the test found no gaps in the upper 70% of the frame, checking the middle half of each row, with classic and improved transparency. With `sunPathRotation` at -40, the sun and moon were drawn where `sunPosition` and `moonPosition` point. Blocks stayed in front of the sky, and the End used the textured program.
 
 BSL and Complementary Reimagined look close to Iris at the horizon, judged by eye. The bright band in BSL was the game's clouds, which BSL discards. The `terrain` test repeated resize, reload, the Nether and shutdown with both packs. The `image`, `life`, `items`, `uniforms`, `packs`, `fade` and readback tests also passed.
 
