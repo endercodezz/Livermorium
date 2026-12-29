@@ -6,7 +6,7 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 
 | Check | Result |
 | --- | --- |
-| Cargo format, Clippy with warnings denied, 29 Rust tests | Passed |
+| Cargo format, Clippy with warnings denied, 31 Rust tests | Passed |
 | Gradle clean build and two JVM tests, 26.4 and 26.4.1 | Passed. The tests load the packaged library with JNI checking and compile every built-in effect, Amber, a small terrain pack and the local packs |
 | Pack import, JVM | Verified byte-for-byte installation, duplicate protection, invalid ZIP rejection and cleanup in a temporary directory |
 | Menu, 26.4.1 GPU client | Verified both key mappings, English and Russian resources, and settings and compatibility screen initialization at 320 × 240 with title and pause parents. Physical key presses, OS file drops and opening the file manager were not tested manually. |
@@ -27,6 +27,12 @@ Windows 11, GeForce RTX 5060 Ti, driver 610.88, Vulkan 1.4.341, hidden 854×480 
 | `-PgpuTest -PworldTest=life` on 26.4.1 | All four rays matched after each resize (640×480, 1100×620, 854×480) and each of three resource reloads. Dimension changes and shutdown passed. |
 
 No Vulkan validation errors or synchronization hazards appeared in these runs. The loader reported a missing third-party overlay manifest. The opt-out run uses the same capable GPU. Hardware without ray query support and manual menu interaction remain untested. These probes trace only built-in test geometry.
+
+### Ray diagnostics screen
+
+One 26.4.1 run with `-PgpuTest` and the validation settings above logged 2,304 bytes for one BLAS, 4,096 bytes for both TLAS and 5,888 bytes of scratch space (12,288 bytes combined). The measured build intervals were 48,256 ns and 47,232 ns respectively. These single measurements include synchronization and are specific to the tiny probe. They do not predict chunk costs.
+
+The smoke client captures the screen under `.tmp/shots/ray-query.png` or `.tmp/shots/ray-fallback.png`. Check that the enabled view shows both allocations and build times. The opt-out view must show the disabled state with no stale numbers. Rust tests cover fractional timestamp periods, counter wrap and missing timing support.
 
 ## Held items and ZIP reload
 
