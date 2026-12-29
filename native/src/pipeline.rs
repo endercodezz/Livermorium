@@ -1,0 +1,667 @@
+//! Turn an untrusted pack into a validated plan of shadow and fullscreen passes.
+//! World geometry stays with the game. Programs that replace it are reported, not run.
+use crate::glsl::{self, Kind};
+use crate::preprocess::{self, Mode};
+use crate::shaderpack::{Sources, clip};
+use crate::uniforms::Layout;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Result<T> = std::result::Result<T, String>;
+
+const MAX_PASSES: usize = 64;
+/// RenderPearl accepts four color attachments per subpass.
+const MAX_ATTACHMENTS: usize = 4;
+
+pub struct Pass {
+    pub name: String,
+    pub vertex: String,
+    pub fragment: String,
+    pub samplers: Vec<(String, u32)>,
+    /// Color buffers written, in attachment order. Empty means the game's color target.
+    pub targets: Vec<u8>,
+    /// Color buffers that need a mip chain before this pass.
+    pub mipmaps: Vec<u8>,
+    /// Buffers whose front and back images are exchanged after this pass.
+    pub flips: Vec<u8>,
+}
+
+#[derive(Clone)]
+pub struct Buffer {
+    pub format: String,
+    pub clear: bool,
+}
+
+pub struct Shadow {
+    pub pass: Pass,
+    pub size: u32,
+    pub distance: f32,
+}
+
+pub struct Plan {
+    pub shadow: Option<Shadow>,
+    pub passes: Vec<Pass>,
+    pub buffers: BTreeMap<u8, Buffer>,
+    /// Sampler resource, optional pass-name prefix and image path inside the shaders folder.
+    pub textures: Vec<(String, String, String)>,
+    pub noise: u32,
+    pub sun_rotation: f32,
+    pub layout: Layout,
+    pub notes: Vec<String>,
+}
+
+/// Conventional options found in GLSL sources: name to (default, choices).
+pub fn options(files: &Sources) -> BTreeMap<String, (String, Vec<String>)> {
+    let mut found = BTreeMap::new();
+    let mut toggles = BTreeMap::new();
+    let mut tested = BTreeSet::new();
+    for (path, text) in files {
+        if path.ends_with(".properties") {
+            continue;
+        }
+        for line in text.lines().filter(|l| l.len() < 1024) {
+            let line = line.trim();
+            let (disabled, body) = match line.strip_prefix("//") {
+                Some(rest) => (true, rest.trim_start()),
+                None => (false, line),
+            };
+            if let Some(name) = line
+                .strip_prefix("#ifdef")
+                .or_else(|| line.strip_prefix("#ifndef"))
+            {
+                tested.insert(name.split_whitespace().next().unwrap_or_default());
+            } else if line.starts_with("#if") || line.starts_with("#elif") {
+                tested.extend(
+                    line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .filter(|w| preprocess::identifier(w)),
+                );
+            }
+            let Some(define) = body.strip_prefix("#define ") else {
+                continue;
+            };
+            let (code, comment) = define.split_once("//").unwrap_or((define, ""));
+            let words = code.split_whitespace().collect::<Vec<_>>();
+            match words.as_slice() {
+                [name] if preprocess::identifier(name) => {
+                    toggles.entry(*name).or_insert(!disabled);
+                }
+                [name, default] if !disabled && preprocess::identifier(name) => {
+                    let values = comment
+                        .split_once('[')
+                        .and_then(|(_, s)| s.split_once(']'))
+                        .map(|(s, _)| s.split_whitespace().collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    if (2..=256).contains(&values.len())
+                        && values.contains(default)
+                        && values.iter().all(|v| {
+                            v.len() <= 32
+                                && v.bytes()
+                                    .all(|c| c.is_ascii_alphanumeric() || b"+-._".contains(&c))
+                        })
+                    {
+                        found.entry((*name).to_owned()).or_insert_with(|| {
+                            (
+                                (*default).to_owned(),
+                                values.into_iter().map(str::to_owned).collect(),
+                            )
+                        });
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    // A bare define is an option only when some source tests it. Others are include guards.
+    for (name, on) in toggles {
+        if tested.contains(name) && !name.ends_with("_GLSL") {
+            found
+                .entry(name.to_owned())
+                .or_insert_with(|| (on.to_string(), vec!["true".to_owned(), "false".to_owned()]));
+        }
+    }
+    found
+}
+
+/// Parse "key = value" lines. Later active definitions replace earlier ones.
+fn properties(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with(['#', '!']))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| {
+            (
+                k.trim().to_owned(),
+                v.split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        })
+        .collect()
+}
+
+/// Names of the "profile.<name>" presets a pack declares.
+pub fn profiles(files: &Sources) -> Vec<String> {
+    let text = files.get("shaders.properties").map_or("", String::as_str);
+    let mut names: Vec<String> = Vec::new();
+    for (key, _) in properties(text) {
+        if let Some(name) = key.strip_prefix("profile.")
+            && preprocess::identifier(name)
+            && !names.iter().any(|n| n == name)
+            && names.len() < 32
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// Option values a preset selects. Presets can include others, later entries win.
+fn profile(files: &Sources, name: &str, depth: usize, chosen: &mut BTreeMap<String, String>) {
+    let text = files.get("shaders.properties").map_or("", String::as_str);
+    let key = format!("profile.{name}");
+    let Some((_, value)) = properties(text).into_iter().rev().find(|(k, _)| *k == key) else {
+        return;
+    };
+    for word in value.split_whitespace().take(1024) {
+        if let Some(parent) = word.strip_prefix("profile.") {
+            if depth < 8 {
+                profile(files, parent, depth + 1, chosen);
+            }
+        } else if let Some((option, value)) = word.split_once(['=', ':']) {
+            chosen.insert(option.into(), value.into());
+        } else if let Some(option) = word.strip_prefix('!') {
+            chosen.insert(option.into(), "false".into());
+        } else {
+            chosen.insert(word.into(), "true".into());
+        }
+    }
+}
+
+/// Directory for a dimension, with the conventional fallback to the pack root.
+fn directory(files: &Sources, dimension: &str) -> String {
+    let mut folder = match dimension {
+        "minecraft:the_nether" => "world-1",
+        "minecraft:the_end" => "world1",
+        _ => "world0",
+    }
+    .to_owned();
+    if let Some(text) = files.get("dimension.properties") {
+        let entries = properties(text);
+        let named = |wanted: &str| {
+            entries.iter().find_map(|(key, value)| {
+                let name = key.strip_prefix("dimension.")?;
+                value
+                    .split_whitespace()
+                    .any(|v| v == wanted)
+                    .then(|| name.to_owned())
+            })
+        };
+        if let Some(name) = named(dimension).or_else(|| named("*")) {
+            folder = name;
+        }
+    }
+    let prefix = format!("{folder}/");
+    if files
+        .keys()
+        .any(|k| k.starts_with(&prefix) && k.ends_with(".fsh"))
+    {
+        prefix
+    } else {
+        String::new()
+    }
+}
+
+fn format(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "R8" => "R8_UNORM",
+        "RG8" => "RG8_UNORM",
+        "RGB8" | "RGBA8" | "RGBA" | "RGB" | "RGBA4" | "RGB5_A1" | "RGB565" | "R3_G3_B2" => {
+            "RGBA8_UNORM"
+        }
+        "R16" => "R16_UNORM",
+        "RG16" => "RG16_UNORM",
+        "RGB16" | "RGBA16" => "RGBA16_UNORM",
+        "R16F" => "R16_FLOAT",
+        "RG16F" => "RG16_FLOAT",
+        "RGB16F" | "RGBA16F" | "RGB9_E5" => "RGBA16_FLOAT",
+        "R32F" => "R32_FLOAT",
+        "RG32F" => "RG32_FLOAT",
+        "RGB32F" | "RGBA32F" => "RGBA32_FLOAT",
+        "R8_SNORM" => "R8_SNORM",
+        "RG8_SNORM" => "RG8_SNORM",
+        "RGB8_SNORM" | "RGBA8_SNORM" => "RGBA8_SNORM",
+        "RGB10_A2" => "RGB10A2_UNORM",
+        "R11F_G11F_B10F" => "RG11B10_FLOAT",
+        _ => return None,
+    })
+}
+
+/// Buffer index for "colortex3Suffix" or a legacy alias such as "gaux1Suffix".
+fn buffer_constant(name: &str, suffix: &str) -> Option<u8> {
+    let base = name.strip_suffix(suffix)?;
+    match base {
+        "gcolor" => Some(0),
+        "gdepth" => Some(1),
+        "gnormal" => Some(2),
+        "composite" => Some(3),
+        "gaux1" => Some(4),
+        "gaux2" => Some(5),
+        "gaux3" => Some(6),
+        "gaux4" => Some(7),
+        _ => glsl::color_index(base),
+    }
+}
+
+/// Order of a fullscreen program: prepare, deferred, composite, final.
+fn rank(stem: &str) -> Option<u32> {
+    if stem == "final" {
+        return Some(400);
+    }
+    for (base, prefix) in [(100, "prepare"), (200, "deferred"), (300, "composite")] {
+        if let Some(suffix) = stem.strip_prefix(prefix) {
+            if suffix.is_empty() {
+                return Some(base);
+            }
+            let number = suffix.parse::<u32>().ok()?;
+            return (1..=99).contains(&number).then_some(base + number);
+        }
+    }
+    None
+}
+
+pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -> Result<Plan> {
+    let dir = directory(files, dimension);
+    // Explicit settings take precedence over the selected preset.
+    let mut preset = BTreeMap::new();
+    if let Some(name) = settings.get("PROFILE") {
+        profile(files, name, 0, &mut preset);
+    }
+    let mut merged: BTreeMap<&str, &str> = preset
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    merged.extend(settings);
+    let settings = &merged;
+    let mut notes = Vec::new();
+    let mut options: BTreeMap<String, String> = options(files)
+        .into_iter()
+        .map(|(name, (default, values))| {
+            let value = settings
+                .get(name.as_str())
+                .filter(|v| values.iter().any(|known| known == *v))
+                .map_or(default, |v| (*v).to_owned());
+            (name, value)
+        })
+        .collect();
+    let base = [
+        ("MC_VERSION", "260400"),
+        ("MC_GL_VERSION", "460"),
+        ("MC_GLSL_VERSION", "460"),
+        ("MC_RENDER_QUALITY", "1.0"),
+        ("MC_SHADOW_QUALITY", "1.0"),
+        ("MC_HAND_DEPTH", "0.125"),
+    ];
+    let mut macros: Vec<(&str, &str)> = base.to_vec();
+    macros.extend(
+        options
+            .iter()
+            .filter(|(_, v)| *v != "false")
+            .map(|(k, v)| (k.as_str(), if v == "true" { "" } else { v.as_str() })),
+    );
+    let props = match files.get("shaders.properties") {
+        Some(_) => properties(
+            &preprocess::run(
+                files,
+                "shaders.properties",
+                &macros,
+                &BTreeMap::new(),
+                Mode::Properties,
+            )?
+            .code,
+        ),
+        None => Vec::new(),
+    };
+    options.extend(base.map(|(k, v)| (k.to_owned(), v.to_owned())));
+    let property = |key: &str| {
+        props
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    let enabled = |stem: &str| -> Result<bool> {
+        for key in [
+            format!("program.{dir}{stem}.enabled"),
+            format!("program.{stem}.enabled"),
+        ] {
+            if let Some(value) = property(&key) {
+                return preprocess::enabled(value, &options).map_err(|e| format!("{key}: {e}"));
+            }
+        }
+        Ok(true)
+    };
+
+    let mut ranked = BTreeMap::new();
+    let mut geometry = 0;
+    let mut shadow_program = false;
+    for key in files.keys() {
+        let Some(name) = key.strip_prefix(dir.as_str()).filter(|n| !n.contains('/')) else {
+            continue;
+        };
+        let Some((stem, extension)) = name.rsplit_once('.') else {
+            continue;
+        };
+        match extension {
+            "csh" if enabled(stem)? => {
+                return Err(format!("Compute program {} is unsupported", clip(stem)));
+            }
+            "gsh" if rank(stem).is_some() || stem == "shadow" => {
+                return Err(format!("Geometry stage {} is unsupported", clip(stem)));
+            }
+            "fsh" if stem == "shadow" => shadow_program = enabled(stem)?,
+            "fsh" => match rank(stem) {
+                Some(order) if enabled(stem)? => {
+                    if ranked.insert(order, stem).is_some() {
+                        return Err("Duplicate program number".into());
+                    }
+                }
+                Some(_) => (),
+                None => geometry += 1,
+            },
+            _ => (),
+        }
+    }
+    if ranked.is_empty() || ranked.len() > MAX_PASSES {
+        return Err(format!("Expected 1-{MAX_PASSES} fullscreen passes"));
+    }
+    if geometry > 0 {
+        notes.push(format!("{geometry} geometry programs"));
+    }
+
+    let mut layout = Layout::with_custom(
+        props.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        &mut notes,
+    );
+    let mut constants: BTreeMap<String, String> = BTreeMap::new();
+    let mut total = 0;
+    let mut stage = |path: &str| -> Result<Option<preprocess::Output>> {
+        if !files.contains_key(path) {
+            return Ok(None);
+        }
+        let output = preprocess::run(files, path, &base, settings, Mode::Glsl)?;
+        total += output.code.len();
+        if total > 64 << 20 {
+            return Err("Pack exceeds the expansion budget".into());
+        }
+        Ok(Some(output))
+    };
+    let mut build = |stem: &str, kind: Kind, layout: &mut Layout| -> Result<Pass> {
+        let fragment = stage(&format!("{dir}{stem}.fsh"))?.ok_or("Missing fragment stage")?;
+        let vertex = stage(&format!("{dir}{stem}.vsh"))?;
+        let mut mipmaps = Vec::new();
+        for (name, value) in vertex
+            .iter()
+            .flat_map(|v| &v.constants)
+            .chain(&fragment.constants)
+        {
+            if let Some(index) = buffer_constant(name, "MipmapEnabled") {
+                if value == "true" {
+                    mipmaps.push(index);
+                }
+            } else {
+                constants.insert(name.clone(), value.clone());
+            }
+        }
+        let code = vertex.map_or(glsl::DEFAULT_VERTEX.to_owned(), |v| v.code);
+        let linked = glsl::link(&code, &fragment.code, kind, layout)?;
+        let mut targets = Vec::new();
+        if stem != "final" && kind == Kind::Fullscreen {
+            targets = fragment.targets.unwrap_or_else(|| (0..8).collect());
+            targets.truncate(linked.outputs);
+            let unique: BTreeSet<_> = targets.iter().collect();
+            if unique.len() != targets.len() || targets.iter().any(|t| *t >= 32) {
+                return Err("Invalid color attachments".into());
+            }
+            if targets.len() > MAX_ATTACHMENTS {
+                return Err(format!("More than {MAX_ATTACHMENTS} color attachments"));
+            }
+        }
+        mipmaps.sort_unstable();
+        mipmaps.dedup();
+        mipmaps.retain(|m| {
+            linked
+                .samplers
+                .iter()
+                .any(|(name, _)| glsl::color_index(name) == Some(*m))
+        });
+        let mut flips = targets.clone();
+        for index in 0..32u8 {
+            match property(&format!("flip.{stem}.colortex{index}")) {
+                Some("true") if !flips.contains(&index) => flips.push(index),
+                Some("false") => flips.retain(|f| *f != index),
+                _ => (),
+            }
+        }
+        Ok(Pass {
+            name: stem.to_owned(),
+            vertex: linked.vertex,
+            fragment: linked.fragment,
+            samplers: linked.samplers,
+            targets,
+            mipmaps,
+            flips,
+        })
+    };
+    let mut passes = Vec::new();
+    for stem in ranked.values() {
+        passes
+            .push(build(stem, Kind::Fullscreen, &mut layout).map_err(|e| format!("{stem}: {e}"))?);
+    }
+    let samples = |name: &str| {
+        passes
+            .iter()
+            .any(|p| p.samplers.iter().any(|(s, _)| s.starts_with(name)))
+    };
+    let mut shadow_pass = None;
+    // Without a shadow program the map stays empty, which reads as fully lit.
+    if samples("shadow") && shadow_program {
+        shadow_pass =
+            Some(build("shadow", Kind::Shadow, &mut layout).map_err(|e| format!("shadow: {e}"))?);
+    }
+
+    let number = |name: &str, default: f32, low: f32, high: f32| {
+        constants
+            .get(name)
+            .and_then(|v| v.trim_end_matches(['f', 'F']).parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(default)
+            .clamp(low, high)
+    };
+    let shadow = shadow_pass.map(|pass| Shadow {
+        pass,
+        size: number("shadowMapResolution", 1024.0, 256.0, 8192.0) as u32,
+        distance: number("shadowDistance", 160.0, 16.0, 512.0),
+    });
+    let mut used: BTreeSet<u8> = BTreeSet::from([0]);
+    for pass in &passes {
+        used.extend(&pass.targets);
+        used.extend(&pass.flips);
+        used.extend(
+            pass.samplers
+                .iter()
+                .filter_map(|(s, _)| glsl::color_index(s)),
+        );
+    }
+    let mut buffers: BTreeMap<u8, Buffer> = used
+        .into_iter()
+        .map(|index| {
+            (
+                index,
+                Buffer {
+                    format: "RGBA8_UNORM".into(),
+                    clear: true,
+                },
+            )
+        })
+        .collect();
+    for (name, value) in &constants {
+        if let Some(buffer) =
+            buffer_constant(name, "Format").and_then(|index| buffers.get_mut(&index))
+        {
+            buffer.format = format(value)
+                .ok_or_else(|| format!("Unsupported buffer format {}", clip(value)))?
+                .into();
+        } else if let Some(buffer) =
+            buffer_constant(name, "Clear").and_then(|index| buffers.get_mut(&index))
+        {
+            buffer.clear = value != "false";
+        }
+    }
+    let mut textures = Vec::new();
+    for (key, value) in &props {
+        let Some(name) = key.strip_prefix("texture.") else {
+            continue;
+        };
+        let (prefix, sampler) = match name.split_once('.') {
+            Some((stage, sampler)) => (stage, sampler),
+            None if name == "noise" => ("", "noisetex"),
+            None => continue,
+        };
+        if !matches!(prefix, "" | "prepare" | "deferred" | "composite") {
+            continue;
+        }
+        let index = buffer_constant(sampler, "");
+        let resource = match index {
+            Some(index) => format!("colortex{index}"),
+            None if sampler == "noisetex" => "noisetex".into(),
+            None => continue,
+        };
+        if !passes
+            .iter()
+            .any(|p| p.name.starts_with(prefix) && p.samplers.iter().any(|(s, _)| *s == resource))
+        {
+            continue;
+        }
+        if value.ends_with(".png") && !value.contains(':') {
+            textures.push((resource, prefix.to_owned(), value.clone()));
+        } else {
+            notes.push(format!("texture {}", clip(value)));
+        }
+    }
+    if passes
+        .iter()
+        .any(|p| p.samplers.iter().any(|(s, _)| s == "missing"))
+    {
+        notes.push("unknown samplers read black".into());
+    }
+    let missing: Vec<_> = layout.missing().map(str::to_owned).collect();
+    if !missing.is_empty() {
+        notes.push(format!("uniforms read zero: {}", missing.join(", ")));
+    }
+    Ok(Plan {
+        shadow,
+        passes,
+        buffers,
+        textures,
+        noise: number("noiseTextureResolution", 256.0, 16.0, 1024.0) as u32,
+        sun_rotation: number("sunPathRotation", 0.0, -90.0, 90.0),
+        layout,
+        notes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COLOR: &str = "varying vec2 texcoord; uniform sampler2D colortex0; void main(){ gl_FragColor = texture2D(colortex0, texcoord); }";
+
+    fn sources(files: &[(&str, &str)]) -> Sources {
+        files
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    fn names(files: &Sources, dimension: &str, settings: &[(&str, &str)]) -> Vec<String> {
+        plan(files, dimension, &settings.iter().copied().collect())
+            .unwrap()
+            .passes
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    }
+
+    #[test]
+    fn orders_and_selects_programs() {
+        let files = sources(&[
+            ("final.fsh", COLOR),
+            ("composite10.fsh", COLOR),
+            ("composite2.fsh", COLOR),
+            ("deferred1.fsh", COLOR),
+            ("gbuffers_water.fsh", "not compiled"),
+            ("world-1/final.fsh", COLOR),
+            ("lib/s.glsl", "#define BLOOM\n#ifdef BLOOM\n#endif"),
+            (
+                "shaders.properties",
+                "program.composite2.enabled = BLOOM\nprofile.LOW = profile.BASE\nprofile.BASE = !BLOOM",
+            ),
+        ]);
+        let world = "minecraft:overworld";
+        assert_eq!(
+            names(&files, world, &[]),
+            ["deferred1", "composite2", "composite10", "final"]
+        );
+        assert_eq!(
+            names(&files, world, &[("BLOOM", "false")]),
+            ["deferred1", "composite10", "final"]
+        );
+        assert_eq!(names(&files, "minecraft:the_nether", &[]), ["final"]);
+        assert_eq!(profiles(&files), ["LOW", "BASE"]);
+        let low = [("PROFILE", "LOW")];
+        assert_eq!(
+            names(&files, world, &low),
+            ["deferred1", "composite10", "final"]
+        );
+        let both = [("PROFILE", "LOW"), ("BLOOM", "true")];
+        assert_eq!(names(&files, world, &both).len(), 4);
+    }
+
+    #[test]
+    fn reads_buffers_flips_and_shadow_settings() {
+        let shadowed = "varying vec2 texcoord; uniform sampler2DShadow shadowtex0; uniform sampler2D gaux1;
+            const bool gaux1MipmapEnabled = true;
+            /* const int colortex4Format = R11F_G11F_B10F; */ const bool colortex4Clear = false;
+            const int shadowMapResolution = 2048; //[1024 2048]
+            void main(){ /* RENDERTARGETS: 0,4 */ gl_FragData[0] = shadow2D(shadowtex0, vec3(texcoord, 0.5)); gl_FragData[1] = texture2D(gaux1, texcoord); }";
+        let caster = "varying vec2 uv; uniform sampler2D tex; void main(){ gl_FragData[0] = texture2D(tex, uv); }";
+        let files = sources(&[
+            ("composite.fsh", shadowed),
+            ("shadow.fsh", caster),
+            (
+                "shadow.vsh",
+                "varying vec2 uv; void main(){ gl_Position = ftransform(); uv = gl_MultiTexCoord0.st; }",
+            ),
+            ("shaders.properties", "flip.composite.colortex0=false"),
+        ]);
+        let plan = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        assert_eq!(plan.passes[0].targets, [0, 4]);
+        assert_eq!(plan.passes[0].flips, [4]);
+        assert_eq!(plan.passes[0].mipmaps, [4]);
+        assert_eq!(plan.buffers[&4].format, "RG11B10_FLOAT");
+        assert!(!plan.buffers[&4].clear);
+        let shadow = plan.shadow.unwrap();
+        assert_eq!((shadow.size, shadow.distance), (2048, 160.0));
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_run() {
+        for files in [
+            sources(&[("final.fsh", COLOR), ("composite.csh", "")]),
+            sources(&[("readme.glsl", "")]),
+            sources(&[("gbuffers_water.fsh", COLOR)]),
+            sources(&[(
+                "final.fsh",
+                "uniform sampler3D lut; void main(){ gl_FragColor = texture3D(lut, vec3(0.0)); }",
+            )]),
+        ] {
+            assert!(plan(&files, "minecraft:overworld", &BTreeMap::new()).is_err());
+        }
+    }
+}
