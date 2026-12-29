@@ -82,7 +82,7 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - [ ] M: Add Performance, Balanced and Ultra presets. They set the shadow map size and distance and the pack's own profile.
 - [ ] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
 - [ ] S: Show the measured frame time next to the current preset.
-- [ ] L: Add an upscaling choice (Quality, Balanced, Performance, Off) once DLSS, FSR or XeSS works. See [performance and hardware](#performance-and-hardware).
+- [ ] L: Add an upscaling choice (Quality, Balanced, Performance, Off) once DLSS, FSR or XeSS works. See [0.5.0](#050--nvidia-rtx).
 - [ ] L: Add a ray tracing switch once the [reference pack](#060--livermorium-reference-shader-pack) supports it.
 
 ### Check before a release
@@ -98,8 +98,7 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references, Vulkan integration steps and acceptance tests.
 
 - Profile representative worlds before choosing bottlenecks. The tasks are in [0.4.0](#040--faster-game).
-- Validate jitter, motion vectors and depth reprojection first. Then evaluate DLSS Super Resolution, DLAA, FSR, XeSS and dynamic resolution against the same captures. Review the current official SDK and license for each platform before integration.
-- Evaluate frame generation and multi-frame generation only after establishing latency, UI separation, present ownership and lifetime guarantees.
+- Upscaling, frame generation and ray-traced lighting are planned in [0.5.0](#050--nvidia-rtx).
 - [x] Request optional Vulkan ray queries, report support and enablement, and verify hit and miss results on a translated test triangle. See [the probe results](docs/validation.md#vulkan-ray-query).
 - [x] Show device features, test BLAS and TLAS allocations, temporary memory and GPU build times in the Vulkan diagnostic screen.
 - [ ] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds.
@@ -110,48 +109,9 @@ See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
-## 0.3.0 — Light shader pack
-
-An original pack that looks good on weak PCs. It comes before the ray tracing pack because more people can use it.
-
-The goal is 144 FPS, which leaves 6.9 ms for a whole frame. Targets at 1920x1080 in the `speed` test scene:
-
-- At most 0.8 ms added to the frame on an RTX 5060 Ti. For scale, Sunlight adds about 0.3 ms and BSL about 2.6 ms.
-- On that card with High, a steady 144 FPS: 99% of frames within 6.9 ms, and GPU load under 30% with the limit on.
-- On a card like the GTX 1650, 144 FPS with Low and 120 FPS with Medium.
-- On integrated graphics, never below 60 FPS with Low.
-
-These are goals, not results. No weak PC has been tested yet, and a slow processor can miss them without any shaders.
-
-Prepare:
-
-- [ ] S ★: Find someone with a weak PC and record the `speed` test there with effects off, Sunlight and BSL.
-- [ ] S: Choose a license for the pack. The rest of the project uses Apache 2.0.
-- [ ] S: Create `shaderpacks/livermorium-light/` with a pack that changes nothing, and test that it loads.
-- [ ] S: Give every pass a time budget, and record its real cost in [validation](docs/validation.md).
-
-Build the look, one pass at a time:
-
-- [ ] S: Warm sun, cool shade and tone mapping.
-- [ ] M: Soft shadows.
-- [ ] M: Water with waves and a sky reflection, without ray marching.
-- [ ] M: Sky and sunset colors. Needs the pack sky programs from 0.2.0.
-- [ ] S: Distance fog that matches the sky.
-- [ ] S: Glow around bright blocks at half resolution.
-- [ ] S: Waving leaves and grass.
-
-Make it fast:
-
-- [ ] M: Use the cheaper distant shadows from [0.2.0](#match-and-beat-iris-and-sodium-in-speed).
-- [ ] S: Add Low, Medium and High profiles. Low must stay close to the cost of Sunlight.
-- [ ] M: Lower quality automatically when a frame goes over budget, without visible jumps.
-- [ ] L: Render the world at a lower resolution and upscale it with FSR. Check its license first.
-
-Done when every target is measured, and the pack has comparison screenshots with vanilla and BSL.
-
 ## 0.4.0 — Faster game
 
-Make the game itself faster, with or without shaders. On a weak PC the game can be slow before any shader runs, so a light pack alone is not enough.
+Make the game itself faster, with or without shaders. The game can be slow before any shader runs, so fast shaders alone are not enough.
 
 Only the client changes. Mob behavior, redstone and world generation stay as they are. Every optimization has a switch, and turns itself off when another mod already does the same job.
 
@@ -180,10 +140,63 @@ Decide after measuring:
 
 Done when each optimization has a measurement with the switch on and off, and the image stays the same.
 
+## 0.5.0 — NVIDIA RTX
+
+Bring the RTX features that work with Vulkan to Minecraft. Every feature is optional, shows up only when the hardware supports it, and leaves the normal renderer untouched when off. See [what Vulkan supports today](docs/nvidia-rtx.md#vulkan-support-by-feature). Review the license of each SDK before adding it.
+
+Prepare the data that every feature below needs:
+
+- [ ] M: Render motion vectors for terrain, then for mobs and the hand.
+- [ ] M: Add camera jitter and check depth and motion with a debug view.
+- [ ] M: Keep the HUD and the world in separate images.
+
+Upscaling and antialiasing:
+
+- [ ] M: DLAA at full resolution. It is the simplest check that the data is right.
+- [ ] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
+- [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
+- [ ] S: Dynamic resolution that holds a chosen frame rate.
+
+Latency and frame generation:
+
+- [ ] M: Reflex. Frame generation requires it, and it lowers input lag on its own.
+- [ ] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the notes](docs/nvidia-rtx.md#vulkan-support-by-feature).
+- [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
+- [ ] M: Multi Frame Generation on RTX 50.
+- [ ] S: Show rendered FPS, displayed FPS and latency separately, so generated frames never hide a slow game.
+
+Ray-traced light. The first steps are in [performance and hardware](#performance-and-hardware):
+
+- [ ] L: Sun shadows, ambient occlusion and reflections.
+- [ ] L: Light from torches, lava and other glowing blocks with RTXDI.
+- [ ] L: Bounced light with a radiance cache (SHaRC).
+- [ ] L: Clean up noise with NRD on any card, and with DLSS Ray Reconstruction on RTX.
+- [ ] L: Path tracing as an experimental preset.
+
+Research, not promised:
+
+- [ ] Opacity micromaps for faster rays through leaves and grass.
+- [ ] RTX Mega Geometry for large render distances.
+- [ ] Shader Execution Reordering for path tracing.
+- [ ] Neural texture compression for high-resolution packs, and neural shaders.
+- [ ] DLSS 5 neural rendering, once NVIDIA documents Vulkan support. Check that it keeps Minecraft's look.
+- [ ] Dynamic Multi Frame Generation, if the Direct3D 12 output works for it.
+
+Done when each feature has image and timing comparisons with the switch on and off, and unsupported hardware falls back cleanly.
+
 ## 0.6.0 — Livermorium reference shader pack
 
-Ship an original shader pack in this repository under `shaderpacks/livermorium/`. Use it as a visual showcase and a working example for shader authors.
+Ship an original shader pack in this repository under `shaderpacks/livermorium/`. Use it as a visual showcase and a working example for shader authors. There is no separate light pack. This one has to be fast as well.
 
 - Target ray-traced lighting, reflections and shadows through Vulkan Ray Tracing on NVIDIA RTX and other compatible GPUs. Include a raster fallback and an experimental path tracing preset when available.
-- Supply the engine with the depth, motion vectors and temporal data needed for DLSS Super Resolution, DLAA, FSR and XeSS. Demonstrate dynamic resolution, Frame Generation and Multi Frame Generation through Livermorium on supported hardware.
+- Use the upscaling, frame generation and ray tracing from [0.5.0](#050--nvidia-rtx). The pack must also look good with all of them off.
 - Include source files, quality presets, integration notes and reproducible comparison scenes. Document which features each preset requires and publish results only for tested configurations.
+
+Keep it fast. The goal is 144 FPS, which leaves 6.9 ms for a whole frame:
+
+- [ ] S: On an RTX 5060 Ti at 1920x1080 in the `speed` test scene, keep 99% of frames within 6.9 ms with the default preset, without upscaling or generated frames. This is a goal, not a result.
+- [ ] S: Give every pass a time budget and record its real cost in [validation](docs/validation.md).
+- [ ] S: Add Low, Medium, High and Ultra profiles. Low uses only the raster path.
+- [ ] M: Use the cheaper distant shadows from [0.2.0](#match-and-beat-iris-and-sodium-in-speed).
+- [ ] M: Lower quality automatically when a frame goes over budget, without visible jumps.
+- [ ] S: Choose a license for the pack. The rest of the project uses Apache 2.0.
