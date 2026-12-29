@@ -109,6 +109,7 @@ tasks.test {
 
 loom {
     runs.named("client") {
+        if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
         if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")
         providers.gradleProperty("runSuffix").orNull?.let { jvmArguments.add("-Dlv.runSuffix=-$it") }
         if (gpuTest && providers.gradleProperty("showWindow").isPresent) jvmArguments.add("-Dlv.showWindow=true")

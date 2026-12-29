@@ -17,15 +17,26 @@ object GpuSmoke {
     private val filters = listOf("Identity", "Depth", "Monochrome", "Sunlight",
         "zip:" + java.nio.file.Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())
 
+    fun verifyProbe() {
+        val vk = (RenderSystem.getDevice() as dev.livermorium.mixin.DeviceAccess).livermoriumBackend()
+            as com.mojang.renderpearl.backend.vulkan.VulkanDevice
+        val rayState = RaySupport.check(vk)
+        println("RAY STATE $rayState")
+        check(rayState != RaySupport.State.UNKNOWN)
+        if (RaySupport.disabled) check(rayState != RaySupport.State.ENABLED)
+        else check(rayState != RaySupport.State.DISABLED)
+        val probe = Client.probe()
+        check("Module OK" in probe && !probe.startsWith("Error:")) { probe }
+        check(("Ray Query [1, 0, 0, 1]" in probe) == (rayState == RaySupport.State.ENABLED)) { probe }
+    }
+
     fun tick(mc: Minecraft) {
         if (System.getProperty("lv.worldTest") != null) return WorldSmoke.tick(mc)
         if (n == 0 && mc.gui.overlay() != null) return
         ++n
         if (n < 30) return
         if (n == 30) {
-            val vk = (RenderSystem.getDevice() as dev.livermorium.mixin.DeviceAccess).livermoriumBackend()
-                as com.mojang.renderpearl.backend.vulkan.VulkanDevice
-            println("RAY STATE ${RaySupport.check(vk)}")
+            verifyProbe()
             check(mc.options.keyMappings.count { it === Controls.settings } == 1)
             check(mc.options.keyMappings.count { it === Controls.toggle } == 1)
             check(ui("folder").string != "livermorium.folder")

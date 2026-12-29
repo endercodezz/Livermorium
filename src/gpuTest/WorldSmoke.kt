@@ -273,6 +273,7 @@ object WorldSmoke {
     private suspend fun SequenceScope<() -> Boolean>.life() {
         select("Sunlight")
         fun healthy(event: String) {
+            GpuSmoke.verifyProbe()
             println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
             check(WorldEffects.status.removeSuffix(" | no shadows") == "Active: shadow > deferred") { "$event: ${WorldEffects.status}" }
         }
