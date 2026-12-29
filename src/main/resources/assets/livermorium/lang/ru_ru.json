@@ -63,5 +63,22 @@
   "livermorium.ray.UNSUPPORTED": "нет поддержки",
   "livermorium.ray.DISABLED": "доступно, выкл.",
   "livermorium.ray.ENABLED": "вкл.",
-  "livermorium.ray.passed": "Проверка лучей пройдена (4/4) · %s"
+  "livermorium.ray.passed": "Проверка лучей пройдена (4/4) · %s",
+  "livermorium.ray.title": "Vulkan · Диагностика RTX",
+  "livermorium.ray.feature": "Функция Vulkan",
+  "livermorium.ray.support": "Поддержка",
+  "livermorium.ray.active": "Включено",
+  "livermorium.ray.scene": "Тестовая сцена",
+  "livermorium.ray.memory": "Видеопамять",
+  "livermorium.ray.time": "Время GPU",
+  "livermorium.ray.bytes": "%s Б",
+  "livermorium.ray.duration": "%s мкс",
+  "livermorium.ray.temp": "Временные",
+  "livermorium.ray.total": "Выделено",
+  "livermorium.ray.repeat": "Повторить",
+  "livermorium.ray.noTime": "Метки времени GPU недоступны",
+  "livermorium.ray.optOut": "Ray Query отключён при запуске",
+  "livermorium.ray.unavailable": "Ray Query: %s",
+  "livermorium.ray.failed": "Нет замеров лучей. См. журнал.",
+  "livermorium.ray.hits": "4/4 луча · 1 треугольник, 2 положения"
 }

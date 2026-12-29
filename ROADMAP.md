@@ -101,6 +101,11 @@ See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references
 - Validate jitter, motion vectors and depth reprojection first. Then evaluate DLSS Super Resolution, DLAA, FSR, XeSS and dynamic resolution against the same captures. Review the current official SDK and license for each platform before integration.
 - Evaluate frame generation and multi-frame generation only after establishing latency, UI separation, present ownership and lifetime guarantees.
 - [x] Request optional Vulkan ray queries, report support and enablement, and verify hit and miss results on a translated test triangle. See [the probe results](docs/validation.md#vulkan-ray-query).
+- [x] Show device features, test BLAS and TLAS allocations, temporary memory and GPU build times in the Vulkan diagnostic screen.
+- [ ] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds.
+- [ ] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
+- [ ] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
+- [ ] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask.
 - [ ] M: Schedule section geometry builds in Rust. Reject stale rebuilds and budget acceleration structure memory, updates and retirement.
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.

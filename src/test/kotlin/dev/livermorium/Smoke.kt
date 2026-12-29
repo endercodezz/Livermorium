@@ -19,8 +19,9 @@ class Smoke {
             check("p95 1.00" in Native.submit(800, 600, true, LongArray(60) { 1_000_000 }))
             check("gen 2 | 0 frames" in Native.submit(801, 600, false, longArrayOf()))
             check(Native.probe(LongArray(5), byteArrayOf()).startsWith("Error:"))
-            check(Native.trace(LongArray(6), ByteArray(20)).startsWith("Error:"))
-            check(Native.trace(LongArray(5), ByteArray(20)).startsWith("Error:"))
+            check(Native.trace(LongArray(6), ByteArray(20), LongArray(5)).startsWith("Error:"))
+            check(Native.trace(LongArray(5), ByteArray(20), LongArray(5)).startsWith("Error:"))
+            check(Native.trace(LongArray(6), ByteArray(20), LongArray(4)) == "Error: Invalid ray probe batch")
             val pack = Files.createTempFile(temp, "fixture-", ".zip")
             try {
                 ZipOutputStream(Files.newOutputStream(pack)).use {

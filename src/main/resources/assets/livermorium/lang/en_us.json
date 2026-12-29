@@ -63,5 +63,22 @@
   "livermorium.ray.UNSUPPORTED": "unsupported",
   "livermorium.ray.DISABLED": "supported, off",
   "livermorium.ray.ENABLED": "enabled",
-  "livermorium.ray.passed": "Ray Query passed (4/4) · %s"
+  "livermorium.ray.passed": "Ray Query passed (4/4) · %s",
+  "livermorium.ray.title": "Vulkan · RTX diagnostics",
+  "livermorium.ray.feature": "Vulkan feature",
+  "livermorium.ray.support": "Supported",
+  "livermorium.ray.active": "Enabled",
+  "livermorium.ray.scene": "Test geometry",
+  "livermorium.ray.memory": "VRAM",
+  "livermorium.ray.time": "GPU build",
+  "livermorium.ray.bytes": "%s B",
+  "livermorium.ray.duration": "%s µs",
+  "livermorium.ray.temp": "Scratch",
+  "livermorium.ray.total": "Allocated",
+  "livermorium.ray.repeat": "Run again",
+  "livermorium.ray.noTime": "GPU timestamps unavailable",
+  "livermorium.ray.optOut": "Ray Query disabled at startup",
+  "livermorium.ray.unavailable": "Ray Query: %s",
+  "livermorium.ray.failed": "No ray measurements. Check the log.",
+  "livermorium.ray.hits": "4/4 rays passed · 1 triangle, 2 placements"
 }

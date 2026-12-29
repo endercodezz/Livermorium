@@ -41,7 +41,10 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             it.message = label()
             breakdown.active = Client.timing
         }.bounds(x, y, 140, 20).build())
-        addRenderableWidget(Button.builder(ui("test")) { Client.probe() }
+        addRenderableWidget(Button.builder(ui("test")) {
+            Client.probe()
+            minecraft.gui.setScreen(RayDiagnostics(this))
+        }
             .bounds(x, y + 24, 108, 20).build())
         addRenderableWidget(Button.builder(ui("scan")) { Client.inspect() }
             .bounds(x + 112, y + 24, 108, 20).build())

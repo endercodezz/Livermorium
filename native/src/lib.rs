@@ -35,7 +35,7 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    5
+    6
 }
 
 /// Byte results have no room for a message, so failures raise a Java exception.
@@ -149,9 +149,11 @@ extern "system" fn Java_dev_livermorium_Native_trace(
     _: JObject,
     handles: JLongArray,
     code: JByteArray,
+    metrics: JLongArray,
 ) -> jstring {
     response(env, |env| {
         if env.get_array_length(&handles).map_err(|e| e.to_string())? != 6
+            || env.get_array_length(&metrics).map_err(|e| e.to_string())? != 5
             || env.get_array_length(&code).map_err(|e| e.to_string())? > 65536
         {
             return Err("Invalid ray probe batch".into());
@@ -161,7 +163,10 @@ extern "system" fn Java_dev_livermorium_Native_trace(
             .map_err(|e| e.to_string())?;
         let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
         // Synchronous render-thread call with the internal shader only.
-        unsafe { ray::trace(args, &bytes) }
+        let (report, stats) = unsafe { ray::trace(args, &bytes) }?;
+        env.set_long_array_region(&metrics, 0, &stats.values())
+            .map_err(|e| e.to_string())?;
+        Ok(report)
     })
 }
 
