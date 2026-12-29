@@ -55,6 +55,7 @@ object Client {
     private val config = loader.configDir.resolve("livermorium.properties")
     private var active = false
     private var ready = false
+    private var toggleHeld = false
     private var width = -1
     private var height = -1
     private var last = 0L
@@ -106,10 +107,15 @@ object Client {
         val mc = Minecraft.getInstance()
         val gameplay = mc.isWindowActive && mc.gui.overlay() == null && mc.gui.screen() == null
         if (Controls.settings.consumeClick() && gameplay) mc.gui.setScreen(Settings(null))
-        if (Controls.toggle.consumeClick() && gameplay && ready && mc.level != null && mc.gui.screen() == null) {
+        // Ignore keyboard repeat, but keep quick presses released between frames.
+        val toggle = Controls.toggle.consumeClick() && !toggleHeld
+        while (Controls.toggle.consumeClick()) { /* coalesce buffered repeats */ }
+        toggleHeld = Controls.toggle.isDown
+        if (toggle && gameplay && ready && mc.level != null && mc.gui.screen() == null) {
             WorldEffects.pause()
             val name = effectName(WorldEffects.selected)
             mc.gui.hud.setOverlayMessage(when {
+                WorldEffects.selected == "Off" && Controls.settings.isUnbound -> ui("bind_settings")
                 WorldEffects.selected == "Off" -> ui("choose", Controls.settings.translatedKeyMessage)
                 WorldEffects.paused -> ui("off", name)
                 else -> ui("on", name)

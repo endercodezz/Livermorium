@@ -63,7 +63,11 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         line(-75, ui("limits", info.limits().maxTextureSize(), Component.translatable(if (rt) "gui.yes" else "gui.no")).string)
         line(-63, if (Client.timing) Client.stats else ui("disabled").string)
         line(-51, if (Client.timing) ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else "")
-        line(58, if (WorldEffects.paused) ui("paused", Controls.toggle.translatedKeyMessage).string else WorldEffects.displayStatus)
+        line(58, when {
+            !WorldEffects.paused -> WorldEffects.displayStatus
+            Controls.toggle.isUnbound -> ui("bind_toggle").string
+            else -> ui("paused", Controls.toggle.translatedKeyMessage).string
+        })
         line(109, ui("drop").string)
         line(70, Client.result.string, 0xff77e8ce.toInt())
     }

@@ -53,5 +53,7 @@
   "livermorium.failed": "Effect could not start",
   "livermorium.terrain": "Pack terrain with this terrain renderer",
   "livermorium.shadows": "Shadows with this terrain renderer",
-  "livermorium.read_error": "Cannot read options"
+  "livermorium.read_error": "Cannot read options",
+  "livermorium.bind_settings": "Assign a settings key in Controls",
+  "livermorium.bind_toggle": "Paused. Assign a toggle key in Controls"
 }

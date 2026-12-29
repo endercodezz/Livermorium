@@ -53,5 +53,7 @@
   "livermorium.failed": "Ошибка запуска эффекта",
   "livermorium.terrain": "Шейдеры ландшафта с этим рендерером",
   "livermorium.shadows": "Тени с этим рендерером",
-  "livermorium.read_error": "Не удалось прочитать параметры"
+  "livermorium.read_error": "Не удалось прочитать параметры",
+  "livermorium.bind_settings": "Назначьте клавишу настроек в управлении",
+  "livermorium.bind_toggle": "Пауза. Назначьте клавишу эффекта в управлении"
 }
