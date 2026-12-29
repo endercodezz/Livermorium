@@ -24,23 +24,40 @@ pub struct Metrics {
     blas: u64,
     tlas: u64,
     scratch: u64,
+    build_ns: Option<[i64; 2]>,
 }
 
 impl Metrics {
     // Fixed JNI output. Bytes include allocation padding. Negative times mean unavailable.
     pub fn values(&self) -> [i64; 5] {
+        let [blas_ns, tlas_ns] = self.build_ns.unwrap_or([-1; 2]);
         [
             self.blas as i64,
             self.tlas as i64,
             self.scratch as i64,
-            -1,
-            -1,
+            blas_ns,
+            tlas_ns,
         ]
     }
 }
 
+fn build_times(ticks: [u64; 3], bits: u32, period: f32) -> Option<[i64; 2]> {
+    if !(1..=64).contains(&bits) || !period.is_finite() || period <= 0.0 {
+        return None;
+    }
+    // Timestamps can wrap at the queue family's valid bit count.
+    let mask = u64::MAX >> (64 - bits);
+    Some([0, 1].map(|i| {
+        let delta = ticks[i + 1].wrapping_sub(ticks[i]) & mask;
+        (delta as f64 * f64::from(period)).round() as i64
+    }))
+}
+
 struct Probe {
     metrics: Metrics,
+    queries: Option<vk::QueryPool>,
+    timestamp_bits: u32,
+    timestamp_period: f32,
     dev: ash::Device,
     rt: acceleration_structure::Device,
     memory: vk::PhysicalDeviceMemoryProperties,
@@ -64,6 +81,9 @@ impl Drop for Probe {
             let d = &self.dev;
             d.destroy_fence(self.fence, None);
             d.destroy_command_pool(self.pool, None);
+            if let Some(pool) = self.queries {
+                d.destroy_query_pool(pool, None);
+            }
             d.destroy_pipeline(self.pipeline, None);
             d.destroy_shader_module(self.shader, None);
             d.destroy_pipeline_layout(self.pipeline_layout, None);
@@ -211,11 +231,24 @@ impl Probe {
                 device_address: aligned(scratch.address, self.alignment)?,
             };
             let ranges = [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(1)];
+            if let Some(pool) = self.queries
+                && kind == vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL
+            {
+                self.dev
+                    .cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, pool, 0);
+            }
             self.rt
                 .cmd_build_acceleration_structures(cmd, &[info], &[&ranges]);
+            if let Some(pool) = self.queries
+                && kind == vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL
+            {
+                self.dev
+                    .cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, 1);
+            }
             self.dev.cmd_pipeline_barrier(
                 cmd,
-                vk::PipelineStageFlags::ACCELERATION_STRUCTURE_BUILD_KHR,
+                // Keep later builds behind the BLAS timestamp as well as its writes.
+                vk::PipelineStageFlags::ALL_COMMANDS,
                 vk::PipelineStageFlags::ACCELERATION_STRUCTURE_BUILD_KHR
                     | vk::PipelineStageFlags::COMPUTE_SHADER,
                 vk::DependencyFlags::empty(),
@@ -420,7 +453,14 @@ impl Probe {
                 &vk::CommandBufferBeginInfo::default()
                     .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
             ))?;
+            if let Some(pool) = self.queries {
+                self.dev.cmd_reset_query_pool(cmd, pool, 0, 3);
+            }
             let scenes = self.scene(cmd)?;
+            if let Some(pool) = self.queries {
+                self.dev
+                    .cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, 2);
+            }
             let result = self.buffer(16, vk::BufferUsageFlags::STORAGE_BUFFER, true)?;
             self.dispatch(cmd, code, scenes, result)?;
             api(self.dev.end_command_buffer(cmd))?;
@@ -449,6 +489,16 @@ impl Probe {
                 .cast::<[u32; 4]>();
             let hits = map.read();
             d.unmap_memory(result.memory);
+            if let Some(pool) = self.queries {
+                let mut ticks = [0u64; 3];
+                // The submission fence already completed. Never wait again for optional data.
+                if d.get_query_pool_results(pool, 0, &mut ticks, vk::QueryResultFlags::TYPE_64)
+                    .is_ok()
+                {
+                    self.metrics.build_ns =
+                        build_times(ticks, self.timestamp_bits, self.timestamp_period);
+                }
+            }
             Ok((verify(hits)?, self.metrics))
         }
     }
@@ -508,10 +558,10 @@ pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<(String, Metrics)> {
             return Err("Unsupported triangle format".into());
         }
         let mut properties = vk::PhysicalDeviceAccelerationStructurePropertiesKHR::default();
-        instance.get_physical_device_properties2(
-            physical,
-            &mut vk::PhysicalDeviceProperties2::default().push_next(&mut properties),
-        );
+        let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut properties);
+        instance.get_physical_device_properties2(physical, &mut props);
+        let timestamp_period = props.properties.limits.timestamp_period;
+        let timestamp_bits = families[family as usize].timestamp_valid_bits;
         let alignment = u64::from(properties.min_acceleration_structure_scratch_offset_alignment);
         if !alignment.is_power_of_two() {
             return Err("Invalid scratch alignment".into());
@@ -532,7 +582,22 @@ pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<(String, Metrics)> {
             }
         }
         let dev = ash::Device::load(instance.fp_v1_0(), device);
+        // Unsupported or unavailable timestamps must not disable the hit test.
+        let queries = if timestamp_bits != 0 && timestamp_period > 0.0 {
+            dev.create_query_pool(
+                &vk::QueryPoolCreateInfo::default()
+                    .query_type(vk::QueryType::TIMESTAMP)
+                    .query_count(3),
+                None,
+            )
+            .ok()
+        } else {
+            None
+        };
         Probe {
+            queries,
+            timestamp_bits,
+            timestamp_period,
             metrics: Metrics::default(),
             rt: acceleration_structure::Device::new(&instance, &dev),
             dev,
@@ -555,6 +620,17 @@ pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<(String, Metrics)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timestamp_conversion_handles_rollover_and_fractional_periods() {
+        assert_eq!(build_times([(1 << 36) - 4, 2, 12], 36, 0.5), Some([3, 5]));
+        assert_eq!(build_times([u64::MAX, 1, 1], 64, 2.0), Some([4, 0]));
+    }
+    #[test]
+    fn missing_timestamps_are_distinct_from_zero() {
+        assert_eq!(build_times([0; 3], 0, 1.0), None);
+        assert_eq!(build_times([0; 3], 64, 0.0), None);
+        assert_eq!(Metrics::default().values(), [0, 0, 0, -1, -1]);
+    }
     #[test]
     fn scratch_alignment() {
         assert_eq!(aligned(257, 256), Ok(512));
