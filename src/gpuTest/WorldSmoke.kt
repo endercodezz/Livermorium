@@ -843,6 +843,7 @@ object WorldSmoke {
                 file("entity.properties", "entity.11=pig\nentity.12=minecraft:slime")
                 file("block.properties", "block.21=chest")
             }
+            mc.options.improvedTransparency().set(false)
             castScene()
             select("zip:" + pack.toAbsolutePath().normalize())
             shoot("colors")
@@ -879,6 +880,16 @@ object WorldSmoke {
             check(pixels(0xf8f8) > 100) { "The beacon beam is missing" }
             check(pixels(0xf800f8) > 100) { "The damage overlay is missing" }
             check(pixels(0xf88000) + pixels(0xf87800) > 100) { "Lightning is missing" }
+            if (System.getenv("VK_INSTANCE_LAYERS") == null) {
+                mc.options.improvedTransparency().set(true)
+                yield(after(800))
+                check(mc.gameRenderer.useImprovedTransparency())
+                shoot("special-oit")
+                val oit = shots.getValue("special-oit")
+                for (color in listOf(0xf8f8, 0xf800f8, 0xf87800)) {
+                    check(oit.count { it and 0xf8f8f8 == color } > 100) { "OIT lost color ${color.toString(16)}" }
+                }
+            }
             mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), -1)
             command("setblock 2 200 -6 air")
             command("setblock -2 200 -6 air")
@@ -899,8 +910,11 @@ object WorldSmoke {
             println("WORLD rain ${share(0x00ffff)} pixels")
             check(share(0x00ffff) > 1000) { "The rain is missing" }
             command("weather clear")
-        } finally { Files.deleteIfExists(pack) }
-        // The pig stands behind the camera and its shadow falls in front of it.
+        } finally {
+            mc.options.improvedTransparency().set(false)
+            Files.deleteIfExists(pack)
+        }
+        // The ghast stands behind the camera and its shadow falls in front of it.
         command("kill @e[type=!player]")
         command("fill -8 200 2 8 204 9 air")
         command("time set 1000")

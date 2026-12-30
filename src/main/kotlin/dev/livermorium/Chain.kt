@@ -126,8 +126,6 @@ internal class FrameDraws {
     var weather = emptyList<FeatureDraw>()
     /** Objects only the light sees: the player in first person and entities behind the camera. */
     var unseen = emptyList<FeatureDraw>()
-    /** Improved transparency keeps translucent objects with the game. */
-    var sorted = false
 }
 
 /** Matches LvFeature in glsl.rs. */
@@ -375,8 +373,6 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         use == Use.SPOT -> source.caster != null && "entity" in plan.casts
         // Without the pack's terrain its other buffers stay empty, and it would light these objects wrongly.
         source.terrain == null -> false
-        draws.sorted && (use == Use.ENTITY_BLENDED || use == Use.BLOCK_BLENDED || use == Use.PARTICLE_BLENDED || use == Use.EYES ||
-            use == Use.WEATHER || use == Use.CLOUDS) -> false
         else -> use.plan in source.features
     }
 
@@ -636,7 +632,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
         casters = solid?.count ?: 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before).filter {
+        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
@@ -864,9 +860,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             background?.let { sky(it, main) }
             timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
-            if (!objects.sorted) objects(objects.before, main)
+            objects(objects.before, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
-            if (!objects.sorted) objects(objects.after + objects.weather, main)
+            objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
             if (replaced) timed("lv/snapshot") {

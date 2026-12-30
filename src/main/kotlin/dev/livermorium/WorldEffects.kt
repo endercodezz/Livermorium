@@ -8,6 +8,7 @@ import dev.livermorium.mixin.DeviceAccess
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.GameRenderer
+import net.minecraft.client.renderer.oit.OitStage
 import net.minecraft.client.renderer.SkyRenderer
 import net.minecraft.client.renderer.SubmitNodeStorage
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
@@ -142,10 +143,9 @@ object WorldEffects {
         if (!running) return extracting()
         try {
             val state = renderer.gameRenderState().levelRenderState
-            draws.sorted = renderer.useImprovedTransparency()
             chain!!.record(draws)
             if (chain!!.takes(Use.HAND)) {
-                val recorder = Recorder.idle(true, chain!!::takes)
+                val recorder = Recorder.idle(held = true, takes = chain!!::takes)
                 hand = recorder
                 try {
                     (renderer as HandAccess).livermoriumHand(state.cameraRenderState, state.playerRenderState,
@@ -187,21 +187,31 @@ object WorldEffects {
     internal fun prepared(frame: FeatureRenderDispatcher.PreparedFrame) { this.frame = frame }
 
     /** Hides from [pass] what the pack draws itself. */
-    fun filter(pass: RenderPass): RenderPass = if (running) Recorder(pass, false, chain!!::takes) else pass
+    fun filter(pass: RenderPass, oit: Boolean = false): RenderPass =
+        if (running) Recorder(pass, false, oit, chain!!::takes) else pass
+
+    val drawsClouds get() = running && chain!!.takes(Use.CLOUDS)
+    val drawsWeather get() = running && chain!!.takes(Use.WEATHER)
 
     private fun recordWorld() {
         val frame = frame ?: return
         this.frame = null
         fun record(body: (RenderPass) -> Unit) = Recorder.idle { it == Use.SPOT || chain!!.takes(it) || it in SOLID }.also(body).draws
         draws.solid = record(frame::executeSolid)
-        draws.before = if (draws.sorted) emptyList() else record(frame::executeTranslucent)
-        if (draws.sorted) return
-        draws.after = record(frame::executeTranslucentAfterTerrain)
+        if (Minecraft.getInstance().gameRenderer.useImprovedTransparency()) {
+            // The same geometry runs in all three OIT stages. Capture it once, after water.
+            val recorder = Recorder.idle(oit = true) { it == Use.SPOT || chain!!.takes(it) || it in SOLID }
+            frame.executeOit(OitStage.ACCUMULATE, recorder)
+            draws.after = recorder.draws
+        } else {
+            draws.before = record(frame::executeTranslucent)
+            draws.after = record(frame::executeTranslucentAfterTerrain)
+        }
         val access = Minecraft.getInstance().levelRenderer as LevelAccess
         draws.weather = record {
             val state = Minecraft.getInstance().gameRenderer.gameRenderState()
-            if (access.livermoriumCloudy()) access.livermoriumClouds().render(state.optionsRenderState.cloudStatus, it)
-            access.livermoriumWeather().render(state.levelRenderState.weatherRenderState, it, null)
+            if (drawsClouds && access.livermoriumCloudy()) access.livermoriumClouds().render(state.optionsRenderState.cloudStatus, it)
+            if (drawsWeather) access.livermoriumWeather().render(state.levelRenderState.weatherRenderState, it, null)
         }
     }
 

@@ -170,6 +170,20 @@ abstract class LevelHooks {
         } finally { livermoriumTranslucents = null }
     }
 
+    @ModifyArg(method = ["executeOit"], index = 1, at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;executeOit(Lnet/minecraft/client/renderer/oit/OitStage;Lcom/mojang/renderpearl/api/commands/RenderPass;)V")])
+    private fun filterOit(pass: RenderPass) = WorldEffects.filter(pass, oit = true)
+
+    @Inject(method = ["blitClouds"], at = [At("HEAD")], cancellable = true)
+    private fun skipClouds(ci: CallbackInfo) { if (WorldEffects.drawsClouds) ci.cancel() }
+
+    @WrapOperation(method = ["executeOit"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/WeatherEffectRenderer;render(Lnet/minecraft/client/renderer/state/level/WeatherRenderState;Lcom/mojang/renderpearl/api/commands/RenderPass;Lnet/minecraft/client/renderer/oit/OitStage;)V")])
+    private fun weather(renderer: WeatherEffectRenderer, state: net.minecraft.client.renderer.state.level.WeatherRenderState,
+        pass: RenderPass, stage: OitStage, original: Operation<Void>) {
+        if (!WorldEffects.drawsWeather) original.call(renderer, state, pass, stage)
+    }
+
     /** Improved transparency already starts its own pass after the opaque one. */
     @Inject(method = ["executeOit"], at = [At("HEAD")])
     private fun boundaryOit(ci: CallbackInfo) = WorldEffects.opaque(livermoriumMain())
