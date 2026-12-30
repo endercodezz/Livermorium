@@ -120,7 +120,8 @@ pub struct Layout {
 struct Custom {
     name: String,
     public: bool,
-    expression: Node,
+    /// One expression per component.
+    lanes: Vec<Node>,
 }
 
 impl Layout {
@@ -137,7 +138,8 @@ impl Layout {
             else {
                 continue;
             };
-            if !matches!(kind, "float" | "int" | "bool") || !identifier(name) {
+            let vector = ["vec2", "vec3", "vec4"].contains(&kind);
+            if !vector && !matches!(kind, "float" | "int" | "bool") || !identifier(name) {
                 notes.push(format!("custom uniform {}", crate::shaderpack::clip(name)));
                 continue;
             }
@@ -150,14 +152,19 @@ impl Layout {
                 at: 0,
                 states: &mut layout.state,
             };
-            match parser.expression(0, 0) {
-                Ok(expression) if parser.at == parser.tokens.len() => {
+            let lanes = if vector {
+                parser.vector(kind)
+            } else {
+                parser.expression(0, 0).map(|e| vec![e])
+            };
+            match lanes {
+                Ok(lanes) if parser.at == parser.tokens.len() => {
                     // The last active definition wins.
                     layout.custom.retain(|c| c.name != name);
                     layout.custom.push(Custom {
                         name: name.into(),
                         public: scope == "uniform",
-                        expression,
+                        lanes,
                     });
                 }
                 _ => notes.push(format!("custom uniform {name}")),
@@ -192,7 +199,9 @@ impl Layout {
             }
             position += shape(known_kind).unwrap().0;
         }
-        if let Some(index) = self.custom.iter().position(|c| c.public && c.name == name) {
+        let lanes = shape(kind).map_or(0, |s| s.0);
+        let custom = |c: &Custom| c.public && c.name == name && c.lanes.len() == lanes;
+        if let Some(index) = self.custom.iter().position(custom) {
             source = Source::Custom(index);
         }
         self.size = offset + size;
@@ -236,21 +245,27 @@ impl Layout {
             position += count;
         }
         let frame_time = names["frameTime"][0];
-        let mut results: Vec<(&str, f32)> = Vec::with_capacity(self.custom.len());
+        let mut results: Vec<(&str, [f32; 4])> = Vec::with_capacity(self.custom.len());
         for custom in &self.custom {
-            let value = custom.expression.evaluate(&mut Context {
-                client: &names,
-                custom: &results,
-                states: &mut self.state,
-                frame_time,
-            });
-            results.push((&custom.name, if value.is_finite() { value } else { 0.0 }));
+            let mut value = [0.0; 4];
+            for (slot, lane) in value.iter_mut().zip(&custom.lanes) {
+                let result = lane.evaluate(&mut Context {
+                    client: &names,
+                    custom: &results,
+                    states: &mut self.state,
+                    frame_time,
+                });
+                if result.is_finite() {
+                    *slot = result;
+                }
+            }
+            results.push((&custom.name, value));
         }
         let mut block = vec![0; self.size()];
         for slot in self.slots.values() {
             let values = match slot.source {
                 Source::Client(index) => &client[index..index + shape(&slot.kind).unwrap().0],
-                Source::Custom(index) => std::slice::from_ref(&results[index].1),
+                Source::Custom(index) => &results[index].1[..self.custom[index].lanes.len()],
                 Source::Missing => continue,
             };
             let integer = matches!(slot.kind.as_bytes()[0], b'i' | b'u' | b'b');
@@ -348,6 +363,22 @@ impl Parser<'_> {
         Ok(left)
     }
 
+    /// A constructor with one scalar per component.
+    fn vector(&mut self, kind: &str) -> Result<Vec<Node>> {
+        let count = shape(kind).map_or(0, |s| s.0);
+        if self.take()? != kind || !self.accept("(") {
+            return Err("Expected a vector constructor".into());
+        }
+        let mut lanes = Vec::new();
+        for index in 0..count {
+            lanes.push(self.expression(0, 1)?);
+            if !self.accept(if index + 1 == count { ")" } else { "," }) {
+                return Err("Expected one scalar per component".into());
+            }
+        }
+        Ok(lanes)
+    }
+
     fn named(&mut self, name: String, depth: usize) -> Result<Node> {
         if self.accept("(") {
             let mut args = Vec::new();
@@ -378,7 +409,7 @@ impl Parser<'_> {
                 "atan" => matches!(args.len(), 1 | 2),
                 "pow" | "fmod" | "atan2" => args.len() == 2,
                 "min" | "max" => args.len() >= 2,
-                "clamp" | "between" => args.len() == 3,
+                "clamp" | "between" | "equals" => args.len() == 3,
                 "if" => args.len() >= 3 && args.len() % 2 == 1,
                 "in" => args.len() >= 2,
                 _ => false,
@@ -396,6 +427,14 @@ impl Parser<'_> {
             return Ok(Node::Number(std::f32::consts::PI));
         }
         let mut component = 0;
+        // "matrix.column.row". The tokenizer reads the indices as one number.
+        if SCHEMA.contains(&(name.as_str(), "mat4"))
+            && let Some(token) = self.tokens.get(self.at)
+            && let [b'.', column @ b'0'..=b'3', b'.', row @ b'0'..=b'3'] = token.as_bytes()
+        {
+            component = usize::from(column - b'0') * 4 + usize::from(row - b'0');
+            self.at += 1;
+        }
         if self.accept(".") {
             component = match self.take()?.as_str() {
                 "x" | "r" => 0,
@@ -411,7 +450,7 @@ impl Parser<'_> {
 
 struct Context<'a> {
     client: &'a BTreeMap<&'a str, &'a [f32]>,
-    custom: &'a [(&'a str, f32)],
+    custom: &'a [(&'a str, [f32; 4])],
     states: &'a mut [Option<f32>],
     frame_time: f32,
 }
@@ -425,7 +464,7 @@ impl Node {
                 .custom
                 .iter()
                 .find(|(n, _)| n == name)
-                .map(|(_, v)| *v)
+                .and_then(|(_, v)| v.get(*component).copied())
                 .or_else(|| context.client.get(name.as_str())?.get(*component).copied())
                 .unwrap_or(0.0),
             Self::Unary('!', value) => truth(value.evaluate(context) == 0.0),
@@ -499,6 +538,7 @@ impl Node {
                     "min" => v.iter().copied().fold(f32::INFINITY, f32::min),
                     "max" => v.iter().copied().fold(f32::NEG_INFINITY, f32::max),
                     "clamp" => v[0].max(v[1]).min(v[2]),
+                    "equals" => truth((v[0] - v[1]).abs() <= v[2]),
                     "between" => truth(v[0] >= v[1] && v[0] <= v[2]),
                     _ => truth(v[1..].contains(&v[0])),
                 }
@@ -534,6 +574,49 @@ mod tests {
             }
         }
         assert!(Layout::default().declare("hideGUI", "float").is_err());
+    }
+
+    #[test]
+    fn custom_vectors_read_matrix_elements_and_other_vectors() {
+        let mut notes = Vec::new();
+        let mut layout = Layout::with_custom(
+            [
+                (
+                    "uniform.vec3.dir",
+                    "vec3(gbufferModelViewInverse.2.1, -viewWidth, equals(viewWidth, 2.05, 0.1))",
+                ),
+                ("uniform.vec2.pair", "vec2(dir.y, dir.z + 1)"),
+                ("uniform.vec2.short", "vec2(1.0)"),
+                ("uniform.vec3.copy", "dir"),
+                ("uniform.float.bad", "gbufferModelViewInverse.4.0"),
+            ]
+            .into_iter(),
+            &mut notes,
+        );
+        let refused = ["short", "copy", "bad"].map(|n| format!("custom uniform {n}"));
+        assert_eq!(notes, refused);
+        let at = [
+            layout.declare("dir", "vec3").unwrap(),
+            layout.declare("pair", "vec2").unwrap(),
+        ];
+        let mut values = client(&[("viewWidth", 2.0)]);
+        let inverse = SCHEMA
+            .iter()
+            .take_while(|(name, _)| *name != "gbufferModelViewInverse")
+            .map(|(_, kind)| shape(kind).unwrap().0)
+            .sum::<usize>();
+        // Column two, row one.
+        values[inverse + 9] = 7.0;
+        let block = layout.write(&values).unwrap();
+        let read = |at: usize| f32::from_le_bytes(block[at..at + 4].try_into().unwrap());
+        assert_eq!([0, 4, 8].map(|i| read(at[0] + i)), [7.0, -2.0, 1.0]);
+        assert_eq!([0, 4].map(|i| read(at[1] + i)), [-2.0, 2.0]);
+        let mut other = Layout::with_custom(
+            [("uniform.vec2.pair", "vec2(1, 2)")].into_iter(),
+            &mut notes,
+        );
+        other.declare("pair", "vec3").unwrap();
+        assert_eq!(other.missing().collect::<Vec<_>>(), ["pair"]);
     }
 
     #[test]
