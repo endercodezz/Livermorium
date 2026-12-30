@@ -9,6 +9,9 @@ internal object Optimizations {
     var animals = 0L
     var chests = 0L
 
+    // Client-thread counters count attempts, including retries in later frames.
+    var distantCopies = 0L
+    var deferredCopies = 0L
     val chunkBudget = java.lang.Boolean.getBoolean("livermorium.chunkBudget") &&
         listOf("sodium", "vulkanmod", "bobby", "c2me", "nvidium").none(FabricLoader.getInstance()::isModLoaded)
 }

@@ -61,7 +61,13 @@ internal object FrameSamples {
                 "%.3f".format(Locale.ROOT, sorted[sorted.size * it / 100] / 1e6)
             }
         }
-        println("WORLD bench $name n=$read p50/95/99 ms interval=${stats(frames.zipWithNext { a,b -> b.start - a.start })} " +
+        val intervals = frames.zipWithNext { a, b -> b.start - a.start }
+        val longest = intervals.indices.maxBy { intervals[it] }
+        fun ms(ns: Long) = "%.3f".format(Locale.ROOT, ns / 1e6)
+        println("WORLD stalls $name over16.67/33.33/50ms=" +
+            listOf(60, 30, 20).joinToString("/") { hz -> intervals.count { it > 1_000_000_000L / hz }.toString() } +
+            " max=${ms(intervals[longest])} cpu=${ms(frames[longest].cpu)} gpu=${ms(frames[longest].gpu)}")
+        println("WORLD bench $name n=$read p50/95/99 ms interval=${stats(intervals)} " +
             "cpu=${stats(frames.map { it.cpu })} gpu=${stats(frames.map { it.gpu })}")
     }
 }

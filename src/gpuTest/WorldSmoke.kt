@@ -733,6 +733,8 @@ object WorldSmoke {
         val chunks = mc.level!!.chunkSource.loadedChunksCount
         val start = System.nanoTime()
         var step = 0
+        val copies = Optimizations.distantCopies
+        val deferred = Optimizations.deferredCopies
         FrameSamples.start()
         yield {
             val elapsed = (System.nanoTime() - start) / 1_000_000
@@ -745,6 +747,8 @@ object WorldSmoke {
         FrameSamples.stop()
         yield { FrameSamples.poll() }
         FrameSamples.report(name)
+        if (Optimizations.chunkBudget) println("WORLD $name distant=${Optimizations.distantCopies - copies} " +
+            "deferred=${Optimizations.deferredCopies - deferred}")
         println("WORLD $name chunks=$chunks->${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
     }
 
@@ -808,6 +812,7 @@ object WorldSmoke {
             check(WorldEffects.casters > 0 && Walls.mobs == 0 && Walls.blocks == 0)
             return
         }
+        if (label.endsWith("-budget")) check(Optimizations.chunkBudget)
         sample("crowd")
         command("fill -16 200 7 16 210 7 stone")
         yield(after(2000))
@@ -825,6 +830,7 @@ object WorldSmoke {
             sample("flight-$distance", true)
             check(mc.player!!.z > 1660)
         }
+        if (Optimizations.chunkBudget) check(Optimizations.distantCopies > 0 && Optimizations.deferredCopies > 0)
     }
 
     /** Hovers above natural terrain. A creative player on foot falls out of the scene. */

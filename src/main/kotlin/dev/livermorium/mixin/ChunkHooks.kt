@@ -35,6 +35,8 @@ abstract class ChunkHooks {
         val node = dirty.sectionNode
         val eye = camera.blockPosition()
         if (abs(SectionPos.x(node) - (eye.x shr 4)) <= 2 && abs(SectionPos.z(node) - (eye.z shr 4)) <= 2) return true
-        return livermoriumBudget.admit(System.nanoTime())
+        val admit = livermoriumBudget.admit(System.nanoTime())
+        if (admit) Optimizations.distantCopies++ else Optimizations.deferredCopies++
+        return admit
     }
 }
