@@ -14,6 +14,9 @@ import com.mojang.renderpearl.api.textures.GpuSampler
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import com.mojang.renderpearl.api.pipeline.ShaderType
 import net.minecraft.client.renderer.RenderPassLayouts
+import net.minecraft.client.renderer.oit.OitStage
+import net.minecraft.client.renderer.pipeline.RenderPipelines
+import net.minecraft.client.renderer.pipeline.variant.ParticleRenderPipelineVariant
 import net.minecraft.client.renderer.rendertype.PreparedRenderType
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.level.block.state.BlockState
@@ -33,7 +36,7 @@ interface Tagged {
 internal enum class Use(val plan: String) {
     ENTITY("entity"), ENTITY_BLENDED("entity_blended"), BLOCK("block"), BLOCK_BLENDED("block_blended"),
     PARTICLE("particle"), PARTICLE_BLENDED("particle_blended"), WEATHER("weather"), EYES("eyes"), GLINT("glint"),
-    CLOUDS("clouds"),
+    CLOUDS("clouds"), DESTROY("destroy"), BEACON("beacon"), LIGHTNING("lightning"),
     HAND("hand"), HAND_BLENDED("hand_blended"), HAND_EYES("hand_eyes"), HAND_GLINT("hand_glint"),
     /** The round shadow under an entity, which a shadow map replaces. */
     SPOT("");
@@ -122,8 +125,18 @@ internal object Features {
     fun compiled(pipeline: RenderPipeline) { this.pipeline = pipeline }
 
     /** Null for anything pack programs do not draw, such as text, lines and portals. */
-    fun use(): Pair<Use, RenderPipeline>? {
-        val pipeline = pipeline ?: return null
+    fun use(held: Boolean, oit: Boolean): Pair<Use, RenderPipeline>? {
+        val bound = pipeline ?: return null
+        // OIT blends into intermediate bins. Pack buffers need the ordinary color and depth state.
+        val pipeline = when {
+            !oit -> bound
+            type != null -> type!!.pipelineProvider().apply(null) ?: return null
+            bound.shaders[ShaderType.VERTEX]?.path == "core/particle" ->
+                RenderPipelines.particle(RenderPipelines.ParticleParameters(ParticleRenderPipelineVariant.TRANSLUCENT, null))
+            else -> return null
+        }
+        // Maps use the same textured quads as world labels. Only take them in the hand pass.
+        if (held && pipeline.shaders[ShaderType.VERTEX]?.path == "core/text") return Use.HAND to pipeline
         return classify(pipeline, type in blocks)?.let { it to pipeline }
     }
 
@@ -135,6 +148,9 @@ internal object Features {
             "core/particle" -> if (path.contains("weather")) Use.WEATHER else if (blended) Use.PARTICLE_BLENDED else Use.PARTICLE
             "core/rendertype_entity_shadow" -> Use.SPOT
             "core/glint" -> Use.GLINT
+            "core/rendertype_crumbling" -> Use.DESTROY
+            "core/rendertype_beacon_beam" -> Use.BEACON
+            "core/rendertype_lightning" -> Use.LIGHTNING
             "core/clouds" -> Use.CLOUDS
             "core/entity", "core/item", "core/block" -> when {
                 "DISSOLVE" in pipeline.shaderDefines.flags -> null
@@ -154,7 +170,7 @@ internal object Features {
  * Takes the game's draws from its own drawing code. Draws [takes] accepts are collected and do not reach
  * [real]. Everything else passes through, so without a pack program the game still draws it.
  */
-internal class Recorder(private val real: RenderPass, private val held: Boolean, private val takes: (Use) -> Boolean) :
+internal class Recorder(private val real: RenderPass, private val held: Boolean, private val oit: Boolean = false, private val takes: (Use) -> Boolean) :
     RenderPass by real {
     val draws = ArrayList<FeatureDraw>()
     /** The game drew something this recorder did not accept. */
@@ -200,27 +216,31 @@ internal class Recorder(private val real: RenderPass, private val held: Boolean,
     }
 
     override fun drawIndexed(count: Int, instances: Int, first: Int, base: Int, instance: Int) {
-        val found = Features.use()
+        val found = Features.use(held, oit)
         val use = found?.first?.let { if (held) it.held() else it }
-        val image = texture
+        val image = texture.takeUnless { use == Use.LIGHTNING }
         val clouds = use == Use.CLOUDS
         val block = if (clouds) cloud else transforms
-        val missing = if (clouds) cells == null else image == null || vertices == null
+        val missing = if (clouds) cells == null else vertices == null || (image == null && use != Use.LIGHTNING)
         if (use == null || block == null || missing || instances != 1 || !takes(use)) {
             passed = true
             return real.drawIndexed(count, instances, first, base, instance)
         }
+        // The real pass only filters. The idle pass already saved these draws.
+        if (real !== Idle) return
         val shared = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).buffer
         draws += FeatureDraw(use, found.second, if (clouds) null else image,
             glint.takeIf { "GLINT" in found.second.shaderDefines.flags }, block, if (clouds) null else vertices, if (clouds) cells else null,
             indices.takeIf { it !== shared }, type, count, first, base)
     }
 
+    override fun activeSubpass() = if (oit && real === Idle) OitStage.ACCUMULATE.subpass() else real.activeSubpass()
+
     override fun close() = real.close()
 
     companion object {
         /** Collects draws without drawing anything. */
-        fun idle(held: Boolean = false, takes: (Use) -> Boolean) = Recorder(Idle, held, takes)
+        fun idle(held: Boolean = false, oit: Boolean = false, takes: (Use) -> Boolean) = Recorder(Idle, held, oit, takes)
     }
 }
 

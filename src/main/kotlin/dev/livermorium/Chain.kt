@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.pipeline.variant.EntityRenderPipelineVarian
 import net.minecraft.client.renderer.pipeline.variant.ItemRenderPipelineVariant
 import net.minecraft.client.renderer.pipeline.variant.ParticleRenderPipelineVariant
 import net.minecraft.client.renderer.pipeline.RenderPipelines
+import net.minecraft.client.renderer.pipeline.variant.TextRenderPipelineVariant
 import com.mojang.renderpearl.api.pipeline.*
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline.CreateInfo
 import com.mojang.renderpearl.api.textures.AddressMode
@@ -125,8 +126,6 @@ internal class FrameDraws {
     var weather = emptyList<FeatureDraw>()
     /** Objects only the light sees: the player in first person and entities behind the camera. */
     var unseen = emptyList<FeatureDraw>()
-    /** Improved transparency keeps translucent objects with the game. */
-    var sorted = false
 }
 
 /** Matches LvFeature in glsl.rs. */
@@ -136,8 +135,9 @@ private val HELD = setOf(Use.HAND, Use.HAND_BLENDED, Use.HAND_EYES, Use.HAND_GLI
 
 /** Values of MC_RENDER_STAGE_* in pipeline.rs. */
 private fun stage(use: Use) = when (use) {
-    Use.ENTITY, Use.ENTITY_BLENDED, Use.EYES, Use.GLINT, Use.SPOT -> 11
-    Use.BLOCK, Use.BLOCK_BLENDED -> 12
+    Use.ENTITY, Use.ENTITY_BLENDED, Use.EYES, Use.GLINT, Use.SPOT, Use.LIGHTNING -> 11
+    Use.BLOCK, Use.BLOCK_BLENDED, Use.BEACON -> 12
+    Use.DESTROY -> 13
     Use.HAND, Use.HAND_EYES, Use.HAND_GLINT -> 16
     Use.PARTICLE, Use.PARTICLE_BLENDED -> 19
     Use.CLOUDS -> 20
@@ -210,6 +210,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         own(Image(device, "lv-solid-shadow", GpuFormat.D32_FLOAT, it.size, it.size)) }
     private val tags = if (source.features.isEmpty() && source.caster == null) null else own(device.createBuffer(
         { "Livermorium tags" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, Features.TAGS * 16L))
+    // The table often stays identical for many frames. Its GPU buffer lives as long as this chain.
+    private var uploadedTags: IntArray? = null
     private val readsHandless = plan.passes.plus(source.features.values.map { it.plan }).plus(listOfNotNull(plan.terrain, plan.water))
         .any { pass -> pass.samplers.any { it.name == "depthtex2" } }
     private var draws = FrameDraws()
@@ -303,12 +305,18 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             ItemRenderPipelineVariant.values().map { RenderPipelines.item(RenderPipelines.ItemParameters(it, null)) } +
             BlockRenderPipelineVariant.values().map { RenderPipelines.block(RenderPipelines.BlockParameters(it, null)) } +
             ParticleRenderPipelineVariant.values().map { RenderPipelines.particle(RenderPipelines.ParticleParameters(it, null)) } +
+            listOf(RenderPipelines.crumbling(null),
+                RenderPipelines.additiveVisualEffect(RenderPipelines.AdditiveVisualEffectParameters(PrimitiveTopology.QUADS, null))) +
+            listOf(true, false).map { RenderPipelines.beaconBeam(RenderPipelines.BeaconBeamParameters(it, null)) } +
             listOf(true, false).map { RenderPipelines.clouds(RenderPipelines.CloudParameters(it)) }
         pipelines.flatMapTo(LinkedHashSet()) { pipeline ->
             listOf(false, true).mapNotNull { Features.classify(pipeline, it) }.distinct().flatMap { use ->
                 listOf(use, use.held()).distinct().flatMap { shapes(it, pipeline).map { (shape) -> shape } } +
                     listOfNotNull(caster(use, pipeline))
             }
+        }.apply {
+            val map = RenderPipelines.text(RenderPipelines.TextParameters(TextRenderPipelineVariant.WORLD, null))
+            shapes(Use.HAND, map).forEach { add(it.first) }
         }.toList()
     }
 
@@ -369,8 +377,6 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         use == Use.SPOT -> source.caster != null && "entity" in plan.casts
         // Without the pack's terrain its other buffers stay empty, and it would light these objects wrongly.
         source.terrain == null -> false
-        draws.sorted && (use == Use.ENTITY_BLENDED || use == Use.BLOCK_BLENDED || use == Use.PARTICLE_BLENDED || use == Use.EYES ||
-            use == Use.WEATHER || use == Use.CLOUDS) -> false
         else -> use.plan in source.features
     }
 
@@ -631,7 +637,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
         casters = solid?.count ?: 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before).filter {
+        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
@@ -826,10 +832,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         chunks = null
         sodiumSections = 0
         tags?.let {
+            if (Features.table.contentEquals(uploadedTags)) return@let
             val data = MemoryUtil.memAlloc(Features.TAGS * 16)
             try {
                 data.asIntBuffer().put(Features.table)
                 device.createCommandEncoder().writeToBuffer(it.slice(), data)
+                uploadedTags = Features.table.copyInto(uploadedTags ?: IntArray(Features.table.size))
             } finally { MemoryUtil.memFree(data) }
         }
         resize(main.width, main.height)
@@ -866,9 +874,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             background?.let { sky(it, main) }
             timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
-            if (!objects.sorted) objects(objects.before, main)
+            objects(objects.before, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
-            if (!objects.sorted) objects(objects.after + objects.weather, main)
+            objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
             if (replaced) timed("lv/snapshot") {

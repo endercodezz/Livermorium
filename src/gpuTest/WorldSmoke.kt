@@ -991,6 +991,10 @@ object WorldSmoke {
                 shader("gbuffers_terrain", "c = vec3(0.5);")
                 shader("gbuffers_entities", "c = entityId == 11 ? vec3(1.0, 0.0, 0.0) : entityId == 12 ? vec3(1.0, 1.0, 0.0) : vec3(0.0);")
                 shader("gbuffers_block", "c = blockEntityId == 21 ? vec3(0.0, 1.0, 0.0) : vec3(0.0);")
+                shader("gbuffers_beaconbeam", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
+                shader("gbuffers_damagedblock", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
+                shader("gbuffers_lightning", "c = vec3(1.0, 0.5, 0.0); t.a = 1.0;")
+                file("shaders.properties", "blend.gbuffers_damagedblock=off\nblend.gbuffers_lightning=off")
                 shader("gbuffers_clouds", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
                 shader("gbuffers_weather", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
                 shader("gbuffers_hand", "c = vec3(0.0, 0.0, 1.0);")
@@ -998,10 +1002,12 @@ object WorldSmoke {
                 file("entity.properties", "entity.11=pig\nentity.12=minecraft:slime")
                 file("block.properties", "block.21=chest")
             }
+            mc.options.improvedTransparency().set(false)
             castScene()
             select("zip:" + pack.toAbsolutePath().normalize())
             shoot("colors")
-            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+            val expected = if (label.endsWith("-sodium")) listOf("block IDs and chunk fade with Sodium") else emptyList()
+            check(WorldEffects.notes == expected) { WorldEffects.notes }
             fun expect(name: String, x: Double, y: Double, z: Double, color: Int) {
                 val found = shots.getValue("colors")[index(x, y, z)] and 0xffffff
                 println("WORLD $name %06x".format(found))
@@ -1012,6 +1018,47 @@ object WorldSmoke {
             expect("armor stand", 0.5, 201.2, 7.4, 0x000000)
             expect("chest", -0.5, 200.4, 5.05, 0x00ff00)
             check(shots.getValue("colors").count { it and 0xffff00 == 0 && it and 0xff > 240 } > 2000) { "The hand is missing" }
+            command("tick unfreeze")
+            command("item replace entity @s weapon.mainhand with filled_map[map_id=0]")
+            command("tp @s 0.5 200 0.5 0 42")
+            yield(after(1000))
+            shoot("map")
+            check(shots.getValue("map").count { it and 0xf8f8f8 == 0xf8 } > 25000) { "The held map is missing" }
+            command("item replace entity @s weapon.mainhand with air")
+            command("tp @s 0.5 200 0.5 180 0")
+            command("fill 1 199 -7 3 199 -5 iron_block")
+            command("setblock 2 200 -6 beacon")
+            command("setblock -2 200 -6 stone")
+            yield(after(5000))
+            command("tick freeze")
+            command("summon lightning_bolt 0.5 200 -6.5")
+            mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), 6)
+            yield(after(600))
+            shoot("special")
+            fun special(shot: String) {
+                fun pixels(color: Int) = shots.getValue(shot).count { it and 0xf8f8f8 == color }
+                val lightning = pixels(0xf88000) + pixels(0xf87800)
+                println("WORLD $shot beacon ${pixels(0xf8f8)} damage ${pixels(0xf800f8)} lightning $lightning")
+                check(pixels(0xf8f8) > 100) { "The beacon beam is missing" }
+                check(pixels(0xf800f8) > 100) { "The damage overlay is missing" }
+                check(lightning > 100) { "Lightning is missing" }
+            }
+            special("special")
+            if (System.getenv("VK_INSTANCE_LAYERS") == null) {
+                mc.options.improvedTransparency().set(true)
+                yield(after(800))
+                check(mc.gameRenderer.useImprovedTransparency())
+                shoot("special-oit")
+                special("special-oit")
+                command("tp @s 0.5 200 0.5 0 12")
+                yield(after(600))
+                shoot("slime-oit")
+                val slime = shots.getValue("slime-oit")[index(5.5, 200.25, 5.5)]
+                check(slime and 0xf0f0f0 == 0xf0f000) { "The translucent slime lost its pack color" }
+            }
+            mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), -1)
+            command("setblock 2 200 -6 air")
+            command("setblock -2 200 -6 air")
             command("tick unfreeze")
             // Clouds are at 192.33, below the scene.
             command("tp @s 60.5 190 0.5 0 -10")
@@ -1029,8 +1076,11 @@ object WorldSmoke {
             println("WORLD rain ${share(0x00ffff)} pixels")
             check(share(0x00ffff) > 1000) { "The rain is missing" }
             command("weather clear")
-        } finally { Files.deleteIfExists(pack) }
-        // The pig stands behind the camera and its shadow falls in front of it.
+        } finally {
+            mc.options.improvedTransparency().set(false)
+            Files.deleteIfExists(pack)
+        }
+        // The ghast stands behind the camera and its shadow falls in front of it.
         command("kill @e[type=!player]")
         command("fill -8 200 2 8 204 9 air")
         command("time set 1000")
@@ -1039,6 +1089,21 @@ object WorldSmoke {
         yield(after(2500))
         select("Sunlight")
         shoot("lit")
+        // Place the chest in a different section. Aim its shadow about three blocks ahead.
+        val level = mc.gameRenderer.gameRenderState().levelRenderState
+        val height = 200 + (21 / abs(kotlin.math.tan(level.skyRenderState.sunAngle))).toInt()
+        command("setblock 18 $height 0 chest")
+        yield(after(1500))
+        shoot("chest-shadow")
+        check(level.blockEntityRenderStates.none { it.blockPos == net.minecraft.core.BlockPos(18, height, 0) }) {
+            "The chest is still in the game's visible set"
+        }
+        val chest = shots.getValue("chest-shadow")
+        val lit = shots.getValue("lit")
+        val shadow = lit.indices.count { (lit[it] shr 8 and 255) - (chest[it] shr 8 and 255) > 24 }
+        println("WORLD chest behind camera shades $shadow pixels")
+        check(shadow > 100) { "A chest behind the camera casts no shadow" }
+        command("setblock 18 $height 0 air")
         command("summon ghast 6.5 203 0.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
         command("tick unfreeze")
         yield(after(1500))

@@ -8,12 +8,17 @@ import dev.livermorium.mixin.DeviceAccess
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.GameRenderer
+import net.minecraft.client.renderer.oit.OitStage
 import net.minecraft.client.renderer.SkyRenderer
 import net.minecraft.client.renderer.SubmitNodeStorage
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
 import net.minecraft.client.renderer.entity.state.EntityRenderState
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
 import net.minecraft.client.renderer.state.level.CameraRenderState
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState
+import net.minecraft.world.phys.Vec3
+import net.minecraft.world.level.chunk.status.ChunkStatus
+import net.minecraft.core.SectionPos
 import net.minecraft.world.entity.Entity
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.renderpearl.api.commands.RenderPass
@@ -34,6 +39,21 @@ private const val MAX_UNSEEN = 256
 
 /** Objects that can cast a shadow even when the pack has no program for their image. */
 private val SOLID = setOf(Use.ENTITY, Use.ENTITY_BLENDED, Use.BLOCK, Use.BLOCK_BLENDED)
+
+// Visit each chunk once, starting near the camera so distant casters cannot exhaust the budget first.
+internal inline fun visitShadowChunks(cx: Int, cz: Int, radius: Int, visit: (Int, Int) -> Unit) {
+    visit(cx, cz)
+    for (r in 1..radius) {
+        for (x in cx - r..cx + r) {
+            visit(x, cz - r)
+            visit(x, cz + r)
+        }
+        for (z in cz - r + 1 until cz + r) {
+            visit(cx - r, z)
+            visit(cx + r, z)
+        }
+    }
+}
 
 /** Owns the selected effect and decides when its passes run inside the game's frame. */
 object WorldEffects {
@@ -77,6 +97,7 @@ object WorldEffects {
     private var frame: FeatureRenderDispatcher.PreparedFrame? = null
     /** States of objects outside the view that may still cast a shadow into it, and the player last. */
     private val unseen = ArrayList<EntityRenderState>()
+    private val hiddenBlocks = ArrayList<BlockEntityRenderState>()
     private val storage = SubmitNodeStorage()
     /** Set while the game's hand code runs early, to collect the hand for the pack. */
     private var hand: Recorder? = null
@@ -103,7 +124,33 @@ object WorldEffects {
         if (!shown || !casts("entity")) unseen += mc.levelRenderer.entityRenderDispatcher().extractEntity(player, partial)
     }
 
-    fun extracting() = unseen.clear()
+    /** During client extraction, sections behind the camera may have no compiled mesh yet. Never load chunks. */
+    fun unseenBlocks(camera: Vec3, partial: Float, visible: List<BlockEntityRenderState>) {
+        if (!casts("block")) return
+        val mc = Minecraft.getInstance()
+        val chunks = mc.level?.chunkSource ?: return
+        val dispatcher = mc.levelRenderer.blockEntityRenderDispatcher()
+        val seen = visible.mapTo(HashSet()) { it.blockPos }
+        val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
+        val radius = minOf(mc.options.effectiveRenderDistance, kotlin.math.ceil(reach / 16).toInt())
+        val cx = SectionPos.blockToSectionCoord(camera.x)
+        val cz = SectionPos.blockToSectionCoord(camera.z)
+        visitShadowChunks(cx, cz, radius) { x, z ->
+            val chunk = chunks.getChunk(x, z, ChunkStatus.FULL, false) ?: return@visitShadowChunks
+            for (block in chunk.blockEntities.values) {
+                val pos = block.blockPos
+                if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || pos in seen) continue
+                val state = dispatcher.tryExtractRenderState<_, BlockEntityRenderState>(block, partial, null, false) ?: continue
+                hiddenBlocks += state
+                if (hiddenBlocks.size >= MAX_UNSEEN) return
+            }
+        }
+    }
+
+    fun extracting() {
+        unseen.clear()
+        hiddenBlocks.clear()
+    }
 
     fun submitting(state: EntityRenderState) = Features.entity(state.entityType,
         state is AvatarRenderState && state.id == Minecraft.getInstance().player?.id)
@@ -114,26 +161,25 @@ object WorldEffects {
         frame = null
         handTaken = false
         Features.begin(chain?.source?.takeIf { running })
-        if (!running) return unseen.clear()
+        if (!running) return extracting()
         try {
             val state = renderer.gameRenderState().levelRenderState
-            draws.sorted = renderer.useImprovedTransparency()
             chain!!.record(draws)
             if (chain!!.takes(Use.HAND)) {
-                val recorder = Recorder.idle(true, chain!!::takes)
+                val recorder = Recorder.idle(held = true, takes = chain!!::takes)
                 hand = recorder
                 try {
                     (renderer as HandAccess).livermoriumHand(state.cameraRenderState, state.playerRenderState,
                         renderer.mainRenderTarget().depthTextureView!!)
                 } finally { hand = null }
-                // A held map has text that no pack program draws. The game then draws the whole hand.
+                // Keep the whole hand with the game if any layer needs an unsupported program.
                 if (recorder.draws.isNotEmpty() && !recorder.passed) {
                     draws.hand = recorder.draws
                     handTaken = true
                 }
             }
-            if (unseen.isNotEmpty()) draws.unseen = shadows(state.cameraRenderState)
-        } catch (e: Exception) { fail(e) } finally { unseen.clear() }
+            if (unseen.isNotEmpty() || hiddenBlocks.isNotEmpty()) draws.unseen = shadows(state.cameraRenderState)
+        } catch (e: Exception) { fail(e) } finally { extracting() }
     }
 
     private fun shadows(camera: CameraRenderState): List<FeatureDraw> {
@@ -141,6 +187,13 @@ object WorldEffects {
         val poses = PoseStack()
         for (state in unseen) renderer.entityRenderDispatcher().submit(state, camera, state.x - camera.pos.x, state.y - camera.pos.y,
             state.z - camera.pos.z, poses, storage)
+        for (state in hiddenBlocks) {
+            val pos = state.blockPos
+            poses.pushPose()
+            poses.translate(pos.x - camera.pos.x, pos.y - camera.pos.y, pos.z - camera.pos.z)
+            renderer.blockEntityRenderDispatcher().submit(state, poses, storage, camera)
+            poses.popPose()
+        }
         val recorder = Recorder.idle { true }
         (renderer as LevelAccess).livermoriumFeatures().prepareFrame(storage).use {
             it.executeSolid(recorder)
@@ -155,21 +208,34 @@ object WorldEffects {
     internal fun prepared(frame: FeatureRenderDispatcher.PreparedFrame) { this.frame = frame }
 
     /** Hides from [pass] what the pack draws itself. */
-    fun filter(pass: RenderPass): RenderPass = if (running) Recorder(pass, false, chain!!::takes) else pass
+    fun filter(pass: RenderPass, oit: Boolean = false): RenderPass =
+        if (running) Recorder(pass, false, oit, chain!!::takes) else pass
+
+    val drawsClouds get() = running && chain!!.takes(Use.CLOUDS)
+    val drawsWeather get() = running && chain!!.takes(Use.WEATHER)
 
     private fun recordWorld() {
         val frame = frame ?: return
         this.frame = null
-        fun record(body: (RenderPass) -> Unit) = Recorder.idle { it == Use.SPOT || chain!!.takes(it) || it in SOLID }.also(body).draws
+        val source = chain!!.source
+        if (!Casters.available || source.features.isEmpty() && source.caster == null) return
+        fun wanted(use: Use) = chain!!.takes(use) || (source.caster != null && use in SOLID)
+        fun record(body: (RenderPass) -> Unit) = Recorder.idle(takes = ::wanted).also(body).draws
         draws.solid = record(frame::executeSolid)
-        draws.before = if (draws.sorted) emptyList() else record(frame::executeTranslucent)
-        if (draws.sorted) return
-        draws.after = record(frame::executeTranslucentAfterTerrain)
+        if (Minecraft.getInstance().gameRenderer.useImprovedTransparency()) {
+            // The same geometry runs in all three OIT stages. Capture it once, after water.
+            val recorder = Recorder.idle(oit = true, takes = ::wanted)
+            frame.executeOit(OitStage.ACCUMULATE, recorder)
+            draws.after = recorder.draws
+        } else {
+            draws.before = record(frame::executeTranslucent)
+            draws.after = record(frame::executeTranslucentAfterTerrain)
+        }
         val access = Minecraft.getInstance().levelRenderer as LevelAccess
         draws.weather = record {
             val state = Minecraft.getInstance().gameRenderer.gameRenderState()
-            if (access.livermoriumCloudy()) access.livermoriumClouds().render(state.optionsRenderState.cloudStatus, it)
-            access.livermoriumWeather().render(state.levelRenderState.weatherRenderState, it, null)
+            if (drawsClouds && access.livermoriumCloudy()) access.livermoriumClouds().render(state.optionsRenderState.cloudStatus, it)
+            if (drawsWeather) access.livermoriumWeather().render(state.levelRenderState.weatherRenderState, it, null)
         }
     }
 

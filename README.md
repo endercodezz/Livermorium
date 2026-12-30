@@ -40,7 +40,7 @@ For third-person lighting, subtract `relativeEyePosition` (vec3) from the camera
 
 In the End, `endFlashIntensity` (float) follows the brightness of the sky flash. `endFlashPosition` (vec3) points toward it in view space at a distance of 100 units. Both are zero outside the End.
 
-Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, hand, particle, weather, cloud, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties` and `entity.properties`. Entities and the player cast shadows, and stained glass and water tint the light when the pack supports it. Minecraft still draws text, lines, block breaking, lightning, beacon beams and a hand that holds a map. With improved transparency it also draws translucent objects, weather and clouds. The status shows "partial support" and the log lists what is missing.
+Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, hand, particle, weather, cloud, prepare, deferred, composite and final programs. Blocks, water and glass get the pack's lighting, shadows and reflections, including ids from `block.properties` and `entity.properties`. Entities and the player cast shadows, and stained glass and water tint the light when the pack supports it. Packs also draw held maps, block breaking, lightning and beacon beams. With improved transparency, packs draw supported translucent objects, weather and clouds in their own passes. Minecraft still draws world text and lines. The status shows "partial support" and the log lists what is missing.
 
 | Pack | Status on the tested system |
 | --- | --- |
@@ -102,12 +102,13 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
+- `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
 
 ### Paired world tests
 
-With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all three optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
+With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all three optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. Use `./scripts/compare.ps1 -World features` to compare pack objects and shadows with a temporary test pack. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
 
 For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 

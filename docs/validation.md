@@ -84,6 +84,10 @@ Windows 11, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, 854x480
 
 The `features` test uses a temporary pack that paints each object by its id. A pig, a slime, an armor stand without an id and a chest had the expected colors. The hand, clouds and rain were drawn by the pack. With Sunlight, a ghast behind the camera cast a shadow into the view.
 
+The extended `features` test on the same system checked a held map, breaking overlay, lightning and a beacon beam. Improved transparency kept the pack colors on the translucent slime, beam, overlay, lightning, clouds and rain. That mode ran without validation layers. With classic transparency and Khronos synchronization validation, a chest in a separate section behind the camera shaded 8,948 pixels. The test verifies that the chest is absent from the game's visible block entity list. The `terrain` test passed resize, reload, dimension changes, both transparency settings and shutdown with BSL and Complementary Reimagined.
+
+The `features` test also ran with Sodium 0.9.4 for 26.4 on the same system, without validation layers. Put the Sodium JAR in `.tmp/gpu-run-features-sodium/mods/` and add `-PrunSuffix=sodium` to the command. The pig, slime and chest kept their pack colors. The chest behind the camera shaded 13,788 pixels with Sunlight. The test still expects the warning about missing terrain block IDs and chunk fade.
+
 The `cast` test loads each local pack in a scene with entities, a chest, stained glass, water and a held item. It takes four shots: by day, with a low sun, in third person and in rain. With BSL and Complementary Reimagined they are compared with Iris in the same way as [the fixed scene](#image). Each cell is the mean difference and the share of pixels above 16.
 
 | Pack | Shot | Sky and trees | Ground |
