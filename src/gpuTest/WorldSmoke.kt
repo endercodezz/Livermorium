@@ -49,6 +49,10 @@ object WorldSmoke {
     private var stepDeadline = Long.MAX_VALUE
     private val script by lazy { steps().iterator() }
 
+    var largestBatch = 0
+    var draws = 0
+    var objects = 0
+
     fun tick(mc: Minecraft) {
         frames?.let {
             it.add(System.nanoTime())
@@ -204,7 +208,16 @@ object WorldSmoke {
 
     private fun steps(): Sequence<() -> Boolean> = sequence {
         scene()
+        if (label.endsWith("-sodium") || label.endsWith("-base")) {
+            val sodium = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")
+            check(sodium == label.endsWith("-sodium")) { "Unexpected Sodium configuration: $label" }
+            if (part == "life") {
+                check(Walls.supported == !sodium && Optimizations.poses == !sodium && Optimizations.chunkBudget == !sodium)
+            }
+        }
         when (part) {
+            "bench", "walls", "poses" -> bench()
+            "batches" -> batches()
             "image" -> image()
             "life" -> life()
             "items" -> items()
@@ -230,6 +243,37 @@ object WorldSmoke {
             else -> error("Unknown world test $part")
         }
         select("Off")
+    }
+
+    /** Check the game's grouping and frustum rejection before considering a second batcher. */
+    private suspend fun SequenceScope<() -> Boolean>.batches() {
+        select("Off")
+        command("gamemode spectator @s")
+        command("tp @s 0.5 206 0.5 0 15")
+        yield(after(2000))
+        val counts = mutableListOf<Int>()
+        for (size in listOf(1, 13)) {
+            command("fill -6 200 11 ${size - 7} 200 11 chest")
+            command("fill -6 200 15 ${size - 7} 200 15 oak_sign")
+            yield(after(1500))
+            objects = 0
+            draws = 0
+            yield { true }
+            check(objects >= size * 2) { "Only $objects block entities" }
+            counts += draws
+            println("WORLD batches objects=$objects draws=$draws")
+        }
+        check(counts[0] > 0 && counts[1] < counts[0] + 8)
+        mc.particleEngine.clearParticles()
+        largestBatch = 0
+        for (z in listOf(-14.0, 14.0)) repeat(512) {
+            checkNotNull(mc.particleEngine.createParticle(net.minecraft.core.particles.ParticleTypes.FLAME,
+                0.5, 203.0, z, 0.0, 0.0, 0.0)).lifetime = 500
+        }
+        mc.particleEngine.tick()
+        yield(after(500))
+        println("WORLD particles front=512 back=512 largestBatch=$largestBatch")
+        check(largestBatch == 512)
     }
 
     /** Count visible pixels on a new wall outside the 32-block transition zone. */
@@ -466,6 +510,7 @@ object WorldSmoke {
             check(luminance("$mode-depth", 0.5, 200.0, 2.5) > luminance("$mode-depth", 0.5, 200.0, 20.0) + 10) { "Depth is flat" }
             select("Sunlight")
             check(WorldEffects.casters > 0 == WorldEffects.shadows)
+            if (label.endsWith("-sodium")) check(WorldEffects.shadows) { "Sodium shadow path inactive" }
             shoot("$mode-sunlight")
             fun ratio(x: Double, z: Double) = luminance("$mode-sunlight", x, 200.0, z) / luminance("$mode-vanilla", x, 200.0, z)
             val dark = ratio(0.5, 6.5)
@@ -628,6 +673,10 @@ object WorldSmoke {
             for (fancy in listOf(true, false)) {
                 mc.options.improvedTransparency().set(fancy)
                 healthy("improved transparency $fancy")
+                if (label.endsWith("-sodium")) {
+                    println("WORLD Sodium sections=${WorldEffects.sodiumSections} casters=${WorldEffects.casters}")
+                    check(WorldEffects.sodiumSections > 0 && WorldEffects.casters > 0)
+                }
                 shoot("${pack.fileName.toString().removeSuffix(".zip")}-$fancy")
             }
         }
@@ -678,6 +727,116 @@ object WorldSmoke {
         println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} endMs=$end " +
             "mean=%.3f median=%.3f p95=%.3f p99=%.3f ms gpu=%.3f".format(java.util.Locale.ROOT, times.average(),
                 times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.sample(name: String, fly: Boolean = false) {
+        val chunks = mc.level!!.chunkSource.loadedChunksCount
+        var step = 0
+        val copies = Optimizations.distantCopies
+        val yields = PacketBudget.yieldsTotal
+        val deferred = Optimizations.deferredCopies
+        FrameSamples.start()
+        val start = System.nanoTime()
+        yield {
+            val elapsed = (System.nanoTime() - start) / 1_000_000
+            if (fly && elapsed / 100 > step) {
+                step = (elapsed / 100).toInt().coerceAtMost(50)
+                command("tp @s 1500.5 130 ${1500 + step * 4}.5 0 20")
+            }
+            elapsed >= 5000
+        }
+        FrameSamples.stop()
+        yield { FrameSamples.poll() }
+        FrameSamples.report(name)
+        if (PacketBudget.enabled) println("WORLD $name packetYields=${PacketBudget.yieldsTotal - yields}")
+        if (Optimizations.chunkBudget) println("WORLD $name distant=${Optimizations.distantCopies - copies} " +
+            "deferred=${Optimizations.deferredCopies - deferred}")
+        println("WORLD $name chunks=$chunks->${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.bench() {
+        select("Off")
+        mc.options.enableVsync().set(false)
+        mc.framerateLimitTracker.framerateLimit = 260
+        mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        command("gamemode spectator @s")
+        command("tp @s 0.5 205 0.5 0 16")
+        for (x in -8..7) for (z in 9..20) command("summon cow $x 200 $z {NoAI:1b,Silent:1b}")
+        yield { mc.level!!.entitiesForRendering().count { it.type == net.minecraft.world.entity.EntityTypes.COW } >= 192 }
+        yield(after(3000))
+        check(mc.window.width == 1920 && mc.window.height == 1080)
+        if (part == "poses") {
+            check(Optimizations.poses)
+            mc.gui.hud.toggle()
+            command("tp @s 0.5 206 -10.5 0 14")
+            command("fill -10 200 5 10 200 7 chest")
+            yield(after(2500))
+            for (active in listOf(false, true)) {
+                Optimizations.poses = active
+                Optimizations.animals = 0
+                Optimizations.chests = 0
+                yield(after(500))
+                shoot("poses-$active")
+                sample("poses-$active")
+                println("WORLD reused poses $active animals=${Optimizations.animals} chests=${Optimizations.chests}")
+                check((Optimizations.animals > 0) == active && (Optimizations.chests > 0) == active)
+            }
+            check(compare("poses-false", "poses-true").first <= 1)
+            return
+        }
+        if (part == "walls") {
+            check(Walls.supported)
+            mc.gui.hud.toggle()
+            command("fill -8 200 11 8 200 11 chest")
+            yield(after(1500))
+            for (scene in listOf("open", "solid", "hole")) {
+                if (scene == "solid") command("fill -16 200 7 16 210 7 stone")
+                if (scene == "hole") command("fill -1 201 7 1 207 7 air")
+                yield(after(1500))
+                for (active in listOf(false, true)) {
+                    Walls.enabled = active
+                    Walls.mobs = 0
+                    Walls.blocks = 0
+                    yield(after(500))
+                    shoot("$scene-$active")
+                    sample("$scene-$active")
+                    println("WORLD culled $scene $active mobs=${Walls.mobs} blocks=${Walls.blocks}")
+                    if (active && scene == "solid") check(Walls.mobs > 0 && Walls.blocks > 0)
+                    if (!active || scene == "open") check(Walls.mobs == 0 && Walls.blocks == 0)
+                }
+                check(compare("$scene-false", "$scene-true").first <= 1)
+            }
+            select("Sunlight")
+            Walls.mobs = 0
+            Walls.blocks = 0
+            yield(after(500))
+            check(WorldEffects.casters > 0 && Walls.mobs == 0 && Walls.blocks == 0)
+            return
+        }
+        if (label.endsWith("-budget")) check(Optimizations.chunkBudget)
+        val initialYields = PacketBudget.yieldsTotal
+        sample("crowd")
+        command("fill -16 200 7 16 210 7 stone")
+        yield(after(2000))
+        shoot("wall")
+        sample("wall")
+        command("tick unfreeze")
+        for (distance in listOf(16, 32)) {
+            mc.options.renderDistance().set(distance)
+            mc.options.broadcastOptions()
+            command("tp @s 1500.5 130 1500.5 0 20")
+            sample("load-$distance")
+            yield(after(20000))
+            check(mc.options.effectiveRenderDistance >= distance)
+            sample("view-$distance")
+            sample("flight-$distance", true)
+            check(mc.player!!.z > 1660)
+        }
+        if (PacketBudget.enabled) check(PacketBudget.yieldsTotal > initialYields) {
+            "The workload did not exercise packet pacing"
+        }
+        if (Optimizations.chunkBudget) check(Optimizations.distantCopies > 0 && Optimizations.deferredCopies > 0)
     }
 
     /** Hovers above natural terrain. A creative player on foot falls out of the scene. */

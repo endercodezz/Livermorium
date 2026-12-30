@@ -58,11 +58,15 @@ The shadow map reads the game's own chunk buffers with indirect draws. It includ
 
 Each color buffer has a front and a back image. A pass writes back images, then the listed buffers swap. Buffers that a pack does not clear keep their content between frames. Resize recreates all images. A dimension change or reload replaces the chain. A camera jump of more than 32 blocks clears history. Chunk buffers are borrowed for the current frame only. The chain owns everything else, and RenderPearl delays destruction until submitted frames finish.
 
-Pack terrain uses the draws the game prepared, without copying geometry. The section compiler stores each face's block state in a word the game leaves unused, and a table maps it to the pack's id. If a terrain program fails to compile, the game keeps drawing its own terrain and the log says so.
+With the vanilla renderer, pack terrain uses the draws the game prepared, without copying geometry. The section compiler stores each face's block state in a word the game leaves unused, and a table maps it to the pack's id. If a terrain program fails to compile, the game keeps drawing its own terrain and the log says so.
 
 One terrain program draws solid and cut-out blocks. Unless the pack sets its own alpha test, a push constant gives each layer the game's limit: none for solid blocks and 0.5 for cut-out ones. The game prepares the smaller images of cut-out textures for that value, so a lower limit would fill the gaps in leaves.
 
 Terrain and water programs also read the game's visibility per section and discard a growing share of pixels while a chunk fades in. This needs one free varying. A pack that already uses all 16 draws without the fade.
+
+With Sodium 0.9.4 the render thread borrows compact geometry directly from the current region allocations. The arena allocation hook adds uniform texel usage. The shader reads five 32-bit words per vertex because section offsets need not align to a four-word texel. A negative second offset selects this layout. The camera follows the visible lists and local translucent indices. The light visits loaded regions intersecting its volume, including those outside the camera. The integration retains no geometry or segment references across frames. The version check protects access to private allocation fields. Sodium is a compile-only dependency under PolyForm Shield 1.0.0 and is not distributed with the mod.
+
+Sodium bakes occlusion into vertex color. Compact vertices have no block state, so the shader reports an unknown ID and uses full section visibility. The settings list both limitations.
 
 The game always draws its own sky. When a pack has sky programs, the chain then replaces every pixel that still holds the cleared depth, after the terrain so hidden sky is never shaded. It first fills those pixels with the fog color, then draws the game's own sun, moon, star and End geometry with the pack's programs. The sky disc comes from the chain's own buffer and continues below the horizon, because packs compute their sky per pixel and expect geometry everywhere. The transform, color and `renderStage` of each draw are push constants. If either program is missing or fails, the game's whole sky stays. The End needs only the textured program.
 

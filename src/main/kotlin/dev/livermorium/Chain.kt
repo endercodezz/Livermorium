@@ -175,7 +175,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var begun = false
     private var inFrame = false
     /** Terrain the game prepared this frame and a pack program draws. */
-    private var chunks: ChunkSectionsToRender.DrawIndirect? = null
+    private var chunks: ChunkSectionsToRender? = null
     private var waterMask: GpuTextureView? = null
     /** Set while the game draws its sky, used by [opaque] in the same frame. */
     var sky: SkyFrame? = null
@@ -217,6 +217,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var draws = FrameDraws()
     private val custom = ArrayList<Pair<TexturePlan, Image>>()
     private val noise: Image
+    var sodiumSections = 0
+        private set
     /** Sections drawn into the most recent shadow map. */
     var casters = 0
         private set
@@ -428,7 +430,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val terrain = stage === source.shadow || stage.camera
         val uniforms = mutableListOf(CreateInfo.Uniform("LvUniforms", 0, UNIFORM_BINDING, UniformType.UNIFORM_BUFFER, null))
         if (terrain) {
-            uniforms += CreateInfo.Uniform("lvFaces", 0, TERRAIN_BINDING, UniformType.TEXEL_BUFFER, GpuFormat.RGBA32_UINT)
+            uniforms += CreateInfo.Uniform("lvFaces", 0, TERRAIN_BINDING, UniformType.TEXEL_BUFFER,
+                if (SodiumSupport.enabled) GpuFormat.R32_UINT else GpuFormat.RGBA32_UINT)
             uniforms += CreateInfo.Uniform("lvBlocks", 0, BLOCK_BINDING, UniformType.TEXEL_BUFFER, GpuFormat.R32_SINT)
         }
         stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
@@ -751,16 +754,21 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     /** Draw the game's visible terrain into the pack's buffers, tested against the game's depth. */
-    private fun terrain(stage: Stage, main: RenderTarget, visible: ChunkSectionsToRender.DrawIndirect, layers: List<ChunkSectionLayer>) = timed(stage) {
+    private fun terrain(stage: Stage, main: RenderTarget, visible: ChunkSectionsToRender, layers: List<ChunkSectionLayer>) = timed(stage) {
         stage.plan.mipmaps.forEach(::mipmaps)
         val descriptor = RenderPassDescriptor.builder({ "Livermorium " + stage.plan.name }, layout(stage))
         stage.plan.targets.forEach { descriptor.withAttachment(buffers.getValue(it).front.levels[0]) }
         descriptor.withAttachment(main.depthTextureView!!)
+        val sodium = if (visible is ChunkSectionsToRender.DrawIndirect) null else layers.map { SodiumTerrain.visible(it) }
         device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
             geometry(pass, stage)
-            for (layer in layers) {
+            for ((i, layer) in layers.withIndex()) {
                 place(pass, if (layer == ChunkSectionLayer.CUTOUT) CUTOUT else -1f)
-                Casters.visible(pass, visible, layer)
+                if (visible is ChunkSectionsToRender.DrawIndirect) Casters.visible(pass, visible, layer)
+                else sodium!![i]?.let {
+                    it.draw(pass)
+                    sodiumSections += it.count
+                }
             }
         }
     }
@@ -808,7 +816,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     fun takes(sections: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, mask: GpuTextureView?): Boolean {
         // Translucent layers come after opaque(), and only follow terrain that was taken in the same frame.
         if (ChunkSectionLayer.TRANSLUCENT in layers) return source.water != null && chunks === sections
-        if (!begun || source.terrain == null || sections !is ChunkSectionsToRender.DrawIndirect) return false
+        if (!begun || source.terrain == null || (sections !is ChunkSectionsToRender.DrawIndirect &&
+                !(SodiumSupport.enabled && SodiumTerrain.accepts(sections)))) return false
         chunks = sections
         waterMask = mask
         return true
@@ -821,6 +830,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     fun begin(main: RenderTarget, strength: Float) = phases[0].measure {
         if (Client.timing) passes.values.forEach { it.used = false }
         chunks = null
+        sodiumSections = 0
         tags?.let {
             if (Features.table.contentEquals(uploadedTags)) return@let
             val data = MemoryUtil.memAlloc(Features.TAGS * 16)

@@ -7,8 +7,15 @@ plugins {
 
 group = "dev.livermorium"
 version = "0.2.0"
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven("https://api.modrinth.com/maven") }
+        filter { includeModule("maven.modrinth", "sodium") }
+    }
+}
 dependencies {
+    compileOnly("maven.modrinth:sodium:Q5eO2uNw") // 0.9.4 for 26.4.x, never packaged
     testImplementation("junit:junit:4.13.2")
     minecraft("com.mojang:minecraft:" + providers.gradleProperty("minecraftVersion").getOrElse("26.4.1"))
     implementation("net.fabricmc:fabric-loader:0.20.1")
@@ -16,6 +23,8 @@ dependencies {
 }
 kotlin { jvmToolchain(25) }
 val gpuTest = providers.gradleProperty("gpuTest").isPresent
+val worldTest = providers.gradleProperty("worldTest").orNull
+val packetBudget = gpuTest && worldTest == "bench" && providers.gradleProperty("packetBudget").isPresent
 if (gpuTest) {
     kotlin.sourceSets.main { kotlin.srcDir("src/gpuTest") }
     tasks.jar { doFirst { error("GPU tests are only for runClient") } }
@@ -60,7 +69,11 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
-    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"" else ""
+    val probes = if (worldTest == "batches")
+        ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
+    val pacing = if (packetBudget)
+        ", \"QueuedPacketAccess\", \"PacketHooks\"" else ""
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\", \"ChunkProbe\"$probes$pacing" else ""
     inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }
@@ -79,7 +92,6 @@ val examplePack = tasks.register<Zip>("examplePack") {
     destinationDirectory.set(layout.buildDirectory.dir("packs"))
 }
 tasks.assemble { dependsOn(examplePack) }
-val worldTest = providers.gradleProperty("worldTest").orNull
 // Each world test uses its own directory, so independent parts can run side by side.
 val runFolder = when {
     !gpuTest -> ".tmp/run"
@@ -110,6 +122,19 @@ tasks.test {
 loom {
     runs.named("client") {
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
+        if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
+            jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true", "-Dlivermorium.chunkBudget=true")
+        }
+        if (packetBudget) {
+            val mode = providers.gradleProperty("packetBudget").get().ifEmpty { "two" }
+            require(mode in listOf("two", "timed"))
+            jvmArguments.add("-Dlv.packetBudget=$mode")
+        }
+        if (gpuTest && providers.gradleProperty("testZgc").isPresent) jvmArguments.add("-XX:+UseZGC")
+        if (gpuTest && providers.gradleProperty("stallProfile").isPresent) jvmArguments.add("-Dlv.stallProfile=true")
+        if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
+        if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
+        if (gpuTest && worldTest == "walls") jvmArguments.add("-Dlivermorium.walls=true")
         if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")
         providers.gradleProperty("runSuffix").orNull?.let { jvmArguments.add("-Dlv.runSuffix=-$it") }
         if (gpuTest && providers.gradleProperty("showWindow").isPresent) jvmArguments.add("-Dlv.showWindow=true")

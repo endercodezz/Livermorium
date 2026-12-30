@@ -141,7 +141,7 @@ Single readings at 854x480 with render distance 8 while another test client was 
 
 Sodium 0.9.4 and Iris 1.12.5 on Minecraft 26.4.1. Iris requires Sodium, so its rows include it. All ran on the Vulkan backend.
 
-With Sodium, the `image`, `life` and `packs` tests pass. The status shows "no shadows", and the game draws the terrain instead of the pack.
+The original Sodium runs of `image`, `life` and `packs` used the fallback without shadows or pack terrain. See [the newer checks](#sodium-terrain-and-shadows).
 
 ### Image
 
@@ -260,7 +260,103 @@ The `speed` test hovers over a forest with hills and water, seed 42, 1920x1080, 
 
 The pack rows are not a like-for-like race, because Livermorium skipped `gbuffers` programs and drew a plainer image. Rounds of one setup differ by up to 8%. RAM depends on JVM heap growth.
 
-Longer render distances, moving cameras and chunk loading were not measured.
+For longer distances, moving cameras and chunk loading with effects off, see the client workloads below.
+
+## Client workloads at 16 and 32 chunks
+
+Windows 11 IoT Enterprise LTSC, Ryzen 7 5700X, RTX 5070 Ti, NVIDIA 617.42, Vulkan, JDK 25.0.5.1, Minecraft 26.4.1 and Loader 0.20.1. The Sodium column includes Sodium 0.9.4 and Fabric API 0.170.1. Each configuration uses one run in a fresh seed 42 world. These measurements do not establish results on a weak PC.
+
+Run `scripts/compare.ps1 -World bench` in the README environment. To measure the section budget separately, use `runClient -PgpuTest -PworldTest=bench -PrunSuffix=budget -PchunkBudget`. All runs use 1920×1080 with VSync and effects off, the game's unlimited setting and a hidden window. Each sample lasts five seconds. The crowd is 192 frozen cows at distance setting 8. The wall is then added without moving the camera. The remaining samples run with ticks enabled. At each distance we teleport to (1500.5, 130, 1500.5), measure loading immediately, wait 20 seconds, measure the view and move south in spectator mode by four blocks every 100 ms. The second load expands the previous area. Both clients reached 1,057 and 3,725 loaded chunks for the stationary views.
+
+Each cell gives the median and p99 frame interval in ms. CPU and GPU columns give the corresponding render times for the base run. CSVs in each test directory pair the CPU wall time from just before the GUI update through command recording with Vulkan timestamps around that same work. Intervals also include ticks, waiting and presentation. CPU and GPU work can overlap. Timestamps can include queue idle time.
+
+| Scene | Base | Base CPU | Base GPU | Sodium | Original eight-section budget |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| crowd | 1.248 / 3.180 | 1.112 / 2.675 | 0.241 / 0.399 | 0.868 / 1.700 | 1.090 / 2.592 |
+| wall | 1.116 / 2.411 | 1.008 / 2.190 | 0.223 / 0.376 | 0.777 / 1.162 | 1.007 / 1.588 |
+| load-16 | 0.447 / 3.979 | 0.257 / 1.091 | 0.119 / 3.007 | 0.443 / 3.344 | 0.424 / 2.534 |
+| view-16 | 0.526 / 1.219 | 0.352 / 0.733 | 0.335 / 0.521 | 0.440 / 0.878 | 0.497 / 1.117 |
+| flight-16 | 0.587 / 2.450 | 0.441 / 1.633 | 0.245 / 0.582 | 0.490 / 2.154 | 0.548 / 2.501 |
+| load-32 | 1.078 / 5.590 | 0.906 / 3.571 | 0.589 / 2.402 | 0.710 / 5.102 | 0.865 / 8.174 |
+| view-32 | 1.016 / 2.820 | 0.861 / 2.477 | 0.718 / 0.972 | 0.800 / 1.421 | 0.960 / 1.952 |
+| flight-32 | 1.888 / 10.067 | 1.656 / 7.660 | 0.581 / 1.476 | 0.841 / 5.417 | 1.531 / 8.634 |
+
+The base flight at 32 chunks spends considerably longer recording frames on the CPU than executing them on the GPU. The eight-section budget lowered flight p99 in that run but increased the initial load p99 from 5.590 to 8.174 ms. At 16 chunks the change in flight p99 went the other way. Keep this experiment off by default. World generation, server updates and worker completion order introduce noise. The run gives no evidence that a replacement Rust terrain renderer would beat Sodium.
+
+### Timed section budget
+
+Repeat the workload above without Sodium, first with `-PrunSuffix=base` and then with `-PrunSuffix=budget -PchunkBudget`. The client starts a 0.5 ms window at the first ready distant section in each extraction. It allows up to two copies even when the first is slow and caps bursts at 32. Nearby sections, player edits and existing meshes bypass this check. Deferred sections stay dirty. Sodium uses its own scheduler.
+
+The table gives p99 frame intervals in ms on the same PC. Each column pair uses a fresh world per run. A separate Gradle test ran during the first budget client's warmup and crowd scene. The repeat ran without a concurrent build.
+
+| Scene | Base 1 | Timed 1 | Base 2 | Timed 2 |
+| --- | ---: | ---: | ---: | ---: |
+| load-16 | 3.552 | 3.101 | 2.830 | 2.363 |
+| flight-16 | 2.645 | 2.352 | 4.883 | 2.351 |
+| load-32 | 5.825 | 4.344 | 6.738 | 4.580 |
+| flight-32 | 8.768 | 7.274 | 7.427 | 7.147 |
+
+In the repeat the timed client deferred zero copies during the 16-chunk load and flight. Its 16-chunk stationary view had 1,057 loaded chunks versus 1,282 for the base run. Differences there cannot be attributed to throttling. At 32 chunks the timed load admitted 1,617 distant copies and deferred 3,392 attempts including retries. Both stationary views reached 3,725 loaded chunks. The timed flight deferred 115 attempts.
+
+For the repeated 32-chunk load, subtract consecutive `start_ns` values in `load-32.csv`. The maximum fell from 82.175 to 65.116 ms, but intervals over 1/60 s increased from 11 to 14 and those over 50 ms from one to two. The longest timed interval included only 1.4 ms of measured CPU rendering and 0.2 ms of GPU work. These samples do not isolate the remaining delay. The budget stays off by default. The benchmark logs interval counts, the longest interval and the corresponding render times under `WORLD stalls`.
+
+### Frame stall comparison
+
+Use the same Windows PC, versions, seed, route and settings as the timed section test. Run each variant in a fresh directory without other mods. Start with `runClient -PgpuTest -PworldTest=bench -PchunkBudget -PstallProfile -PrunSuffix=phasebase`. Change the suffix for each run. Add `-PpacketBudget` for pacing and `-PtestZgc` for ZGC. The latter passes `-XX:+UseZGC` to the test client only. The default here was G1. The section budget stayed on throughout.
+
+The packet experiment applies only to the local benchmark client. It leaves every packet in order. When at least 2 ms have elapsed since the first full chunk in a queue drain, the client can stop before the next full chunk. With `-PpacketBudget` it drains normally after two consecutive yields. With `-PpacketBudget=timed` it stops yielding once 50 ms have elapsed since the first yield. Neither policy can interrupt a running handler. Other updates behind the chunks can arrive later. Both policies stay out of the shipped JAR.
+
+For each CSV row except the last, subtract its `start_ns` from the next one. The test checks that the result equals CPU render time plus these wall times, in nanoseconds.
+
+- `submit` includes the closing timestamp and command submission. Submission can wait for prior work. `present` measures the surface call separately.
+- `between` covers the remaining frame tail, limiter and loop work before packet processing. `chunks` covers full chunk handlers inside the packet drain. `packets` covers the rest of that drain up to the task queue.
+- `tasks` measures the task drain. `updates` includes ticks, sound and input up to render entry. `setup` includes test polling and surface acquisition before the next CPU sample.
+
+The `chunk_count` and `max_chunk_ns` columns count full chunk handlers and report the longest one per interval. They are available starting with the G1 repeat. The final row has no following start, so its interval columns are blank.
+
+GPU time overlaps the CPU phases. With `-PstallProfile`, JFR adds `gc_ns` for JVM pauses and `wait_ns` for render-thread parks, monitor waits, lock contention and sleeps of at least 1 ms. The test clips events to each interval. These times can overlap each other and the phases. Native waits may be invisible to JFR. The profiler adds overhead, so compare like runs.
+
+Each row covers one five-second load at 32 chunks. The last two columns count intervals longer than 1/60 s and the subset that overlapped a GC pause. A pause can explain only part of an interval.
+
+| Test | p99 (ms) | Max (ms) | Peak chunk handling per interval (ms) | Slow | With GC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| G1 | 4.805 | 95.471 | 25.523 | 13 | 6 |
+| G1 with pacing | 5.620 | 101.723 | 97.607 | 16 | 7 |
+| ZGC | 3.944 | 81.496 | 65.128 | 4 | 0 |
+| ZGC with pacing | 5.233 | 38.909 | 26.256 | 6 | 1 |
+| G1 with pacing, repeat | 4.822 | 34.246 | 24.670 | 10 | 5 |
+| G1 with timed pacing | 5.117 | 53.594 | 24.149 | 13 | 7 |
+
+In the G1 repeat, the two intervals before the peak handled 15 and 18 chunks in 2.071 and 2.024 ms. The next interval handled 187 in 24.670 ms with no GC overlap. Its longest individual handler took 0.308 ms. The two-yield limit shifted the remaining work into one drain. Timed pacing yielded 39 times during loading but still handled 171 chunks in 24.149 ms in one interval. Its longest handler there took 0.363 ms.
+
+Other stalls have different causes. In the G1 run without pacing, 39.86 ms of a 42.79 ms interval went to submission with no measured GC overlap. On the 32-chunk flight, six of seven slow G1 intervals overlapped GC. ZGC without pacing had one slow flight interval and no such overlap. These are short samples with variable worker completion and chunk delivery. The runs reached 3,725 chunks in the stationary 32-chunk view. Neither pacing policy consistently improved load p99. Keep them in the benchmark and measure submission waits separately before changing the renderer.
+
+### Object visibility and animation
+
+[EntityCulling](https://github.com/tr7zw/EntityCulling) already checks visibility asynchronously. [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) batches immediate rendering, including particles and block entities. The switches in the README skip overlapping work when these mods are present. Only Sodium was tested here.
+
+The `walls` test uses the same crowd with 17 chests. It compares frozen frames with the HUD hidden, first with the optimization off and then on. The test removes a three-block-wide strip from a stone wall to check partial visibility. With Sunlight active, the same test counted 223 casters and no wall skips. The `poses` test moves the camera ten blocks back and adds 63 chests. It checks that both animal and lid poses were reused. The two samples share a JVM and the enabled sample comes second, so the small pose difference needs more runs to separate it from warm-up.
+
+| Scene | Median interval off / on (ms) | p99 off / on (ms) | Maximum RGB difference |
+| --- | ---: | ---: | ---: |
+| Open | 1.148 / 1.203 | 1.967 / 1.810 | 0 |
+| Solid wall | 1.131 / 0.396 | 1.527 / 0.578 | 0 |
+| Opening | 1.133 / 0.892 | 1.598 / 1.511 | 0 |
+| Identical poses | 1.063 / 1.026 | 1.734 / 1.447 | 0 |
+
+### Sodium comparison
+
+The paired `life` runs completed three resizes, three resource reloads, a round trip through the Nether and shutdown with Sunlight active. The tests requested all three switches and checked that they were disabled with Sodium. Minimize and fullscreen were skipped in the hidden client.
+
+The earlier `image` runs measured a shadow ratio of 0.602 on the base renderer and 1.051 with the Sodium fallback. The Sodium timing and power rows above predate pack terrain support.
+
+The paired `batches` test counted one call to `PreparedRenderType.draw` in a frame with two block entity submissions (one chest and one sign) and one with 26 submissions (13 of each). That counter covers the prepared render type path only. The test clears ambient particles, adds 512 flames in front and 512 behind the camera and advances the particle engine once. The largest submitted quad group held 512 particles in both clients. Minecraft 26.4.1 already tests particle centers against the frustum in `QuadParticleGroup` and groups the survivors by layer. These checks exercise the existing game renderer. They do not measure other block entity types or custom particles.
+
+## Sodium terrain and shadows
+
+Same Windows PC, Vulkan driver, game, loader and Sodium configuration as the client workloads. Use `scripts/compare.ps1 -World image,terrain` with the local packs described above. At 854×480 the Sodium Sunlight test measured 0.602 at the off-screen caster shadow and 1.050 on the lit ground relative to the vanilla frame, with both classic and improved transparency. Pausing restored 1.000 at the shadow sample and resuming restored 0.602.
+
+With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized to 1100×620 and back, reloaded resources, visited the Nether, returned to the Overworld and shut down. Each pack submitted 40 camera section draws and 657 solid shadow section draws in both transparency modes in this run. Counts vary with loading. Ground luminance without a torch, then with one in the main hand and off hand, was 18.5 / 27.9 / 29.4 for BSL and 13.6 / 27.0 / 27.1 for Complementary. This checks that the pack draws geometry and responds to light. Block-specific materials and chunk fade remain unverified and unsupported on this path.
 
 ## Not verified
 
