@@ -115,6 +115,7 @@ object WorldEffects {
         val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
         for (section in area.sections) {
             val blocks = section.getSectionMesh().renderableBlockEntities
+            if (blocks.isEmpty()) continue
             for (block in blocks) {
                 val pos = block.blockPos
                 if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || !seen.add(pos)) continue
@@ -196,11 +197,14 @@ object WorldEffects {
     private fun recordWorld() {
         val frame = frame ?: return
         this.frame = null
-        fun record(body: (RenderPass) -> Unit) = Recorder.idle { it == Use.SPOT || chain!!.takes(it) || it in SOLID }.also(body).draws
+        val source = chain!!.source
+        if (!Casters.available || source.features.isEmpty() && source.caster == null) return
+        fun wanted(use: Use) = chain!!.takes(use) || (source.caster != null && use in SOLID)
+        fun record(body: (RenderPass) -> Unit) = Recorder.idle(takes = ::wanted).also(body).draws
         draws.solid = record(frame::executeSolid)
         if (Minecraft.getInstance().gameRenderer.useImprovedTransparency()) {
             // The same geometry runs in all three OIT stages. Capture it once, after water.
-            val recorder = Recorder.idle(oit = true) { it == Use.SPOT || chain!!.takes(it) || it in SOLID }
+            val recorder = Recorder.idle(oit = true, takes = ::wanted)
             frame.executeOit(OitStage.ACCUMULATE, recorder)
             draws.after = recorder.draws
         } else {

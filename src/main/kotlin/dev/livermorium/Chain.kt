@@ -210,6 +210,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         own(Image(device, "lv-solid-shadow", GpuFormat.D32_FLOAT, it.size, it.size)) }
     private val tags = if (source.features.isEmpty() && source.caster == null) null else own(device.createBuffer(
         { "Livermorium tags" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, Features.TAGS * 16L))
+    // The table often stays identical for many frames. Its GPU buffer lives as long as this chain.
+    private var uploadedTags: IntArray? = null
     private val readsHandless = plan.passes.plus(source.features.values.map { it.plan }).plus(listOfNotNull(plan.terrain, plan.water))
         .any { pass -> pass.samplers.any { it.name == "depthtex2" } }
     private var draws = FrameDraws()
@@ -820,10 +822,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (Client.timing) passes.values.forEach { it.used = false }
         chunks = null
         tags?.let {
+            if (Features.table.contentEquals(uploadedTags)) return@let
             val data = MemoryUtil.memAlloc(Features.TAGS * 16)
             try {
                 data.asIntBuffer().put(Features.table)
                 device.createCommandEncoder().writeToBuffer(it.slice(), data)
+                uploadedTags = Features.table.copyInto(uploadedTags ?: IntArray(Features.table.size))
             } finally { MemoryUtil.memFree(data) }
         }
         resize(main.width, main.height)
