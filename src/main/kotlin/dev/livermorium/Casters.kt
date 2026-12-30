@@ -66,7 +66,7 @@ internal class Casters(private val sections: GpuBufferSlice,
         val available get() = Minecraft.getInstance().levelRenderer.isChunkRenderingUsingMultiDrawIndirect || SodiumSupport.enabled
 
         /** Must run outside a render pass, after the game has prepared its own chunk draws. */
-        fun collect(layers: List<ChunkSectionLayer>, view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray): Casters? {
+        fun collect(layers: List<ChunkSectionLayer>, view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray, distant: Boolean? = null): Casters? {
             if (SodiumSupport.enabled) return SodiumTerrain.shadow(layers, view, distance, block, offset)
             val renderer = Minecraft.getInstance().levelRenderer
             val area = renderer.viewArea() ?: return null
@@ -82,6 +82,7 @@ internal class Casters(private val sections: GpuBufferSlice,
                 for (section in area.sections) {
                     val origin = section.renderOrigin
                     center.set(origin.x - block[0] + 8 + offset[0], origin.y - block[1] + 8 + offset[1], origin.z - block[2] + 8 + offset[2])
+                    if (distant != null && (center.lengthSquared() > 48f * 48f) != distant) continue
                     view.transformPosition(center)
                     if (abs(center.x) > reach || abs(center.y) > reach || center.z > 15 || center.z < -271) continue
                     val mesh = section.getSectionMesh()

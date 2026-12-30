@@ -57,6 +57,7 @@ object WorldSmoke {
         frames?.let {
             it.add(System.nanoTime())
             profile?.sample(it.size)
+            if (part == "speed" && "iris-" in label) IrisTimes.frame(it.size)
         }
         check(System.nanoTime() < deadline) { "WORLD TEST TIMEOUT ${WorldEffects.status} ${mc.gui.screen()}" }
         check(System.nanoTime() < stepDeadline) { "WORLD STEP TIMEOUT ${WorldEffects.status}" }
@@ -220,6 +221,7 @@ object WorldSmoke {
             "batches" -> batches()
             "image" -> image()
             "life" -> life()
+            "kernels" -> kernels()
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
@@ -227,7 +229,7 @@ object WorldSmoke {
             "sky" -> sky()
             "features" -> features()
             "cast" -> cast()
-            "speed", "power", "profile" -> speed()
+            "speed", "power", "profile", "stalls" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
                 packScene()
@@ -436,6 +438,56 @@ object WorldSmoke {
         }
     }
 
+    private suspend fun SequenceScope<() -> Boolean>.kernels() {
+        val pack = Files.createTempFile(Path.of("."), "volume-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun file(name: String, text: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$name"))
+                    zip.write(text.toByteArray())
+                }
+                file("shaders.properties", "image.field = density rgba rgba8 unsigned_byte true false 8 8 8\n" +
+                    "texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE")
+                zip.putNextEntry(ZipEntry("shaders/ramp.dat"))
+                zip.write(byteArrayOf(0, 0, 0, 0, -128, -128, -128, -128))
+                file("deferred.csh", """
+                    layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+                    const ivec3 workGroups = ivec3(2,2,2);
+                    layout(rgba8) uniform writeonly image3D field;
+                    void main() {
+                        vec3 v = vec3(gl_GlobalInvocationID) / 7.0;
+                        imageStore(field, ivec3(gl_GlobalInvocationID), vec4(v,1.0));
+                    }
+                """)
+                file("composite.csh", """
+                    layout(local_size_x=8,local_size_y=8) in;
+                    const vec2 workGroupsRender = vec2(1.0);
+                    layout(rgba8) uniform writeonly image2D colorimg0;
+                    uniform sampler3D density;
+                    uniform sampler3D colortex5;
+                    void main() {
+                        vec4 v = texture(density,vec3(1.0,0.0,0.5));
+                        v.g = texture(colortex5,vec3(0.5)).r;
+                        imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),v);
+                    }
+                """)
+                file("final.fsh", "uniform sampler2D colortex0; void main(){gl_FragColor=texture2D(colortex0,vec2(0.5));}")
+            }
+            select("zip:" + pack.toAbsolutePath().normalize())
+            shoot("volume")
+            // Sample beside the crosshair and away from the corner vignette.
+            val pixels = shots.getValue("volume")
+            val center = pixels.size / shotWidth / 2 * shotWidth + shotWidth / 2
+            for (dy in -16..16) for (dx in -56..-24) {
+                val pixel = pixels[center + dy * shotWidth + dx]
+                check((pixel shr 16 and 255) > 248 && (pixel shr 8 and 255) in 60..68 && (pixel and 255) in 124..132) {
+                    "Volume interpolation failed at $dx,$dy: ${pixel.toUInt().toString(16)}"
+                }
+            }
+            select("Off")
+        } finally { Files.deleteIfExists(pack) }
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.items() {
         val pack = Files.createTempFile(Path.of("."), "held-", ".zip")
         fun save(items: String?) {
@@ -507,6 +559,21 @@ object WorldSmoke {
             check(changed <= noise + 0.0005) { "Identity differs from vanilla: $changed, noise $noise" }
             select("Depth")
             shoot("$mode-depth")
+            WorldEffects.split = true
+            yield(after(500))
+            shoot("$mode-split")
+            WorldEffects.split = false
+            val split = shots.getValue("$mode-split")
+            for (left in listOf(true, false)) {
+                val expected = shots.getValue(if (left) "$mode-vanilla" else "$mode-depth")
+                val other = shots.getValue(if (left) "$mode-depth" else "$mode-vanilla")
+                var matches = 0
+                for (i in split.indices) if ((i % shotWidth < shotWidth / 2) == left) {
+                    val pixel = split[i] and 255
+                    if (abs(pixel - (expected[i] and 255)) + 12 < abs(pixel - (other[i] and 255))) matches++
+                }
+                check(matches > split.size / 20) { "Split comparison failed on left=$left" }
+            }
             check(luminance("$mode-depth", 0.5, 200.0, 2.5) > luminance("$mode-depth", 0.5, 200.0, 20.0) + 10) { "Depth is flat" }
             select("Sunlight")
             check(WorldEffects.casters > 0 == WorldEffects.shadows)
@@ -533,7 +600,11 @@ object WorldSmoke {
     }
 
     private suspend fun SequenceScope<() -> Boolean>.life() {
+        WorldEffects.choose("Sunlight")
+        Preferences.save("@quality", "performance")
+        Preferences.save("@limit", "60")
         select("Sunlight")
+        check(mc.framerateLimitTracker.framerateLimit <= 60)
         fun healthy(event: String) {
             GpuSmoke.verifyProbe()
             println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
@@ -719,6 +790,7 @@ object WorldSmoke {
         frames = ArrayList(20_000)
         yield(after(5000))
         val end = System.currentTimeMillis()
+        if (part == "speed" && "iris-" in label) IrisTimes.report(name)
         profile?.report(name, frames!!)
         profile = null
         val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
@@ -858,6 +930,11 @@ object WorldSmoke {
         println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
         val packs = listOf("bsl-shaders", "complementary-reimagined")
             .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
+        if (part == "stalls") {
+            select(packs.last())
+            repeat(4) { sample("complementary-$it") }
+            return
+        }
         if (part == "profile") {
             if (Client.timing) Client.toggle()
             for (round in 0..4) {

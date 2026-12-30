@@ -168,7 +168,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val featurePipelines = HashMap<FeatureShape, CompiledRenderPipeline>()
     private val skyPipelines = HashMap<SkyShape, CompiledRenderPipeline>()
     private val buffers = HashMap<Int, Buffer>()
-    private val depths = ArrayList<Image>()
+    private val depths = HashMap<Int, Image>()
     private var width = 0
     private var height = 0
     private var phase = 0
@@ -212,8 +212,19 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         { "Livermorium tags" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, Features.TAGS * 16L))
     // The table often stays identical for many frames. Its GPU buffer lives as long as this chain.
     private var uploadedTags: IntArray? = null
-    private val readsHandless = plan.passes.plus(source.features.values.map { it.plan }).plus(listOfNotNull(plan.terrain, plan.water))
-        .any { pass -> pass.samplers.any { it.name == "depthtex2" } }
+    private val depthInputs = buildSet {
+        val world = opaquePasses + source.features.values + listOfNotNull(source.terrain, source.water,
+            source.skyBasic, source.skyTextured, source.shadow, source.caster)
+        fun read(stage: Stage, current: Int) {
+            for (sampler in stage.plan.samplers) when (sampler.name) {
+                "depthtex0" -> add(current)
+                "depthtex1" -> add(0)
+                "depthtex2" -> add(2)
+            }
+        }
+        world.forEach { read(it, 0) }
+        latePasses.forEach { read(it, 1) }
+    }
     private var draws = FrameDraws()
     private val custom = ArrayList<Pair<TexturePlan, Image>>()
     private val noise: Image
@@ -254,6 +265,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         Random(0).nextBytes(random)
         upload(noise, random)
         for ((texture, bytes) in source.images) {
+            if (texture.format.isNotEmpty()) {
+                val type = if (texture.format == "RGB16_FLOAT") GpuFormat.RGBA16_FLOAT else GpuFormat.valueOf(texture.format)
+                val target = own(Image(device, "lv-volume", type, texture.width, texture.height))
+                upload(target, bytes)
+                custom += texture to target
+                continue
+            }
             NativeImage.read(bytes).use { image ->
                 val target = own(Image(device, "lv-custom", GpuFormat.RGBA8_UNORM, image.width, image.height))
                 encoder.writeToTexture(target.texture, image.pixelBytes, 0, 0, 0, 0, image.width, image.height)
@@ -472,9 +490,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         releaseTargets()
         // The renderer does not round a level up to one pixel, so stop at the shorter side.
         val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
-        repeat(if (readsHandless) 3 else 2) { depths += Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
+        depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
-            fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index), w, h,
+            fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index),
+                buffer.width.takeIf { it > 0 } ?: w, buffer.height.takeIf { it > 0 } ?: h,
                 if (buffer.index in mipmapped) levels else 1)
             val front = image()
             val back = try { image() } catch (e: Throwable) { front.close(); throw e }
@@ -550,7 +569,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun copyDepth(main: RenderTarget, index: Int) = blit("depth", depthPipeline, depths[index].view, GpuFormat.R32_FLOAT,
+    private fun copyDepth(main: RenderTarget, index: Int) = blit("depth", depthPipeline, depths.getValue(index).view, GpuFormat.R32_FLOAT,
         main.depthTextureView!!, nearest, state.depth[0], state.depth[1], state.depth[2], state.depth[3])
 
     private fun load(main: RenderTarget) {
@@ -582,9 +601,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         pass.setUniform("LvUniforms", uniforms.slice(0, uniformSize))
         for (sampler in stage.plan.samplers) {
             val name = sampler.name
-            val image = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }?.second
+            val texture = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }
             when {
-                image != null -> pass.setUniform(name, image.view, repeat)
+                texture != null -> pass.setUniform(name, texture.second.view, if (texture.first.format.isEmpty()) repeat else linear)
                 name.startsWith("colortex") -> {
                     val index = name.drop(8).toInt()
                     val buffer = buffers.getValue(index)
@@ -592,9 +611,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     val attached = (stage.camera || stage.sky || stage.feature) && index in stage.plan.targets
                     pass.setUniform(name, (if (attached) buffer.back else buffer.front).view, linear)
                 }
-                name == "depthtex0" -> pass.setUniform(name, depths[phase].view, nearest)
-                name == "depthtex1" -> pass.setUniform(name, depths[0].view, nearest)
-                name == "depthtex2" -> pass.setUniform(name, depths[2].view, nearest)
+                name == "depthtex0" -> pass.setUniform(name, depths.getValue(phase).view, nearest)
+                name == "depthtex1" -> pass.setUniform(name, depths.getValue(0).view, nearest)
+                name == "depthtex2" -> pass.setUniform(name, depths.getValue(2).view, nearest)
                 name == "shadowtex1" && solidShadow != null -> pass.setUniform(name, solidShadow.view, nearest)
                 name.startsWith("shadowtex") -> pass.setUniform(name, (shadowDepth ?: white).view, nearest)
                 name.startsWith("shadowcolor") ->
@@ -622,9 +641,21 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
+    // The Performance preset keeps a copy of distant opaque terrain only. Near sections,
+    // moving objects and translucent casters still draw against it every frame.
+    private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.distance == 80f &&
+        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled)
+        (shadowColors.values + shadowDepth!!).map { image ->
+            image to own(Image(device, "lv-distant", image.texture.format, image.width, image.height))
+        } else emptyList()
+    private var distantAge = 0
+    private var distantCount = 0
+    private val distantOrigin = IntArray(3)
+    private val distantView = org.joml.Matrix4f()
+
     private fun shadow(stage: Stage) = timed(stage) {
-        fun collect(layers: List<ChunkSectionLayer>) = if (!Casters.available) null else
-            Casters.collect(layers, state.shadowView, source.plan.shadow!!.distance, state.block, state.offset)
+        fun collect(layers: List<ChunkSectionLayer>, distant: Boolean? = null) = if (!Casters.available) null else
+            Casters.collect(layers, state.shadowView, source.plan.shadow!!.distance, state.block, state.offset, distant)
         fun pass(clear: Boolean, body: (RenderPass) -> Unit) {
             val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
             for (target in stage.plan.targets) shadowColors.getValue(target).view.let {
@@ -633,16 +664,41 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             shadowDepth!!.view.let { if (clear) descriptor.withAttachment(it, 1f) else descriptor.withAttachment(it) }
             device.createCommandEncoder().createRenderPass(descriptor.build()).use(body)
         }
-        val solid = collect(Casters.opaque)
+        val cached = distantMaps.isNotEmpty() && Casters.available
+        if (cached) {
+            val refresh = distantAge !in 1..3 || !state.block.contentEquals(distantOrigin) ||
+                !state.shadowView.equals(distantView, 0.0002f)
+            if (refresh) {
+                val far = collect(Casters.opaque, true)
+                distantCount = far?.count ?: 0
+                pass(true) {
+                    if (far != null) {
+                        geometry(it, stage)
+                        far.draw(it)
+                    }
+                }
+                state.block.copyInto(distantOrigin)
+                distantView.set(state.shadowView)
+                distantAge = 0
+            }
+            val encoder = device.createCommandEncoder()
+            for ((live, saved) in distantMaps) {
+                val from = if (refresh) live else saved
+                val to = if (refresh) saved else live
+                encoder.copyTextureToTexture(from.texture, to.texture, 0, 0, 0, 0, 0, live.width, live.height)
+            }
+            distantAge++
+        }
+        val solid = collect(Casters.opaque, if (cached) false else null)
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
-        casters = solid?.count ?: 0
+        casters = (solid?.count ?: 0) + if (cached) distantCount else 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
+        val objects = if (casters == 0) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
         prepare(shapes)
-        pass(true) {
+        pass(!cached) {
             if (solid != null) {
                 geometry(it, stage)
                 solid.draw(it)
@@ -824,7 +880,39 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     /** Start the next frame without history. */
-    fun forget() = state.forget()
+    fun forget() {
+        state.forget()
+        previousVanilla = null
+    }
+
+    private var comparison: Image? = null
+    private var previousVanilla: Boolean? = null
+    private var previousCamera: net.minecraft.world.phys.Vec3? = null
+
+    // Each frame contributes its own half. Keep the other half from the previous frame on the GPU.
+    fun compare(main: RenderTarget, vanilla: Boolean) {
+        val w = main.width
+        val h = main.height
+        if (w < 2 || h < 1) return
+        if (comparison?.width != w || comparison?.height != h) {
+            comparison?.close()
+            comparison = Image(device, "lv-comparison", format, w, h)
+            previousVanilla = null
+        }
+        val camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState.pos
+        val saved = comparison!!.texture
+        val color = main.colorTexture!!
+        val encoder = device.createCommandEncoder()
+        val half = w / 2
+        val x = if (vanilla) 0 else half
+        encoder.copyTextureToTexture(color, saved, 0, x, 0, x, 0, if (vanilla) half else w - half, h)
+        if (previousVanilla == !vanilla && camera.distanceToSqr(previousCamera!!) < 1024.0) {
+            val other = half - x
+            encoder.copyTextureToTexture(saved, color, 0, other, 0, other, 0, if (vanilla) w - half else half, h)
+        }
+        previousCamera = camera
+        previousVanilla = vanilla
+    }
 
     /** Camera state and shadow map, before the game draws the world. */
     fun begin(main: RenderTarget, strength: Float) = phases[0].measure {
@@ -850,6 +938,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         } finally { MemoryUtil.memFree(data) }
         timed("lv/clear") { clear(all = jump) }
         phase = 0
+        if (jump) distantAge = 0
         source.shadow?.let(::shadow)
         begun = true
     }
@@ -867,12 +956,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             visible?.let { terrain(source.terrain!!, main, it, Casters.opaque) }
             val objects = if (visible != null) draws else FrameDraws()
             objects(objects.solid, main)
-            if (readsHandless) timed("lv/world depth") { copyDepth(main, 2) }
+            if (2 in depthInputs) timed("lv/world depth") { copyDepth(main, 2) }
             val (blended, held) = objects.hand.partition { it.use == Use.HAND_BLENDED }
             objects(held, main)
             // After terrain, so hidden parts of an expensive sky are never shaded.
             background?.let { sky(it, main) }
-            timed("lv/opaque depth") { copyDepth(main, 0) }
+            if (0 in depthInputs) timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
             objects(objects.before, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
@@ -912,7 +1001,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (latePasses.isEmpty()) return
         phases[2].measure {
             phase = 1
-            timed("lv/final depth") { copyDepth(main, 1) }
+            if (1 in depthInputs) timed("lv/final depth") { copyDepth(main, 1) }
             timed(if (drawn) "lv/merge" else "lv/reload") { if (drawn) merge(main) else load(main) }
             run(latePasses, main)
             if (latePasses.last().plan.targets.isNotEmpty()) timed("lv/output") { store(main) }
@@ -920,9 +1009,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun releaseTargets() {
+        comparison?.close()
+        comparison = null
+        previousVanilla = null
         snapshot?.close()
         snapshot = null
-        depths.forEach { it.close() }
+        depths.values.forEach { it.close() }
         depths.clear()
         buffers.values.forEach { it.close() }
         buffers.clear()

@@ -1,4 +1,13 @@
 {
+  "livermorium.split": "Игра | Эффект: %s",
+  "livermorium.graphics": "Графика",
+  "livermorium.preset": "Режим: %s",
+  "livermorium.custom": "Свой",
+  "livermorium.performance": "Производительность",
+  "livermorium.balanced": "Баланс",
+  "livermorium.ultra": "Ультра",
+  "livermorium.cap": "Лимит FPS: %s",
+  "livermorium.interval": "Время кадра: %s мс",
   "livermorium.timing": "Время кадра: %s",
   "livermorium.breakdown": "Проходы",
   "livermorium.pass_time": "Время на GPU по проходам (мс)",

@@ -59,8 +59,16 @@ pub struct Pass {
 
 #[derive(Clone)]
 pub struct Buffer {
+    pub extent: [usize; 2],
     pub format: String,
     pub clear: bool,
+}
+
+pub struct Texture {
+    pub resource: String,
+    pub prefix: String,
+    pub path: String,
+    pub volume: Option<crate::compute::Volume>,
 }
 
 pub struct Shadow {
@@ -154,7 +162,7 @@ pub struct Plan {
     pub passes: Vec<Pass>,
     pub buffers: BTreeMap<u8, Buffer>,
     /// Sampler resource, optional pass-name prefix and image path inside the shaders folder.
-    pub textures: Vec<(String, String, String)>,
+    pub textures: Vec<Texture>,
     pub noise: u32,
     pub sun_rotation: f32,
     pub layout: Layout,
@@ -408,7 +416,22 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     let dir = directory(files, dimension);
     // Explicit settings take precedence over the selected preset.
     let mut preset = BTreeMap::new();
-    if let Some(name) = settings.get("PROFILE") {
+    let quality = match settings.get("@quality").copied() {
+        Some("performance") => Some((1024, 80.0, ["LOW", "PERFORMANCE", "FAST"])),
+        Some("balanced") => Some((2048, 128.0, ["MEDIUM", "BALANCED", "NORMAL"])),
+        Some("ultra") => Some((4096, 192.0, ["ULTRA", "VERY_HIGH", "HIGH"])),
+        _ => None,
+    };
+    let profiles = profiles(files);
+    let selected = quality.and_then(|(_, _, names)| {
+        names
+            .iter()
+            .find_map(|name| profiles.iter().find(|p| p.eq_ignore_ascii_case(name)))
+    });
+    if let Some(name) = selected
+        .map(String::as_str)
+        .or_else(|| settings.get("PROFILE").copied())
+    {
         profile(files, name, 0, &mut preset);
     }
     let mut merged: BTreeMap<&str, &str> = preset
@@ -476,6 +499,33 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         Ok(true)
     };
 
+    let volume = crate::compute::Volume::parse(&props)?;
+    let mut raw = Vec::new();
+    for (key, spec) in &props {
+        let Some((prefix, sampler)) = key.strip_prefix("texture.").and_then(|s| s.split_once('.'))
+        else {
+            continue;
+        };
+        if spec.split_whitespace().nth(1) != Some("TEXTURE_3D") {
+            continue;
+        }
+        if !matches!(prefix, "prepare" | "deferred" | "composite" | "gbuffers")
+            || !(glsl::color_index(sampler).is_some()
+                || matches!(sampler, "depthtex0" | "depthtex1" | "depthtex2"))
+        {
+            return Err("Unsupported volume binding".into());
+        }
+        if raw.len() >= 4 {
+            return Err("Too many raw volumes".into());
+        }
+        let data = crate::compute::Volume::raw(sampler, spec)?;
+        raw.push(Texture {
+            resource: sampler.to_string(),
+            prefix: prefix.to_string(),
+            path: spec.split_whitespace().next().unwrap().into(),
+            volume: Some(data),
+        });
+    }
     let mut ranked = BTreeMap::new();
     let mut geometry = BTreeSet::new();
     let mut shadow_program = false;
@@ -488,7 +538,12 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         };
         match extension {
             "csh" if enabled(stem)? => {
-                return Err(format!("Compute program {} is unsupported", clip(stem)));
+                let order = rank(stem)
+                    .filter(|o| *o < 400)
+                    .ok_or_else(|| format!("Unsupported compute stage {}", clip(stem)))?;
+                if ranked.insert((order, false), stem).is_some() {
+                    return Err("Duplicate compute stage".into());
+                }
             }
             "gsh" if rank(stem).is_some() || stem == "shadow" => {
                 return Err(format!("Geometry stage {} is unsupported", clip(stem)));
@@ -496,7 +551,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             "fsh" if stem == "shadow" => shadow_program = enabled(stem)?,
             "fsh" => match rank(stem) {
                 Some(order) if enabled(stem)? => {
-                    if ranked.insert(order, stem).is_some() {
+                    if ranked.insert((order, true), stem).is_some() {
                         return Err("Duplicate program number".into());
                     }
                 }
@@ -537,8 +592,39 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         Ok(Some(output))
     };
     let mut build = |stem: &str, kind: Kind, layout: &mut Layout| -> Result<Pass> {
-        let fragment = stage(&format!("{dir}{stem}.fsh"))?.ok_or("Missing fragment stage")?;
-        let vertex = stage(&format!("{dir}{stem}.vsh"))?;
+        let kernel = stem.strip_suffix(".csh");
+        let mut fragment = if let Some(base) = kernel {
+            let mut output =
+                stage(&format!("{dir}{base}.csh"))?.ok_or("Missing compute program")?;
+            let (code, index) = crate::compute::lower(&output.code, volume.as_ref())?;
+            output.code = code;
+            output.targets = Some(vec![index]);
+            output
+        } else {
+            stage(&format!("{dir}{stem}.fsh"))?.ok_or("Missing fragment stage")?
+        };
+        let vertex = if kernel.is_some() {
+            None
+        } else {
+            stage(&format!("{dir}{stem}.vsh"))?
+        };
+        if let Some(v) = &volume {
+            if fragment.code.contains("colortex31")
+                || vertex
+                    .as_ref()
+                    .is_some_and(|s| s.code.contains("colortex31"))
+            {
+                return Err("Volume reserves colortex31".into());
+            }
+            fragment.code = v.sample(&fragment.code)?;
+        }
+        for texture in &raw {
+            if stem.starts_with(&texture.prefix)
+                && let Some(v) = &texture.volume
+            {
+                fragment.code = v.sample(&fragment.code)?;
+            }
+        }
         let mut mipmaps = Vec::new();
         for (name, value) in vertex
             .iter()
@@ -647,7 +733,9 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         })
     };
     let mut passes = Vec::new();
-    for stem in ranked.values() {
+    for ((_, raster), name) in &ranked {
+        let kernel = format!("{name}.csh");
+        let stem = if *raster { *name } else { &kernel };
         passes
             .push(build(stem, Kind::Fullscreen, &mut layout).map_err(|e| format!("{stem}: {e}"))?);
     }
@@ -827,8 +915,11 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     }
     let shadow = shadow_pass.map(|pass| Shadow {
         pass,
-        size: number("shadowMapResolution", 1024.0, 256.0, 8192.0) as u32,
-        distance: number("shadowDistance", 160.0, 16.0, 512.0),
+        size: quality.map_or_else(
+            || number("shadowMapResolution", 1024.0, 256.0, 8192.0) as u32,
+            |q| q.0,
+        ),
+        distance: quality.map_or_else(|| number("shadowDistance", 160.0, 16.0, 512.0), |q| q.1),
     });
     let mut used: BTreeSet<u8> = BTreeSet::from([0]);
     for pass in passes
@@ -853,6 +944,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             (
                 index,
                 Buffer {
+                    extent: [0, 0],
                     format: "RGBA8_UNORM".into(),
                     clear: true,
                 },
@@ -872,7 +964,32 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             buffer.clear = value != "false";
         }
     }
-    let mut textures = Vec::new();
+    let mut textures = raw;
+    if let Some(volume) = volume {
+        let [x, y, z] = volume.size;
+        if !passes
+            .iter()
+            .any(|p| p.name.ends_with(".csh") && p.targets == [31])
+            || passes
+                .iter()
+                .chain(&terrain)
+                .chain(&water)
+                .chain(&sky_basic)
+                .chain(&sky_textured)
+                .chain(features.iter().map(|f| &f.pass))
+                .any(|p| {
+                    p.mipmaps.contains(&31)
+                        || ((p.flips.contains(&31) || p.targets.contains(&31))
+                            && !(p.name.ends_with(".csh") && p.targets == [31] && p.flips == [31]))
+                })
+        {
+            return Err("Volume needs a dedicated compute writer".into());
+        }
+        let b = buffers.get_mut(&31).ok_or("No volume buffer")?;
+        b.extent = [x, y * z];
+        b.format = volume.format;
+        b.clear = true;
+    }
     for (key, value) in &props {
         let Some(name) = key.strip_prefix("texture.") else {
             continue;
@@ -889,6 +1006,9 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             continue;
         }
         let index = buffer_constant(sampler, "");
+        if index == Some(31) && buffers.get(&31).is_some_and(|b| b.extent != [0, 0]) {
+            return Err("Volume and custom texture share colortex31".into());
+        }
         let resource = match index {
             Some(index) => format!("colortex{index}"),
             None if sampler == "noisetex" => "noisetex".into(),
@@ -906,7 +1026,14 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             continue;
         }
         if value.ends_with(".png") && !value.contains(':') {
-            textures.push((resource, prefix.to_owned(), value.clone()));
+            textures.push(Texture {
+                resource,
+                prefix: prefix.to_owned(),
+                path: value.clone(),
+                volume: None,
+            });
+        } else if value.split_whitespace().nth(1) == Some("TEXTURE_3D") {
+            continue;
         } else {
             notes.push(format!("texture {}", clip(value)));
         }
@@ -940,6 +1067,33 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     // Block ids matter only to programs that see blocks.
     if shadow.is_none() && terrain.is_none() && features.is_empty() {
         blocks.clear();
+    }
+    // Fullscreen draws have no side effects outside their attachments. Keep history, explicit
+    // flips and colortex0 (the game can read it at either world boundary).
+    let read: BTreeSet<u8> = passes
+        .iter()
+        .chain(&terrain)
+        .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
+        .chain(shadow.iter().map(|s| &s.pass))
+        .chain(&caster)
+        .chain(features.iter().map(|f| &f.pass))
+        .flat_map(|pass| {
+            pass.samplers
+                .iter()
+                .filter_map(|(s, _)| glsl::color_index(s))
+        })
+        .collect();
+    passes.retain(|p| {
+        p.targets.is_empty()
+            || p.flips != p.targets
+            || p.targets
+                .iter()
+                .any(|i| *i == 0 || read.contains(i) || !buffers[i].clear)
+    });
+    if passes.is_empty() {
+        return Err("No visible fullscreen output".into());
     }
     Ok(Plan {
         shadow,
@@ -1012,6 +1166,14 @@ mod tests {
         );
         assert_eq!(names(&files, "minecraft:the_nether", &[]), ["final"]);
         assert_eq!(profiles(&files), ["LOW", "BASE"]);
+        assert_eq!(
+            names(
+                &files,
+                "minecraft:overworld",
+                &[("@quality", "performance")]
+            ),
+            names(&files, "minecraft:overworld", &[("PROFILE", "LOW")])
+        );
         let low = [("PROFILE", "LOW")];
         assert_eq!(
             names(&files, world, &low),
@@ -1047,6 +1209,18 @@ mod tests {
         let shadow = plan.shadow.unwrap();
         assert_eq!((shadow.size, shadow.distance), (2048, 160.0));
         assert_eq!(shadow.pass.targets, [0]);
+        for (quality, expected) in [
+            ("performance", (1024, 80.0)),
+            ("balanced", (2048, 128.0)),
+            ("ultra", (4096, 192.0)),
+        ] {
+            let settings = BTreeMap::from([("@quality", quality)]);
+            let map = super::plan(&files, "minecraft:overworld", &settings)
+                .unwrap()
+                .shadow
+                .unwrap();
+            assert_eq!((map.size, map.distance), expected);
+        }
     }
 
     #[test]
@@ -1149,6 +1323,21 @@ mod tests {
     }
 
     #[test]
+    fn drops_only_unread_transient_outputs() {
+        let mut files = sources(&[
+            (
+                "composite.fsh",
+                "/* RENDERTARGETS: 6 */ void main(){gl_FragColor=vec4(1.0);}",
+            ),
+            ("final.fsh", COLOR),
+        ]);
+        let world = "minecraft:overworld";
+        assert_eq!(names(&files, world, &[]), ["final"]);
+        files.insert("final.fsh".into(), COLOR.replace("colortex0", "colortex6"));
+        assert_eq!(names(&files, world, &[]), ["composite", "final"]);
+    }
+
+    #[test]
     fn selects_special_programs_before_geometry_fallbacks() {
         let vertex = "void main(){ gl_Position = ftransform(); }";
         let mut files = sources(&[("final.fsh", COLOR)]);
@@ -1231,6 +1420,32 @@ mod tests {
         assert_eq!(game.features[0].pass.name, "gbuffers_clouds");
         let off = sources(&[("final.fsh", COLOR), ("shaders.properties", "clouds=off")]);
         assert_eq!(run(&off, &[]).hidden, ["clouds"]);
+    }
+
+    #[test]
+    fn image_kernels_are_bounded_and_ordered() {
+        let kernel = "layout(local_size_x=8,local_size_y=8) in;
+        const vec2 workGroupsRender = vec2(1.0);
+        layout(rgba8) uniform writeonly image2D colorimg0;
+        void main(){imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),vec4(1.0));}";
+        let mut files = sources(&[
+            ("composite.csh", kernel),
+            ("composite.fsh", COLOR),
+            ("final.fsh", COLOR),
+        ]);
+        let world = "minecraft:overworld";
+        assert_eq!(
+            names(&files, world, &[]),
+            ["composite.csh", "composite", "final"]
+        );
+        for bad in [
+            kernel.replace(".xy", ".yx"),
+            kernel.replace("=8", "=9999"),
+            kernel.replace("imageStore", "barrier();imageStore"),
+        ] {
+            files.insert("composite.csh".into(), bad);
+            assert!(plan(&files, world, &BTreeMap::new()).is_err());
+        }
     }
 
     #[test]

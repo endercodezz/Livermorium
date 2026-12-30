@@ -1,3 +1,4 @@
+mod compute;
 mod core;
 mod glsl;
 mod ids;

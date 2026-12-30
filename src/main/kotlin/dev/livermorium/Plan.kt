@@ -27,8 +27,30 @@ internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float
 internal class FeaturePlan(val uses: List<String>, val pass: PassPlan)
 internal class BlockPlan(val id: Int, val name: String, val states: List<String>)
 internal class ItemPlan(val id: Int, val name: String)
-internal class BufferPlan(val index: Int, val format: String, val clear: Boolean)
-internal class TexturePlan(val resource: String, val prefix: String, val path: String)
+internal class BufferPlan(val index: Int, val format: String, val width: Int, val height: Int, val clear: Boolean)
+internal class TexturePlan(val resource: String, val prefix: String, val path: String,
+    val width: Int, val height: Int, val format: String) {
+    fun decode(bytes: ByteArray): ByteArray {
+        if (format.isEmpty()) return image(bytes)
+        val stride = when (format) {
+            "R8_UNORM" -> 1
+            "RGBA8_UNORM" -> 4
+            "RGB16_FLOAT" -> 6
+            "RGBA16_FLOAT" -> 8
+            else -> error("Unknown volume format")
+        }
+        val count = width * height
+        require(bytes.size == count * stride) { "Wrong byte count for $path" }
+        if (stride != 6) return bytes
+        // RenderPearl uses RGBA for an RGB half-float texture. Fill alpha with 1.0.
+        return ByteArray(count * 8).also { rgba ->
+            repeat(count) { i ->
+                bytes.copyInto(rgba, i * 8, i * 6, i * 6 + 6)
+                rgba[i * 8 + 7] = 0x3c
+            }
+        }
+    }
+}
 internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val terrain: PassPlan?, val water: PassPlan?,
     val skyBasic: PassPlan?, val skyTextured: PassPlan?, val features: List<FeaturePlan>, val caster: PassPlan?,
     val casts: List<String>, val entities: List<ItemPlan>, val hidden: List<String>,
@@ -150,7 +172,7 @@ internal fun prepare(request: String): Prepared {
         val source = request.substringBefore('\u001f').removePrefix("zip:")
         return Prepared(plan, shadow, terrain, water, skyBasic, skyTextured, features, caster,
             List(plan.passes.size) { checkNotNull(result(it + 6 + plan.features.size)) },
-            plan.textures.associateWith { image(Native.asset(source, it.path)) }, notes)
+            plan.textures.associateWith { it.decode(Native.asset(source, it.path)) }, notes)
     } catch (e: Throwable) {
         Native.release(plan.id)
         throw e

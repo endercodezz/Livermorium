@@ -53,6 +53,9 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         addRenderableWidget(Button.builder(ui("compatibility")) {
             minecraft.gui.setScreen(Compatibility(this))
         }.bounds(x + 112, y + 48, 108, 20).build()).active = Client.isReady()
+        addRenderableWidget(Button.builder(ui("graphics")) {
+            minecraft.gui.setScreen(GraphicsSettings(this))
+        }.bounds(x, y + 76, 220, 20).build()).active = Client.isReady()
         addRenderableWidget(Button.builder(ui("options")) {
             minecraft.gui.setScreen(PackSettings(this))
         }.bounds(x, y + 100, 108, 20).build()).active = Client.isReady()
@@ -67,19 +70,17 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             g.centeredText(font, font.plainSubstrByWidth(text, width - 12), width / 2, height / 2 + offset, color)
         }
         line(-112, "LIVERMORIUM   /   0.2.0", 0xff77e8ce.toInt())
-        line(-99, info.backendName() + "  /  " + info.name())
-        line(-87, info.driverInfo())
+        line(-99, info.backendName() + "  /  " + info.name() + "  /  " + info.driverInfo())
         val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()
         val rt = (backend as? VulkanDevice)?.let(RaySupport::check) ?: RaySupport.State.UNKNOWN
         line(-75, ui("limits", info.limits().maxTextureSize(), ui("ray.$rt")).string)
-        line(-63, if (Client.timing) Client.stats else ui("disabled").string)
-        line(-51, if (Client.timing) ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else "")
-        line(58, when {
+        line(-63, if (Client.timing) Client.stats + " / " + ui("gpu", "%.3f".format(WorldEffects.gpuMs)).string else ui("disabled").string)
+        line(-51, when {
             !WorldEffects.paused -> WorldEffects.displayStatus
             Controls.toggle.isUnbound -> ui("bind_toggle").string
             else -> ui("paused", Controls.toggle.translatedKeyMessage).string
         })
         line(109, ui("drop").string)
-        line(70, Client.result.string, 0xff77e8ce.toInt())
+        line(-87, Client.result.string, 0xff77e8ce.toInt())
     }
 }

@@ -71,9 +71,11 @@ val notices = tasks.register("nativeNotices") {
 tasks.processResources {
     val probes = if (worldTest == "batches")
         ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
+    val irisProbe = if (worldTest == "speed" && providers.gradleProperty("runSuffix").orNull?.startsWith("iris-") == true)
+        ", \"TerrainProbe\", \"CompositeProbe\", \"FinalProbe\"" else ""
     val pacing = if (packetBudget)
         ", \"QueuedPacketAccess\", \"PacketHooks\"" else ""
-    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\", \"ChunkProbe\"$probes$pacing" else ""
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\", \"ChunkProbe\"$probes$pacing$irisProbe" else ""
     inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }

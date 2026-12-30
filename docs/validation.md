@@ -367,3 +367,33 @@ With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized 
 - Entity, hand, particle and weather programs were only compared with Iris in one scene. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
 - A pack loop that never ends can still hang the GPU.
+
+## BSL stage comparison and Complementary pauses
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Vulkan, Minecraft 26.4.1, 1920×1080, frozen overlook with 376 chunks. Run the profile workload and then speed with `-PrunSuffix=iris-bsl-shaders` using Iris 1.12.5, Sodium 0.9.4 and BSL 10.1.10 selected in the Iris instance. The effect selector in the speed log says Off because Iris owns the shaders. The test samples one Iris frame in 16 with GPU timestamps. Livermorium samples each pass independently in rounds 3 and 4.
+
+| Mean time in ms | Livermorium | Iris |
+| --- | ---: | ---: |
+| Frame interval | 2.978 | 2.541 |
+| Terrain including water, excluding shadows | 0.882 | 0.721 |
+| Deferred, composite and final | 1.312 | 1.140 |
+
+Terrain and fullscreen work both contributed to the 0.437 ms gap. Boundaries differ across engines. Iris times whole composite renderers, including their setup. Livermorium counts its transfers separately. The measurements do not isolate a single cause.
+
+In the same profile run, Complementary Reimagined had 12, 12, 1, 2 and 2 intervals of at least 5 ms across five rounds. JFR recorded overlapping GC pauses in 1, 2, 1, 2 and 2 respectively. All five late outliers coincided with GC. This leaves 21 early intervals unexplained. Overlap alone cannot establish how much of the delay came from GC.
+
+For a second run on the same machine, use `runClient -PgpuTest -PworldTest=stalls -PstallProfile`. This selects Complementary after warm-up. Read `complementary-0.csv` through `complementary-3.csv` in the game directory and subtract successive start_ns values. The four five-second rounds recorded 4, 10, 0 and 1 intervals of at least 5 ms. Two mechanisms were visible.
+
+- In round 0, a 13.641 ms interval included 10.307 ms of GC pause during a frame with 12.373 ms in submission. GPU work took 3.793 ms. In round 3, GC occupied 5.177 ms of a 7.630 ms interval.
+- In round 1, nine of ten outliers had at least 5 ms of GPU time. Five had at least 5 ms in submission. None overlapped GC. One 7.630 ms interval had 7.806 ms on the GPU and 5.423 ms in submission. CPU and GPU times overlap and must not be added.
+
+These traces distinguish JVM pauses from GPU-bound bursts and submission delays. They cannot attribute a GPU burst to one specific shader or explain every outlier.
+
+## Graphics controls and image kernels
+
+Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480. Run the GPU world workloads with the build environment in README.
+
+- `image` compared the left half against vanilla and the right half against Depth with both transparency modes.
+- `life` applied Performance and a 60 FPS cap to Sunlight. It checked the effective limit, three window sizes, three resource reloads, dimension changes with Amber and shutdown. The hidden client skipped fullscreen and minimize.
+- `terrain` passed with BSL and Complementary Reimagined across resize, resource reload, dimension changes, both transparency modes and shutdown.
+- `kernels` ran deferred.csh, composite.csh and final in order. The first wrote an 8×8×8 RGB ramp into RGBA8. The second sampled (1, 0, 0.5) and set green from a separate 2×2×2 R8 file before writing colorimg0. The test checks a 33×33 area beside the crosshair for red, quarter green and half blue.
