@@ -89,14 +89,6 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - [ ] L: Add an upscaling choice (Quality, Balanced, Performance, Off) once DLSS, FSR or XeSS works. See [0.5.0](#050--nvidia-rtx).
 - [ ] L: Add a ray tracing switch once the [reference pack](#060--livermorium-reference-shader-pack) supports it.
 
-### Check before a release
-
-- [ ] S: Verify saved settings and controls by hand.
-- [ ] S: Run every world test under Vulkan validation layers.
-- [ ] M: Test Linux, AMD, Intel and the fallback on other graphics backends.
-- [ ] S: Play for two hours with a pack and watch memory.
-- [ ] S: Test together with ten popular mods and publish the list.
-
 ## Performance and hardware
 
 See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references, Vulkan integration steps and acceptance tests.
