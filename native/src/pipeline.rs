@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 const MAX_PASSES: usize = 64;
+/// Runs after the compute programs with the same number, whose slots end at 26 for "_z".
+const FRAGMENT: u8 = 27;
 /// RenderPearl accepts four color attachments per subpass.
 const MAX_ATTACHMENTS: usize = 4;
 /// Values of "renderStage". Only sky programs receive it, but packs name the others too.
@@ -42,6 +44,7 @@ const STAGES: [(&str, &str); 24] = [
 ];
 
 pub struct Pass {
+    pub dispatch: Option<crate::dispatch::Dispatch>,
     pub name: String,
     pub vertex: String,
     pub fragment: String,
@@ -538,10 +541,9 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         };
         match extension {
             "csh" if enabled(stem)? => {
-                let order = rank(stem)
-                    .filter(|o| *o < 400)
+                let order = crate::dispatch::order(stem)
                     .ok_or_else(|| format!("Unsupported compute stage {}", clip(stem)))?;
-                if ranked.insert((order, false), stem).is_some() {
+                if ranked.insert(order, stem).is_some() {
                     return Err("Duplicate compute stage".into());
                 }
             }
@@ -551,7 +553,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             "fsh" if stem == "shadow" => shadow_program = enabled(stem)?,
             "fsh" => match rank(stem) {
                 Some(order) if enabled(stem)? => {
-                    if ranked.insert((order, true), stem).is_some() {
+                    if ranked.insert((order + 100, FRAGMENT), stem).is_some() {
                         return Err("Duplicate program number".into());
                     }
                 }
@@ -596,6 +598,28 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         let mut fragment = if let Some(base) = kernel {
             let mut output =
                 stage(&format!("{dir}{base}.csh"))?.ok_or("Missing compute program")?;
+            if volume.is_none() {
+                for texture in raw.iter().filter(|t| stem.starts_with(&t.prefix)) {
+                    if let Some(v) = &texture.volume {
+                        output.code = v.sample(&output.code)?;
+                    }
+                }
+                let mut pass = crate::dispatch::compile(stem, &output.code, layout, &props)?;
+                for (name, value) in output.constants {
+                    let Some(index) = buffer_constant(&name, "MipmapEnabled") else {
+                        constants.insert(name, value);
+                        continue;
+                    };
+                    let sampled = |(s, _): &(String, u32)| glsl::color_index(s) == Some(index);
+                    if value == "true"
+                        && pass.samplers.iter().any(sampled)
+                        && !pass.mipmaps.contains(&index)
+                    {
+                        pass.mipmaps.push(index);
+                    }
+                }
+                return Ok(pass);
+            }
             let (code, index) = crate::compute::lower(&output.code, volume.as_ref())?;
             output.code = code;
             output.targets = Some(vec![index]);
@@ -722,6 +746,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             }
         }
         Ok(Pass {
+            dispatch: None,
             name: stem.to_owned(),
             vertex: linked.vertex,
             fragment: linked.fragment,
@@ -733,9 +758,9 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         })
     };
     let mut passes = Vec::new();
-    for ((_, raster), name) in &ranked {
+    for ((_, slot), name) in &ranked {
         let kernel = format!("{name}.csh");
-        let stem = if *raster { *name } else { &kernel };
+        let stem = if *slot == FRAGMENT { *name } else { &kernel };
         passes
             .push(build(stem, Kind::Fullscreen, &mut layout).map_err(|e| format!("{stem}: {e}"))?);
     }
@@ -964,6 +989,45 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             buffer.clear = value != "false";
         }
     }
+    let mut storage_formats = BTreeMap::new();
+    for kernel in passes.iter().filter_map(|p| p.dispatch.as_ref()) {
+        for (index, fmt) in &kernel.images {
+            if storage_formats
+                .insert(*index, fmt)
+                .is_some_and(|old| old != fmt)
+            {
+                return Err("Inconsistent storage image formats".into());
+            }
+            let b = buffers.get_mut(index).ok_or("Missing storage image")?;
+            if b.format != "RGBA8_UNORM" && b.format != *fmt {
+                return Err("Storage image format mismatch".into());
+            }
+            b.format = fmt.clone();
+        }
+    }
+    // Every other use of a color buffer reads or writes floating-point values.
+    for (index, _) in storage_formats.iter().filter(|(_, f)| f.ends_with("INT")) {
+        let everything = passes
+            .iter()
+            .chain(&terrain)
+            .chain(&water)
+            .chain(&sky_basic)
+            .chain(&sky_textured)
+            .chain(features.iter().map(|f| &f.pass));
+        for p in everything {
+            if *index == 0
+                || p.flips.contains(index)
+                || p.dispatch.is_none() && p.targets.contains(index)
+                || p.samplers
+                    .iter()
+                    .any(|(s, _)| glsl::color_index(s) == Some(*index))
+            {
+                return Err(format!(
+                    "Integer image colorimg{index} is only available to compute programs"
+                ));
+            }
+        }
+    }
     let mut textures = raw;
     if let Some(volume) = volume {
         let [x, y, z] = volume.size;
@@ -1084,9 +1148,17 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .iter()
                 .filter_map(|(s, _)| glsl::color_index(s))
         })
+        // Compute programs can also load from the images they declare.
+        .chain(
+            passes
+                .iter()
+                .filter(|p| p.dispatch.is_some())
+                .flat_map(|p| p.targets.iter().copied()),
+        )
         .collect();
     passes.retain(|p| {
-        p.targets.is_empty()
+        p.dispatch.is_some()
+            || p.targets.is_empty()
             || p.flips != p.targets
             || p.targets
                 .iter()
@@ -1439,13 +1511,122 @@ mod tests {
             ["composite.csh", "composite", "final"]
         );
         for bad in [
-            kernel.replace(".xy", ".yx"),
+            kernel.replace("colorimg0", "colorimg40"),
             kernel.replace("=8", "=9999"),
-            kernel.replace("imageStore", "barrier();imageStore"),
+            kernel.replace("1.0", "999.0"),
         ] {
             files.insert("composite.csh".into(), bad);
             assert!(plan(&files, world, &BTreeMap::new()).is_err());
         }
+    }
+
+    #[test]
+    fn compute_programs_keep_their_order_settings_and_raw_volumes() {
+        let kernel = |body: &str| {
+            format!(
+                "const int colortex1Format = RGBA16F;
+                const bool colortex1Clear = false;
+                const bool colortex0MipmapEnabled = true;
+                layout(local_size_x=8,local_size_y=8) in;
+                const vec2 workGroupsRender = vec2(0.5);
+                layout(rgba16f) uniform image2D colorimg1;
+                uniform sampler2D colortex0;
+                {body}"
+            )
+        };
+        let store = kernel(
+            "uniform sampler3D colortex5; void main(){
+            imageStore(colorimg1,ivec2(gl_GlobalInvocationID.yx),
+                texture(colortex5,vec3(0.5))+texture2D(colortex0,vec2(0.5))); }",
+        );
+        let mut files = sources(&[
+            ("composite_b.csh", &store),
+            ("composite.csh", &store),
+            ("composite_a.csh", &store),
+            ("setup.csh", &store),
+            ("shadowcomp.csh", &store),
+            ("prepare.csh", &store),
+            ("deferred1.csh", &store),
+            ("composite.fsh", COLOR),
+            ("final.fsh", COLOR),
+            (
+                "shaders.properties",
+                "texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE",
+            ),
+        ]);
+        let world = "minecraft:overworld";
+        // Only composite programs have the volume.
+        assert!(plan(&files, world, &BTreeMap::new()).is_err());
+        for name in ["setup", "shadowcomp", "prepare", "deferred1"] {
+            files.insert(
+                format!("{name}.csh"),
+                kernel("void main(){ imageStore(colorimg1,ivec2(0),vec4(1.0)); }"),
+            );
+        }
+        let made = plan(&files, world, &BTreeMap::new()).unwrap();
+        let order: Vec<_> = made.passes.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "setup.csh",
+                "shadowcomp.csh",
+                "prepare.csh",
+                "deferred1.csh",
+                "composite.csh",
+                "composite_a.csh",
+                "composite_b.csh",
+                "composite",
+                "final"
+            ]
+        );
+        assert_eq!(made.passes[4].mipmaps, [0]);
+        assert!(made.passes[4].flips.is_empty());
+        assert!(made.passes[4].fragment.contains("sampleVolume_colortex5"));
+        assert_eq!(made.buffers[&1].format, "RGBA16_FLOAT");
+        assert!(!made.buffers[&1].clear);
+    }
+
+    #[test]
+    fn keeps_passes_that_only_compute_programs_read() {
+        let mut files = sources(&[
+            (
+                "composite.fsh",
+                "/* DRAWBUFFERS:4 */ void main(){ gl_FragData[0] = vec4(1.0); }",
+            ),
+            ("final.fsh", COLOR),
+        ]);
+        let world = "minecraft:overworld";
+        assert_eq!(names(&files, world, &[]), ["final"]);
+        let load = "layout(local_size_x=1) in;
+            const ivec3 workGroups = ivec3(1);
+            layout(rgba8) uniform image2D colorimg0;
+            layout(rgba8) uniform readonly image2D colorimg4;
+            void main(){ imageStore(colorimg0,ivec2(0),imageLoad(colorimg4,ivec2(0))); }";
+        files.insert("composite1.csh".into(), load.into());
+        assert_eq!(
+            names(&files, world, &[]),
+            ["composite", "composite1.csh", "final"]
+        );
+    }
+
+    #[test]
+    fn integer_images_stay_inside_compute_programs() {
+        let kernel = "layout(local_size_x=1) in;
+            const ivec3 workGroups = ivec3(1);
+            layout(r32ui) uniform uimage2D colorimg3;
+            void main(){ imageAtomicAdd(colorimg3,ivec2(0),1u); }";
+        let mut files = sources(&[("composite.csh", kernel), ("final.fsh", COLOR)]);
+        let world = "minecraft:overworld";
+        let made = plan(&files, world, &BTreeMap::new()).unwrap();
+        assert_eq!(made.buffers[&3].format, "R32_UINT");
+        files.insert("final.fsh".into(), COLOR.replace("colortex0", "colortex3"));
+        assert!(plan(&files, world, &BTreeMap::new()).is_err());
+        files.insert("final.fsh".into(), COLOR.into());
+        files.insert(
+            "composite.csh".into(),
+            kernel.replace("colorimg3", "colorimg0"),
+        );
+        assert!(plan(&files, world, &BTreeMap::new()).is_err());
     }
 
     #[test]

@@ -50,10 +50,10 @@ Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, han
 | Complementary Reimagined and Unbound r5.10.1 | Run, partial |
 | Solas 3.10 | Runs, partial. Some geometry, samplers and uniforms are missing |
 | Bliss 2.1.2 | Refused. The deferred vertex shader has a conflicting `tanh` declaration |
-| Rethinking Voxels r0.1-beta9 | Refused. Needs the `deferred1` compute program |
-| Photon 1.4 | Refused. Needs multiple writable images and compute features beyond the supported subset |
+| Rethinking Voxels r0.1-beta9 | Refused. Needs several custom images, including integer volumes |
+| Photon 1.4 | Refused. Needs more raw volume bindings, several custom images and integer volumes |
 
-Independent compute programs that write one texel per invocation can run as fullscreen passes. One writable RGBA volume supports trilinear sampling. See [supported image operations](docs/architecture.md#image-kernels) for formats and restrictions.
+Compute programs run on the game's Vulkan device with storage buffers, shared memory, barriers and atomics. They can write the pack's color buffers. Storage buffers need a driver with `VK_EXT_pipeline_robustness`. A pack that declares a writable RGBA volume is limited to programs that write one texel per invocation. See [compute programs](docs/architecture.md#compute-programs) for formats and restrictions.
 
 Pack code is checked before it reaches the driver, but a pack can still contain a very long loop that hangs the GPU. Use packs you trust.
 
@@ -106,6 +106,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
+- `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
 - `-PworldTest=kernels` writes a 3D color ramp, samples between slices and checks the resulting screen pixels.
 - `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.

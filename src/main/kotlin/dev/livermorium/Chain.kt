@@ -145,6 +145,8 @@ private fun stage(use: Use) = when (use) {
     Use.HAND_BLENDED -> 23
 }
 
+private val GpuFormat.integer get() = name.endsWith("INT")
+
 /** Fixed pipeline state the game chose for a batch, combined with a pack program. */
 private data class FeatureShape(val stage: Stage, val format: VertexFormat?, val cull: Boolean, val blend: Optional<BlendFunction>,
     val depth: DepthStencilState)
@@ -156,10 +158,16 @@ private data class FeatureShape(val stage: Stage, val format: VertexFormat?, val
 internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: Prepared, private val utilities: Utilities) :
     AutoCloseable {
     private val plan = source.plan
-    private val opaquePasses = source.passes.filter { !it.late }
+    /** Runs once after the buffers are cleared, not every frame. */
+    private val setupPasses = source.passes.filter { it.plan.name.startsWith("setup") }
+    private val shadowPasses = source.passes.filter { it.plan.name.startsWith("shadowcomp") }
+    private val opaquePasses = source.passes.filter { !it.late } - setupPasses.toSet() - shadowPasses.toSet()
     private val latePasses = source.passes.filter { it.late }
     private val formats = plan.buffers.associate { it.index to GpuFormat.valueOf(it.format) }
     private val mipmapped = plan.passes.flatMap { it.mipmaps }.toSet()
+    private val kernels = HashMap<Stage, Kernel>()
+    private val storageBuffers = HashMap<Int, GpuBuffer>()
+    private val writable = source.passes.filter { it.plan.dispatch != null }.flatMap { it.plan.targets }.toSet()
     private val pipelines = HashMap<Stage, CompiledRenderPipeline>()
     private val copies = HashMap<Pair<GpuFormat, Boolean>, CompiledRenderPipeline>()
     private lateinit var depthPipeline: CompiledRenderPipeline
@@ -213,7 +221,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     // The table often stays identical for many frames. Its GPU buffer lives as long as this chain.
     private var uploadedTags: IntArray? = null
     private val depthInputs = buildSet {
-        val world = opaquePasses + source.features.values + listOfNotNull(source.terrain, source.water,
+        val world = setupPasses + shadowPasses + opaquePasses + source.features.values + listOfNotNull(source.terrain, source.water,
             source.skyBasic, source.skyTextured, source.shadow, source.caster)
         fun read(stage: Stage, current: Int) {
             for (sampler in stage.plan.samplers) when (sampler.name) {
@@ -289,10 +297,16 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     /** Driver compilation is synchronous, so build one pipeline per call. Returns the number left. */
     fun build(): Int {
-        val waiting = listOfNotNull(source.shadow, source.terrain, source.water).plus(source.passes).filter { it !in pipelines }
+        val waiting = listOfNotNull(source.shadow, source.terrain, source.water).plus(source.passes).filter { it !in pipelines && it !in kernels }
         val next = waiting.firstOrNull()
         if (next != null) {
-            pipelines[next] = compile(next)
+            val dispatch = next.plan.dispatch
+            if (dispatch == null) pipelines[next] = compile(next) else {
+                for (b in dispatch.buffers) if (b.slot !in storageBuffers) storageBuffers[b.slot] = Compute.writable {
+                    own(device.createBuffer({ "lv-storage" }, GpuBuffer.USAGE_COPY_DST, b.bytes.toLong()))
+                }
+                kernels[next] = own(Kernel(device, next))
+            }
             return waiting.size
         }
         val shapes = SkyShape.entries.filter { shape(it) != null && it !in skyPipelines }
@@ -307,7 +321,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
         if (!::depthPipeline.isInitialized) {
             depthPipeline = utility("depth", utilities.depth, GpuFormat.R32_FLOAT)
-            for (format in formats.values.toSet()) copies[format to false] = utility("copy", utilities.copy, format)
+            // Integer images belong to compute programs alone and are never copied or drawn.
+            for (format in formats.values.filterNot { it.integer }.toSet()) copies[format to false] = utility("copy", utilities.copy, format)
             copies[format to true] = utility("output", utilities.copy, format, ColorTargetState.WRITE_COLOR)
             if (source.skyTextured != null) backdropPipeline = utility("backdrop", utilities.copy, formats.getValue(0),
                 depth = background)
@@ -492,13 +507,14 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
         depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
-            fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index),
+            fun allocate() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index),
                 buffer.width.takeIf { it > 0 } ?: w, buffer.height.takeIf { it > 0 } ?: h,
                 if (buffer.index in mipmapped) levels else 1)
+            fun image() = if (buffer.index in writable) Compute.writable { allocate() } else allocate()
             val front = image()
             val back = try { image() } catch (e: Throwable) { front.close(); throw e }
             // OptiFine clears the second buffer to white and the others to black.
-            buffers[buffer.index] = Buffer(buffer.clear, buffer.index == 1, front, back)
+            buffers[buffer.index] = Buffer(buffer.clear, buffer.index == 1 && !formats.getValue(1).integer, front, back)
         }
         if (replaces) snapshot = Image(device, "lv-snapshot", format, w, h)
         width = w
@@ -634,6 +650,28 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun run(stages: List<Stage>, main: RenderTarget) {
         for (stage in stages) timed(stage) {
             stage.plan.mipmaps.forEach(::mipmaps)
+            val kernel = kernels[stage]
+            if (kernel != null) {
+                kernel.run(width, height, uniforms, uniformSize, storageBuffers,
+                    { buffers.getValue(it).front.levels[0] }) { name ->
+                    val texture = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }
+                    when {
+                        texture != null -> texture.second.view to (if (texture.first.format.isEmpty()) repeat else linear)
+                        name.startsWith("colortex") -> buffers.getValue(name.drop(8).toInt()).front.view to linear
+                        name.startsWith("depthtex") -> depths.getValue(when (name) {
+                            "depthtex0" -> phase
+                            "depthtex1" -> 0
+                            else -> 2
+                        }).view to nearest
+                        name == "shadowtex1" -> (solidShadow ?: shadowDepth ?: white).view to nearest
+                        name.startsWith("shadowtex") -> (shadowDepth ?: white).view to nearest
+                        name.startsWith("shadowcolor") -> (shadowColors[name.drop(11).toInt()] ?: white).view to linear
+                        name == "noisetex" -> noise.view to repeat
+                        else -> black.view to nearest
+                    }
+                }
+                return@timed
+            }
             val targets = if (stage.plan.targets.isEmpty()) listOf(main.colorTextureView!!)
                 else stage.plan.targets.map { buffers.getValue(it).back.levels[0] }
             fullscreen(stage.plan.name, pipelines.getValue(stage), layout(stage), targets) { bind(it, stage) }
@@ -936,10 +974,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         try {
             device.createCommandEncoder().writeToBuffer(uniforms.slice(0, uniformSize), data)
         } finally { MemoryUtil.memFree(data) }
+        if (jump && storageBuffers.isNotEmpty()) Compute.zero(device, storageBuffers.values)
         timed("lv/clear") { clear(all = jump) }
         phase = 0
         if (jump) distantAge = 0
+        if (jump) run(setupPasses, main)
         source.shadow?.let(::shadow)
+        run(shadowPasses, main)
         begun = true
     }
 
@@ -1004,7 +1045,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             if (1 in depthInputs) timed("lv/final depth") { copyDepth(main, 1) }
             timed(if (drawn) "lv/merge" else "lv/reload") { if (drawn) merge(main) else load(main) }
             run(latePasses, main)
-            if (latePasses.last().plan.targets.isNotEmpty()) timed("lv/output") { store(main) }
+            if (latePasses.last().plan.dispatch != null || latePasses.last().plan.targets.isNotEmpty()) timed("lv/output") { store(main) }
         }
     }
 

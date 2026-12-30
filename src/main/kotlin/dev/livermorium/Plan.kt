@@ -19,7 +19,12 @@ internal const val BLOCK_BINDING = 2
 
 // Filled by Gson from the native planner. Property names are the wire format.
 internal class SamplerPlan(val name: String, val binding: Int)
-internal class PassPlan(val name: String, val vertex: String, val fragment: String, val samplers: List<SamplerPlan>,
+/** A storage buffer of the pack, bound at 48 + [slot]. */
+internal class StoragePlan(val slot: Int, val bytes: Int)
+/** Fixed [groups], or zeros and a [scale] of the screen. */
+internal class DispatchPlan(val local: IntArray, val groups: IntArray, val scale: FloatArray, val buffers: List<StoragePlan>)
+/** With a [dispatch], [fragment] holds a compute program and [targets] the images it writes in place. */
+internal class PassPlan(val dispatch: DispatchPlan?, val name: String, val vertex: String, val fragment: String, val samplers: List<SamplerPlan>,
     val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>,
     val blend: List<String>)
 internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float)
@@ -97,6 +102,15 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?,
 private fun stage(pass: PassPlan, terrain: Boolean): Stage {
     var fragment = 1L shl UNIFORM_BINDING
     pass.samplers.forEach { fragment = fragment or (1L shl it.binding) }
+    pass.dispatch?.let { d ->
+        for (i in pass.targets.indices) fragment = fragment or (1L shl (32 + i))
+        for (ssbo in d.buffers) fragment = fragment or (1L shl (48 + ssbo.slot))
+        val code = compileShader(pass.name, shaderc_compute_shader, pass.fragment)
+        val limits = d.local + d.buffers.flatMap { listOf(48 + it.slot, it.bytes) }
+        val verdict = Native.validateCompute(code, fragment, limits)
+        check(verdict == "valid") { "${pass.name}: ${verdict.removePrefix("Error: ")}" }
+        return Stage(pass, byteArrayOf(), code)
+    }
     // A sampler may appear in either stage, terrain data only in vertex stages that decode it.
     val vertex = if (terrain) fragment or (1L shl TERRAIN_BINDING) or (1L shl BLOCK_BINDING) else fragment
     fun compile(extension: String, kind: Int, source: String, bindings: Long): ByteArray {

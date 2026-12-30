@@ -28,6 +28,7 @@ import kotlin.math.abs
  * "fade" measures coverage on a newly loaded wall,
  * "sky" checks coverage and direction of pack skies,
  * "items" checks both hands and edits the selected ZIP in place,
+ * "compute" checks shared memory, storage buffers, atomics and setup across resize and reload,
  * "uniforms" checks camera motion and a flash in the End,
  * "features" checks entities, block entities, the hand and their shadows,
  * "cast" shoots them with every local pack,
@@ -221,6 +222,7 @@ object WorldSmoke {
             "batches" -> batches()
             "image" -> image()
             "life" -> life()
+            "compute" -> compute()
             "kernels" -> kernels()
             "items" -> items()
             "packs" -> packs()
@@ -436,6 +438,93 @@ object WorldSmoke {
             WorldEffects.choose("Off")
             Files.deleteIfExists(pack)
         }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.compute() {
+        val pack = Files.createTempFile(Path.of("."), "dispatch-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun file(name: String, text: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$name"))
+                    zip.write(text.toByteArray())
+                }
+                file("shaders.properties", "bufferObject.0 = 256\nbufferObject.1 = 16")
+                val runs = "layout(std430, binding=1) buffer Runs { uint runs[]; };"
+                file("setup.csh", """
+                    layout(local_size_x=1) in;
+                    const ivec3 workGroups = ivec3(1,1,1);
+                    $runs
+                    void main() { atomicAdd(runs[0], 1u); }
+                """)
+                val buffer = "layout(std430, binding=0) buffer Data { uint value[64]; };"
+                file("composite.csh", """
+                    layout(local_size_x=64) in;
+                    const ivec3 workGroups = ivec3(1,1,1);
+                    $buffer
+                    $runs
+                    layout(r32ui) uniform uimage2D colorimg2;
+                    shared uint count;
+                    void main() {
+                        imageAtomicAdd(colorimg2, ivec2(0), 1u);
+                        // Far outside the buffer. The driver must drop these.
+                        runs[50000000u + gl_LocalInvocationIndex * 4096u] = 7u;
+                        if (gl_LocalInvocationIndex == 0u) count = 0u;
+                        barrier();
+                        atomicAdd(count, 1u);
+                        barrier();
+                        value[gl_LocalInvocationIndex] = count;
+                    }
+                """)
+                file("composite_a.csh", """
+                    layout(local_size_x=8,local_size_y=8) in;
+                    const vec2 workGroupsRender = vec2(1.0);
+                    $buffer
+                    $runs
+                    layout(r32ui) uniform readonly uimage2D colorimg2;
+                    layout(rgba8) uniform writeonly image2D colorimg0;
+                    layout(rgba8) uniform writeonly image2D colorimg1;
+                    uniform float viewWidth;
+                    void main() {
+                        ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                        if (any(greaterThanEqual(p, imageSize(colorimg0)))) return;
+                        imageStore(colorimg0,p,vec4(float(value[p.x%64])/64.0,0.0,0.0,1.0));
+                        // Setup ran once since the buffers were cleared, and every atomic of this frame arrived.
+                        bool exact = runs[0] == 1u && imageLoad(colorimg2, ivec2(0)).r == 64u;
+                        imageStore(colorimg1,p,vec4(0.0,float(p.x)/viewWidth,exact ? 0.25 : 1.0,0.0));
+                    }
+                """)
+                file("final.fsh", """
+                    uniform sampler2D colortex0, colortex1;
+                    varying vec2 texcoord;
+                    void main(){ gl_FragColor = texture2D(colortex0,texcoord) + texture2D(colortex1,texcoord); }
+                """)
+            }
+            select("zip:" + pack.toAbsolutePath().normalize())
+            suspend fun SequenceScope<() -> Boolean>.verify(name: String) {
+                shoot(name)
+                val pixels = shots.getValue(name)
+                for (dx in listOf(-40, 40)) {
+                    val p = pixels[pixels.size / shotWidth / 2 * shotWidth + shotWidth / 2 + dx]
+                    println("WORLD $name $dx ${p.toUInt().toString(16)}")
+                    check((p shr 16 and 255) > 248 && abs((p shr 8 and 255) - (128 + dx * 255 / shotWidth)) < 6 &&
+                        (p and 255) in 60..68) { "$name failed at $dx: ${p.toUInt().toString(16)}" }
+                }
+            }
+            verify("dispatch")
+            for ((w, h) in listOf(640 to 480, 854 to 480)) {
+                SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
+                yield(after(600))
+                check(mc.window.width == w && mc.window.height == h) { "Window did not resize" }
+                verify("dispatch-$w")
+            }
+            var loaded = false
+            mc.reloadResourcePacks().thenRun { loaded = true }
+            yield { loaded && mc.gui.overlay() == null }
+            yield { WorldEffects.status.startsWith("Active") }
+            yield(after(300))
+            verify("dispatch-reload")
+            select("Off")
+        } finally { Files.deleteIfExists(pack) }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.kernels() {

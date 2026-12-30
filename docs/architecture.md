@@ -92,7 +92,7 @@ Entities and block entities in view reuse the recorded draws. Up to 256 entities
 
 The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
 
-Known gaps are line programs, general compute and geometry stages, arbitrary image writes, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
+Known gaps are line programs, geometry stages, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
 
 ## Renderer contracts for subsequent work
 
@@ -103,15 +103,29 @@ Known gaps are line programs, general compute and geometry stages, arbitrary ima
 - The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. No game image is bound yet. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
 - Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. No SDK or vendor DLL ships in this alpha.
 
+## Compute programs
+
+RenderPearl has no compute API, so `Kernel` creates pipelines and descriptor sets on the game's device and records dispatches into the game's current command buffer, on the render thread and outside render passes. There is no second device, queue or submission. Descriptor pools and pipelines go to the encoder's destroy queue and live until the submission retires. A full memory barrier surrounds each dispatch.
+
+- Programs named `setup`, `shadowcomp`, `prepare`, `deferred` and `composite` with an optional number and an `_a` to `_z` suffix run before the fragment program with the same number. `setup` runs once after buffers are cleared, which happens on load, resize and camera resets. `shadowcomp` follows the shadow map.
+- Declare a literal local size and either `const ivec3 workGroups` or `const vec2 workGroupsRender`, a scale up to 1. One dispatch covers at most 67,108,864 invocations.
+- `colorimg0` to `colorimg31` address the image that `colortex` samples, and writes happen in place without a flip. Up to eight images can be RGBA8, RGBA16F, RGBA32F, R32F, R32UI or R32I. The format must match the buffer's own. Integer images are only available to compute programs and `colorimg0` cannot be one.
+- `bufferObject.<0-7> = <bytes>` in shaders.properties declares a storage buffer up to 16 MiB. A program can bind four with `layout(std430, binding=N)`. They keep their contents between frames and are zeroed together with the color buffers. Fragment programs cannot read them.
+- Integer samplers and indirect dispatch are not supported. Block textures and the lightmap read black.
+
+The planner assigns every binding and refuses any other resource declaration. After compilation, the SPIR-V gate checks the entry point, the workgroup and the bindings. It also computes the size of each storage block and refuses one larger than its buffer, and limits shared memory to 16,384 bytes. Indices are only known on the GPU, so compute pipelines request robust buffer access through `VK_EXT_pipeline_robustness`. Without that extension, programs with storage buffers are refused. The rest of the game keeps its own pipeline settings.
+
+Storage usage flags are added only to the images and buffers that compute programs write.
+
 ## Image kernels
 
-RenderPearl exposes render passes and 2D images on the live Vulkan device. The Rust planner lowers a limited class of compute programs to fragment shaders. A `.csh` runs immediately before the matching prepare, deferred or composite program, including when that program has no fragment shader. Each invocation covers exactly one texel. The regular shader compiler and SPIR-V gate still check every generated module. There is no direct compute dispatch or relaxation of the storage and barrier rules.
+This path applies to packs that declare a writable volume. The Rust planner lowers a limited class of compute programs to fragment shaders. A `.csh` runs immediately before the matching prepare, deferred or composite program, including when that program has no fragment shader. Each invocation covers exactly one texel. The regular shader compiler and SPIR-V gate still check every generated module. The storage and barrier rules for fragment shaders stay in place.
 
 - For a screen image, declare `const vec2 workGroupsRender = vec2(1.0)`, an explicit local size with Z equal to one and a write-only RGBA image2D named colorimg0 through colorimg30. The last statement stores at `ivec2(gl_GlobalInvocationID.xy)`. The existing color buffer controls the destination format.
 - For a volume, declare one fixed, cleared image in shaders.properties, for example `image.field = density rgba rgba8 unsigned_byte true false 8 8 8`. RGBA16F with half_float is also supported. The local size times the literal ivec3 workGroups must equal the dimensions. Store at `ivec3(gl_GlobalInvocationID)`. An ordinary fragment program or a later kernel can sample `uniform sampler3D density` using texture or texture3D.
 - The renderer reserves colortex31 for consecutive Z slices. Two bilinear reads at level zero interpolate between adjacent slices with clamp-to-edge addressing. Each axis is at most 256, the stacked height at most 8192 and the total at most 2,097,152 texels. Resize and camera resets invalidate the same buffers as other passes.
 - Up to four raw TEXTURE_3D bindings can supply R8, RGBA8, RGB16F or RGBA16F data. Use a stage and a color or depth sampler name, for example `texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE`. Data runs X first, then Y, then Z. The loader checks the exact byte count before upload. RGB half-float data expands to RGBA with alpha one.
-- Multiple stores, scatter writes, shared memory, synchronization, arbitrary dispatch shapes and general storage resources are outside this path. See the kernels workload for a complete example.
+- Multiple stores, scatter writes, shared memory, synchronization, arbitrary dispatch shapes and storage buffers are outside this path, so a pack cannot combine them with a writable volume. See the kernels workload for a complete example.
 
 ## Performance shadows
 

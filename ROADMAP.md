@@ -66,8 +66,8 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 
 - [x] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
 - [x] Run independent screen and volume kernels and sample writable and raw 3D textures. See [supported operations](docs/architecture.md#image-kernels).
-- [ ] M: Extend compute support beyond independent texels to the stages and synchronization required by Photon 1.4.
-- [ ] M: Support multiple writable images and integer volumes for Photon.
+- [x] M: Extend compute support beyond independent texels with storage buffers, shared memory, barriers and setup and shadowcomp stages. See [compute programs](docs/architecture.md#compute-programs).
+- [ ] M: Support several custom images and integer volumes for Photon and Rethinking Voxels.
 
 ### Make it pleasant to use
 

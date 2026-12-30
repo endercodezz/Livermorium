@@ -64,6 +64,7 @@ class Smoke {
             check(runCatching { Native.uniforms(-1, FloatArray(1)) }.exceptionOrNull() is IllegalStateException)
             check(runCatching { Native.asset("build/packs/Amber.zip", "../missing") }.isFailure)
             terrainPack(temp)
+            computePack(temp)
             localPacks(temp.resolve("packs"))
         } finally { Native.stop() }
     }
@@ -99,6 +100,52 @@ class Smoke {
                 check(it.plan.items?.map { item -> item.name to item.id } == listOf("minecraft:torch" to 17, "mod:lamp" to 17))
             }
         } finally { Files.delete(file) }
+    }
+
+    /** Real SPIR-V from the compiler has to pass the gate, and undersized buffers must not. */
+    private fun computePack(temp: Path) {
+        fun run(bytes: Int, shared: Int): Result<Unit> {
+            val file = Files.createTempFile(temp, "compute", ".zip")
+            try {
+                val files = mapOf("shaders.properties" to "bufferObject.3 = $bytes",
+                    "final.fsh" to "uniform sampler2D colortex1; void main() { gl_FragColor = texture2D(colortex1, vec2(0.5)); }",
+                    "composite.csh" to """
+                        layout(local_size_x=8, local_size_y=8) in;
+                        const vec2 workGroupsRender = vec2(0.5);
+                        layout(std430, binding=3) buffer Data { mat3 turn; vec3 color[2]; uint tail[]; } data;
+                        layout(rgba16f) uniform image2D colorimg1;
+                        layout(r32i) uniform iimage2D colorimg2;
+                        uniform float viewWidth;
+                        shared vec4 cells[$shared];
+                        void main() {
+                            cells[gl_LocalInvocationIndex % $shared] = vec4(viewWidth);
+                            memoryBarrierShared();
+                            barrier();
+                            atomicMax(data.tail[0], gl_WorkGroupSize.x);
+                            imageAtomicAdd(colorimg2, ivec2(0), 1);
+                            data.color[1] = data.turn * cells[0].rgb;
+                            imageStore(colorimg1, ivec2(gl_GlobalInvocationID.xy), vec4(data.color[1], 1.0));
+                        }""")
+                ZipOutputStream(Files.newOutputStream(file)).use { zip ->
+                    for ((name, text) in files) {
+                        zip.putNextEntry(ZipEntry("shaders/$name"))
+                        zip.write(text.trimIndent().toByteArray())
+                    }
+                }
+                return runCatching {
+                    prepare("zip:$file\u001fminecraft:overworld").use {
+                        check(it.names == listOf("composite.csh", "final"))
+                        val dispatch = checkNotNull(it.plan.passes.first().dispatch)
+                        check(dispatch.local.toList() == listOf(8, 8, 1) && dispatch.scale.toList() == listOf(0.5f, 0.5f))
+                        check(dispatch.buffers.single().let { b -> b.slot == 3 && b.bytes == bytes })
+                    }
+                }
+            } finally { Files.delete(file) }
+        }
+        // mat3 takes 48 bytes, two padded colors 32 and one element of the tail 4.
+        run(84, 64).getOrThrow()
+        check("needs 84 bytes" in run(80, 64).exceptionOrNull()?.message.orEmpty())
+        check("Shared memory" in run(84, 1025).exceptionOrNull()?.message.orEmpty())
     }
 
     /** Packs are not redistributed, so this part only runs where a developer placed them. */
