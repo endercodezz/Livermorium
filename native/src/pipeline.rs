@@ -1140,22 +1140,40 @@ mod tests {
         assert_eq!(first.entities.len(), 2);
         assert!(first.notes.is_empty(), "{:?}", first.notes);
 
-        for (name, stem) in [
-            ("destroy", "gbuffers_damagedblock"),
-            ("beacon", "gbuffers_beaconbeam"),
-            ("lightning", "gbuffers_lightning"),
-        ] {
-            files.insert(format!("{stem}.vsh"), vertex.into());
-            files.insert(format!("{stem}.fsh"), color.into());
-            assert_eq!(uses(&run(&files), name).as_deref(), Some(stem));
-        }
-
         // A broken program leaves its features to the game.
         files.insert("gbuffers_entities.fsh".into(), "not a shader".into());
         let broken = run(&files);
         assert_eq!(uses(&broken, "entity"), None);
         assert!(uses(&broken, "particle").is_some());
         assert_eq!(broken.notes.len(), 1, "{:?}", broken.notes);
+    }
+
+    #[test]
+    fn selects_special_programs_before_geometry_fallbacks() {
+        let vertex = "void main(){ gl_Position = ftransform(); }";
+        let mut files = sources(&[("final.fsh", COLOR)]);
+        let programs = [
+            ("destroy", "gbuffers_damagedblock", "gbuffers_terrain"),
+            ("beacon", "gbuffers_beaconbeam", "gbuffers_textured"),
+            ("lightning", "gbuffers_lightning", "gbuffers_basic"),
+        ];
+        for dedicated in [false, true] {
+            for (_, stem, fallback) in programs {
+                let program = if dedicated { stem } else { fallback };
+                files.insert(format!("{program}.vsh"), vertex.into());
+                let fragment = "void main(){ gl_FragColor = vec4(1.0); }";
+                files.insert(format!("{program}.fsh"), fragment.into());
+            }
+            let plan = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+            for (name, stem, fallback) in programs {
+                let feature = plan
+                    .features
+                    .iter()
+                    .find(|f| f.uses.contains(&name))
+                    .unwrap_or_else(|| panic!("Missing {name}: {:?}", plan.notes));
+                assert_eq!(feature.pass.name, if dedicated { stem } else { fallback });
+            }
+        }
     }
 
     #[test]
