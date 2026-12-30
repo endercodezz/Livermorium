@@ -1,6 +1,7 @@
 package dev.livermorium.mixin
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation
 import com.mojang.blaze3d.pipeline.PipelineCache
@@ -85,9 +86,12 @@ abstract class ExtractHooks {
     private fun begin(camera: Camera, frustum: Frustum, delta: DeltaTracker, output: LevelRenderState, ci: CallbackInfo) =
         WorldEffects.extracting()
 
-    @Inject(method = ["extractVisibleBlockEntities"], at = [At("RETURN")])
-    private fun blocks(camera: Camera, partial: Float, output: LevelRenderState, ci: CallbackInfo) =
+    // Sodium fills the visible list and cancels the method before vanilla's return hook.
+    @WrapMethod(method = ["extractVisibleBlockEntities"])
+    private fun blocks(camera: Camera, partial: Float, output: LevelRenderState, original: Operation<Void>) {
+        original.call(camera, partial, output)
         WorldEffects.unseenBlocks(camera.position(), partial, output.blockEntityRenderStates)
+    }
 
     @WrapOperation(method = ["extractVisibleEntities"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/extract/LevelExtractor;isEntityVisible(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDDFJ)Z")])
