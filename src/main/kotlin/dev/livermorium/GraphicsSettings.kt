@@ -24,6 +24,11 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             Preferences.save("@limit", limits[(limits.indexOf(limit) + 1) % limits.size])
             rebuildWidgets()
         }.bounds(x, y + 24, 220, 20).build()).active = quality == "performance"
+        addRenderableWidget(Button.builder(ui("split", Component.translatable(
+            if (WorldEffects.split) "options.on" else "options.off"))) {
+            WorldEffects.split = !WorldEffects.split
+            rebuildWidgets()
+        }.bounds(x, y + 48, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.paused
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
             .bounds(x, y + 96, 220, 20).build())
     }

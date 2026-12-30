@@ -507,6 +507,21 @@ object WorldSmoke {
             check(changed <= noise + 0.0005) { "Identity differs from vanilla: $changed, noise $noise" }
             select("Depth")
             shoot("$mode-depth")
+            WorldEffects.split = true
+            yield(after(500))
+            shoot("$mode-split")
+            WorldEffects.split = false
+            val split = shots.getValue("$mode-split")
+            for (left in listOf(true, false)) {
+                val expected = shots.getValue(if (left) "$mode-vanilla" else "$mode-depth")
+                val other = shots.getValue(if (left) "$mode-depth" else "$mode-vanilla")
+                var matches = 0
+                for (i in split.indices) if ((i % shotWidth < shotWidth / 2) == left) {
+                    val pixel = split[i] and 255
+                    if (abs(pixel - (expected[i] and 255)) + 12 < abs(pixel - (other[i] and 255))) matches++
+                }
+                check(matches > split.size / 20) { "Split comparison failed on left=$left" }
+            }
             check(luminance("$mode-depth", 0.5, 200.0, 2.5) > luminance("$mode-depth", 0.5, 200.0, 20.0) + 10) { "Depth is flat" }
             select("Sunlight")
             check(WorldEffects.casters > 0 == WorldEffects.shadows)

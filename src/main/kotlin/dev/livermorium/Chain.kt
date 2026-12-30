@@ -824,7 +824,39 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     /** Start the next frame without history. */
-    fun forget() = state.forget()
+    fun forget() {
+        state.forget()
+        previousVanilla = null
+    }
+
+    private var comparison: Image? = null
+    private var previousVanilla: Boolean? = null
+    private var previousCamera: net.minecraft.world.phys.Vec3? = null
+
+    // Each frame contributes its own half. Keep the other half from the previous frame on the GPU.
+    fun compare(main: RenderTarget, vanilla: Boolean) {
+        val w = main.width
+        val h = main.height
+        if (w < 2 || h < 1) return
+        if (comparison?.width != w || comparison?.height != h) {
+            comparison?.close()
+            comparison = Image(device, "lv-comparison", format, w, h)
+            previousVanilla = null
+        }
+        val camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState.pos
+        val saved = comparison!!.texture
+        val color = main.colorTexture!!
+        val encoder = device.createCommandEncoder()
+        val half = w / 2
+        val x = if (vanilla) 0 else half
+        encoder.copyTextureToTexture(color, saved, 0, x, 0, x, 0, if (vanilla) half else w - half, h)
+        if (previousVanilla == !vanilla && camera.distanceToSqr(previousCamera!!) < 1024.0) {
+            val other = half - x
+            encoder.copyTextureToTexture(saved, color, 0, other, 0, other, 0, if (vanilla) w - half else half, h)
+        }
+        previousCamera = camera
+        previousVanilla = vanilla
+    }
 
     /** Camera state and shadow map, before the game draws the world. */
     fun begin(main: RenderTarget, strength: Float) = phases[0].measure {
@@ -920,6 +952,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun releaseTargets() {
+        comparison?.close()
+        comparison = null
+        previousVanilla = null
         snapshot?.close()
         snapshot = null
         depths.forEach { it.close() }

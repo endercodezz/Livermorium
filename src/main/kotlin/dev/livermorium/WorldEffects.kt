@@ -68,7 +68,14 @@ object WorldEffects {
     /** Keeps the effect loaded but shows the vanilla image. Not saved. */
     var paused = false
         private set
-    private val running get() = ready && !paused
+    var split = false
+        set(value) {
+            field = value
+            vanillaFrame = false
+            chain?.forget()
+        }
+    private var vanillaFrame = false
+    private val running get() = ready && !paused && !vanillaFrame
     var selected = "Off"
         private set
     var status = "Off"
@@ -243,6 +250,7 @@ object WorldEffects {
     val splitsWorld get() = running
 
     fun choose(name: String) {
+        if (name != selected) split = false
         selected = name
         paused = false
         notes = emptyList()
@@ -256,6 +264,7 @@ object WorldEffects {
     /** Call between frames. */
     fun pause() {
         if (selected == "Off") return
+        split = false
         paused = !paused
         // Buffers hold the last frame before the pause.
         if (!paused) chain?.forget()
@@ -300,6 +309,7 @@ object WorldEffects {
 
     /** Advance loading. Runs once per level frame, outside any render pass. */
     fun update(main: RenderTarget) {
+        vanillaFrame = split && ready && !paused && !vanillaFrame
         chain?.sky = null
         try {
             val current = Minecraft.getInstance().level?.dimension()?.identifier()?.toString() ?: "minecraft:overworld"
@@ -389,7 +399,10 @@ object WorldEffects {
     }
 
     fun finish(main: RenderTarget) {
-        if (!running) return
-        try { chain!!.finish(main) } catch (e: Exception) { fail(e) }
+        if (!ready || paused) return
+        try {
+            if (!vanillaFrame) chain!!.finish(main)
+            if (split) chain!!.compare(main, vanillaFrame)
+        } catch (e: Exception) { fail(e) }
     }
 }
