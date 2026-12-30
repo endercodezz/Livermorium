@@ -122,6 +122,7 @@ loom {
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true", "-Dlivermorium.chunkBudget=true")
         }
+        if (gpuTest && providers.gradleProperty("testZgc").isPresent) jvmArguments.add("-XX:+UseZGC")
         if (gpuTest && providers.gradleProperty("stallProfile").isPresent) jvmArguments.add("-Dlv.stallProfile=true")
         if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
         if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
