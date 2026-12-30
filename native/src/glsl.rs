@@ -730,10 +730,15 @@ fn identities(kind: Kind, vs: &mut Stage, fs: &mut Stage) -> (String, String) {
                 "entityId" => "lvIds.x",
                 "blockEntityId" if index == 0 => "lvFindIds().y",
                 "blockEntityId" => "lvIds.y",
+                "currentRenderedItemId" if index == 0 => "lvFindIds().z",
+                "currentRenderedItemId" => "lvIds.z",
                 "entityColor" if index == 0 => "lvFindOverlay()",
                 _ => "lvEntityColor",
             };
-            let known = matches!(name.as_str(), "entityId" | "blockEntityId" | "entityColor");
+            let known = matches!(
+                name.as_str(),
+                "entityId" | "blockEntityId" | "currentRenderedItemId" | "entityColor"
+            );
             if known {
                 code.push_str(&format!("{kind_name} {name} = {kind_name}({value});\n"));
             }
@@ -1265,8 +1270,8 @@ mod tests {
 
     #[test]
     fn links_features_with_ids_per_vertex() {
-        let vertex = "uniform int entityId; attribute vec4 at_tangent; varying vec4 c; void main(){ gl_Position = ftransform(); c = gl_Color * float(entityId) + at_tangent; }";
-        let fragment = "uniform int blockEntityId; uniform vec4 entityColor; uniform sampler2D tex; varying vec4 c; void main(){ vec4 a = texture2D(tex, c.xy); a.rgb = mix(a.rgb, entityColor.rgb, entityColor.a); gl_FragData[0] = blockEntityId == 7 ? c : a * gl_FragCoord.z; }";
+        let vertex = "uniform int currentRenderedItemId; uniform int entityId; attribute vec4 at_tangent; varying vec4 c; void main(){ gl_Position = ftransform(); c = gl_Color * float(entityId + currentRenderedItemId) + at_tangent; }";
+        let fragment = "uniform int currentRenderedItemId; uniform int blockEntityId; uniform vec4 entityColor; uniform sampler2D tex; varying vec4 c; void main(){ vec4 a = texture2D(tex, c.xy); a.rgb = mix(a.rgb, entityColor.rgb, entityColor.a); gl_FragData[0] = blockEntityId + currentRenderedItemId == 7 ? c : a * gl_FragCoord.z; }";
         let build = |kind| {
             let mut layout = Layout::default();
             let linked = link(
@@ -1283,6 +1288,16 @@ mod tests {
         };
         let entity = build(Kind::Feature);
         assert!(entity.vertex.contains("int entityId = int(lvFindIds().x);"));
+        assert!(
+            entity
+                .vertex
+                .contains("int currentRenderedItemId = int(lvFindIds().z);")
+        );
+        assert!(
+            entity
+                .fragment
+                .contains("int currentRenderedItemId = int(lvIds.z);")
+        );
         assert!(entity.vertex.contains("lvIds = lvFindIds();"));
         assert!(entity.fragment.contains("flat in ivec4 lvIds;"));
         assert!(
