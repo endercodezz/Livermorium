@@ -633,9 +633,21 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
+    // The Performance preset keeps a copy of distant opaque terrain only. Near sections,
+    // moving objects and translucent casters still draw against it every frame.
+    private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.distance == 80f &&
+        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled)
+        (shadowColors.values + shadowDepth!!).map { image ->
+            image to own(Image(device, "lv-distant", image.texture.format, image.width, image.height))
+        } else emptyList()
+    private var distantAge = 0
+    private var distantCount = 0
+    private val distantOrigin = IntArray(3)
+    private val distantView = org.joml.Matrix4f()
+
     private fun shadow(stage: Stage) = timed(stage) {
-        fun collect(layers: List<ChunkSectionLayer>) = if (!Casters.available) null else
-            Casters.collect(layers, state.shadowView, source.plan.shadow!!.distance, state.block, state.offset)
+        fun collect(layers: List<ChunkSectionLayer>, distant: Boolean? = null) = if (!Casters.available) null else
+            Casters.collect(layers, state.shadowView, source.plan.shadow!!.distance, state.block, state.offset, distant)
         fun pass(clear: Boolean, body: (RenderPass) -> Unit) {
             val descriptor = RenderPassDescriptor.builder({ "Livermorium shadow" }, layout(stage))
             for (target in stage.plan.targets) shadowColors.getValue(target).view.let {
@@ -644,16 +656,41 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             shadowDepth!!.view.let { if (clear) descriptor.withAttachment(it, 1f) else descriptor.withAttachment(it) }
             device.createCommandEncoder().createRenderPass(descriptor.build()).use(body)
         }
-        val solid = collect(Casters.opaque)
+        val cached = distantMaps.isNotEmpty() && Casters.available
+        if (cached) {
+            val refresh = distantAge !in 1..3 || !state.block.contentEquals(distantOrigin) ||
+                !state.shadowView.equals(distantView, 0.0002f)
+            if (refresh) {
+                val far = collect(Casters.opaque, true)
+                distantCount = far?.count ?: 0
+                pass(true) {
+                    if (far != null) {
+                        geometry(it, stage)
+                        far.draw(it)
+                    }
+                }
+                state.block.copyInto(distantOrigin)
+                distantView.set(state.shadowView)
+                distantAge = 0
+            }
+            val encoder = device.createCommandEncoder()
+            for ((live, saved) in distantMaps) {
+                val from = if (refresh) live else saved
+                val to = if (refresh) saved else live
+                encoder.copyTextureToTexture(from.texture, to.texture, 0, 0, 0, 0, 0, live.width, live.height)
+            }
+            distantAge++
+        }
+        val solid = collect(Casters.opaque, if (cached) false else null)
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
-        casters = solid?.count ?: 0
+        casters = (solid?.count ?: 0) + if (cached) distantCount else 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (solid == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
+        val objects = if (casters == 0) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
         prepare(shapes)
-        pass(true) {
+        pass(!cached) {
             if (solid != null) {
                 geometry(it, stage)
                 solid.draw(it)
@@ -893,6 +930,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         } finally { MemoryUtil.memFree(data) }
         timed("lv/clear") { clear(all = jump) }
         phase = 0
+        if (jump) distantAge = 0
         source.shadow?.let(::shadow)
         begun = true
     }

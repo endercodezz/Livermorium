@@ -549,7 +549,11 @@ object WorldSmoke {
     }
 
     private suspend fun SequenceScope<() -> Boolean>.life() {
+        WorldEffects.choose("Sunlight")
+        Preferences.save("@quality", "performance")
+        Preferences.save("@limit", "60")
         select("Sunlight")
+        check(mc.framerateLimitTracker.framerateLimit <= 60)
         fun healthy(event: String) {
             GpuSmoke.verifyProbe()
             println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
