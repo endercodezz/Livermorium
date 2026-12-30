@@ -205,6 +205,7 @@ object WorldSmoke {
     private fun steps(): Sequence<() -> Boolean> = sequence {
         scene()
         when (part) {
+            "bench" -> bench()
             "image" -> image()
             "life" -> life()
             "items" -> items()
@@ -678,6 +679,58 @@ object WorldSmoke {
         println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} endMs=$end " +
             "mean=%.3f median=%.3f p95=%.3f p99=%.3f ms gpu=%.3f".format(java.util.Locale.ROOT, times.average(),
                 times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.sample(name: String, fly: Boolean = false) {
+        val chunks = mc.level!!.chunkSource.loadedChunksCount
+        val start = System.nanoTime()
+        var step = 0
+        FrameSamples.start()
+        yield {
+            val elapsed = (System.nanoTime() - start) / 1_000_000
+            if (fly && elapsed / 100 > step) {
+                step = (elapsed / 100).toInt().coerceAtMost(50)
+                command("tp @s 1500.5 130 ${1500 + step * 4}.5 0 20")
+            }
+            elapsed >= 5000
+        }
+        FrameSamples.stop()
+        yield { FrameSamples.poll() }
+        FrameSamples.report(name)
+        println("WORLD $name chunks=$chunks->${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.bench() {
+        val sodium = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")
+        check(sodium == label.endsWith("-sodium")) { "Unexpected Sodium configuration: $label" }
+        select("Off")
+        mc.options.enableVsync().set(false)
+        mc.framerateLimitTracker.framerateLimit = 260
+        mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        command("gamemode spectator @s")
+        command("tp @s 0.5 205 0.5 0 16")
+        for (x in -8..7) for (z in 9..20) command("summon cow $x 200 $z {NoAI:1b,Silent:1b}")
+        yield { mc.level!!.entitiesForRendering().count { it.type == net.minecraft.world.entity.EntityTypes.COW } >= 192 }
+        yield(after(3000))
+        check(mc.window.width == 1920 && mc.window.height == 1080)
+        sample("crowd")
+        command("fill -16 200 7 16 210 7 stone")
+        yield(after(2000))
+        shoot("wall")
+        sample("wall")
+        command("tick unfreeze")
+        for (distance in listOf(16, 32)) {
+            mc.options.renderDistance().set(distance)
+            mc.options.broadcastOptions()
+            command("tp @s 1500.5 130 1500.5 0 20")
+            sample("load-$distance")
+            yield(after(20000))
+            check(mc.options.effectiveRenderDistance >= distance)
+            sample("view-$distance")
+            sample("flight-$distance", true)
+            check(mc.player!!.z > 1660)
+        }
     }
 
     /** Hovers above natural terrain. A creative player on foot falls out of the scene. */

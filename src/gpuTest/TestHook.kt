@@ -1,6 +1,7 @@
 package dev.livermorium.mixin
 
 import com.mojang.blaze3d.platform.Window
+import dev.livermorium.FrameSamples
 import dev.livermorium.GpuSmoke
 import net.minecraft.client.Minecraft
 import net.minecraft.client.MouseHandler
@@ -11,9 +12,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo
 
 @Mixin(Minecraft::class)
 abstract class TestHook {
+    @Inject(method = ["renderFrame"], at = [At("INVOKE", target = "Lnet/minecraft/client/Minecraft;pauseIfInactive()V")])
+    private fun start(tick: Boolean, ci: CallbackInfo) = FrameSamples.begin()
+
+    @Inject(method = ["renderFrame"], at = [At("INVOKE", target = "Lcom/mojang/renderpearl/api/commands/CommandEncoder;submit()V")])
+    private fun finish(tick: Boolean, ci: CallbackInfo) = FrameSamples.end()
+
     @Inject(method = ["renderFrame"], at = [At("HEAD")])
     private fun test(tick: Boolean, ci: CallbackInfo) {
         try {
+            FrameSamples.poll()
             GpuSmoke.tick(Minecraft.getInstance())
         } catch (e: Throwable) {
             // The crash screen would keep a failed run alive for minutes.
