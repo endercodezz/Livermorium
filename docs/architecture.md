@@ -111,21 +111,27 @@ RenderPearl has no compute API, so `Kernel` creates pipelines and descriptor set
 - Declare a literal local size and either `const ivec3 workGroups` or `const vec2 workGroupsRender`, a scale up to 1. One dispatch covers at most 67,108,864 invocations.
 - `colorimg0` to `colorimg31` address the image that `colortex` samples, and writes happen in place without a flip. Up to eight images can be RGBA8, RGBA16F, RGBA32F, R32F, R32UI or R32I. The format must match the buffer's own. Integer images are only available to compute programs and `colorimg0` cannot be one.
 - `bufferObject.<0-7> = <bytes>` in shaders.properties declares a storage buffer up to 16 MiB. A program can bind four with `layout(std430, binding=N)`. They keep their contents between frames and are zeroed together with the color buffers. Fragment programs cannot read them.
-- Integer samplers and indirect dispatch are not supported. Block textures and the lightmap read black.
+- Indirect dispatch is not supported. Block textures and the lightmap read black.
 
-The planner assigns every binding and refuses any other resource declaration. After compilation, the SPIR-V gate checks the entry point, the workgroup and the bindings. It also computes the size of each storage block and refuses one larger than its buffer, and limits shared memory to 16,384 bytes. Indices are only known on the GPU, so compute pipelines request robust buffer access through `VK_EXT_pipeline_robustness`. Without that extension, programs with storage buffers are refused. The rest of the game keeps its own pipeline settings.
+The planner assigns every binding and refuses any other resource declaration. After compilation, the SPIR-V gate checks the entry point, the workgroup and the bindings. It also computes the size of each storage block and refuses one larger than its buffer, and limits shared memory to 65,536 bytes. The client then compares it with the limit of the device. Indices are only known on the GPU, so compute pipelines request robust buffer access through `VK_EXT_pipeline_robustness`. Without that extension, programs with storage buffers are refused. The rest of the game keeps its own pipeline settings.
 
 Storage usage flags are added only to the images and buffers that compute programs write.
 
-## Image kernels
+## Custom images
 
-This path applies to packs that declare a writable volume. The Rust planner lowers a limited class of compute programs to fragment shaders. A `.csh` runs immediately before the matching prepare, deferred or composite program, including when that program has no fragment shader. Each invocation covers exactly one texel. The regular shader compiler and SPIR-V gate still check every generated module. The storage and barrier rules for fragment shaders stay in place.
+RenderPearl has no 3D or storage images. Mixins in the game's Vulkan backend create them through its own allocator, views, samplers and descriptor sets, but only for pipelines and textures of this mod. They stay in the general layout and are destroyed after the last submission that used them.
 
-- For a screen image, declare `const vec2 workGroupsRender = vec2(1.0)`, an explicit local size with Z equal to one and a write-only RGBA image2D named colorimg0 through colorimg30. The last statement stores at `ivec2(gl_GlobalInvocationID.xy)`. The existing color buffer controls the destination format.
-- For a volume, declare one fixed, cleared image in shaders.properties, for example `image.field = density rgba rgba8 unsigned_byte true false 8 8 8`. RGBA16F with half_float is also supported. The local size times the literal ivec3 workGroups must equal the dimensions. Store at `ivec3(gl_GlobalInvocationID)`. An ordinary fragment program or a later kernel can sample `uniform sampler3D density` using texture or texture3D.
-- The renderer reserves colortex31 for consecutive Z slices. Two bilinear reads at level zero interpolate between adjacent slices with clamp-to-edge addressing. Each axis is at most 256, the stacked height at most 8192 and the total at most 2,097,152 texels. Resize and camera resets invalidate the same buffers as other passes.
-- Up to four raw TEXTURE_3D bindings can supply R8, RGBA8, RGB16F or RGBA16F data. Use a stage and a color or depth sampler name, for example `texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE`. Data runs X first, then Y, then Z. The loader checks the exact byte count before upload. RGB half-float data expands to RGBA with alpha one.
-- Multiple stores, scatter writes, shared memory, synchronization, arbitrary dispatch shapes and storage buffers are outside this path, so a pack cannot combine them with a writable volume. See the kernels workload for a complete example.
+- `image.<name> = <sampler> <channels> <format> <type> <clear> false <width> <height> [depth]` in shaders.properties declares an image. All 8, 16 and 32 bit formats with one, two or four channels work, in float, normalized and integer form. Sizes relative to the screen are refused.
+- A 3D image has at most 256 texels per side and a 2D image 4096. A pack can declare 16 images, and those its programs use can take 512 MiB together. One program can write eight.
+- Terrain, shadow, object and fullscreen programs can write images as well as compute programs. The type in the shader must match the declared format. A barrier follows every pass that writes one. Images with `clear` set are zeroed each frame, others only when history is reset.
+- `texture.<stage>.<sampler>` accepts up to 16 raw `TEXTURE_3D` entries with R8, RGBA8, RGB16F or RGBA16F data, at most 256 texels per side and 2,097,152 in total each. X runs first, then Y, then Z. The loader checks the exact byte count before upload. A `.mcmeta` file beside the data sets `clamp` and `blur`. The default repeats and filters.
+- An entry that cannot work is refused only when a program uses it.
+
+Writing images outside compute programs needs the `vertexPipelineStoresAndAtomics`, `fragmentStoresAndAtomics`, `shaderStorageImageExtendedFormats` and `shaderStorageImageWriteWithoutFormat` device features. Blending the targets of one program differently needs `independentBlend`. The mod asks for them when the device is created. Packs that need a missing one are refused with a reason.
+
+`size.buffer.<colortex> = <width> <height>` sets the size of a color buffer. Whole numbers are texels, and decimals are parts of the screen. All targets of a program must have the same size.
+
+Two stages can exchange 16 vectors on every Vulkan device. Structures and, when needed, flat values are packed into shared vectors to fit.
 
 ## Performance shadows
 

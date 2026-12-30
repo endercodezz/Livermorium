@@ -14,7 +14,7 @@ System: Windows 11 x86-64, GeForce RTX 5060 Ti, driver 610.88, Vulkan backend. J
 | `image` world test, 26.4 and 26.4.1 | Passed. See below |
 | `life` world test, 26.4.1 | Passed. Three resizes, three reloads, Nether and back, exit with an effect running. Minimize and fullscreen passed in one run with a visible window |
 | `terrain` world test, 26.4.1 | Passed. BSL and Complementary Reimagined survive two resizes, a reload, Nether and back, both transparency modes and exit |
-| `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon is refused with a reason |
+| `packs` world test, 26.4 and 26.4.1 | BSL and both Complementary packs stay active for the test. Photon was refused with a reason then. See [custom images](#custom-images-and-photon) |
 
 ## Vulkan ray query
 
@@ -362,7 +362,7 @@ With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized 
 
 ## Not verified
 
-- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky, Pack objects and Compute programs.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky, Pack objects, Compute programs and Custom images and Photon.
 - Linux, AMD, Intel and non-Vulkan backends.
 - Entity, hand, particle and weather programs were only compared with Iris in one scene. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
@@ -406,3 +406,15 @@ Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480, hid
 - `kernels`, `life`, `image`, `terrain` and `packs` passed without validation layers. BSL and Complementary still ran. Photon stopped at its raw volume bindings and Rethinking Voxels at its custom images, so no published pack has exercised these programs yet.
 
 Drivers without `VK_EXT_pipeline_robustness`, AMD and Intel GPUs and GPU cost were not tested.
+
+## Custom images and Photon
+
+Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480, hidden client.
+
+- `lights` ran Photon 1.4 under Khronos validation with synchronization checks and logged no errors. At night a red torch and a blue lantern stood on white concrete. The ratio of red to blue on the floor beside the torch was 1.10 times the ratio beside the lantern with `COLORED_LIGHTS` off and 3.31 times with it on. The run continued at 1100×620, back at 854×480, after a resource reload and in the Nether, the End and the Overworld, with colored lights on.
+- `kernels` also passed under validation. It writes an integer image from a vertex shader, keeps a 2D image from setup, samples raw volumes with repeat, clamp and nearest filtering and uses buffers of their own size.
+- On Minecraft 26.4, `lights` and `kernels` passed under validation too.
+- `compute`, `features` and `uniforms` passed under validation. `terrain`, `life`, `image`, `sky` and `packs` passed without it.
+- With `IS_IRIS` defined, the ground differed from Iris by a mean of 2.35 to 2.59 in BSL and 1.80 to 1.87 in Complementary Reimagined over two runs. The [earlier values](#image) were 2.70 and 2.33.
+
+Photon has not been compared with Iris. `currentRenderedItemId` reads zero, so held and dropped items get no material of their own. Lightning, AMD and Intel GPUs and devices without the optional features were not tested. Rethinking Voxels stops at its geometry shader for shadows.
