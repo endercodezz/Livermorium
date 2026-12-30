@@ -733,6 +733,7 @@ object WorldSmoke {
         val chunks = mc.level!!.chunkSource.loadedChunksCount
         var step = 0
         val copies = Optimizations.distantCopies
+        val yields = PacketBudget.yieldsTotal
         val deferred = Optimizations.deferredCopies
         FrameSamples.start()
         val start = System.nanoTime()
@@ -747,6 +748,7 @@ object WorldSmoke {
         FrameSamples.stop()
         yield { FrameSamples.poll() }
         FrameSamples.report(name)
+        if (PacketBudget.enabled) println("WORLD $name packetYields=${PacketBudget.yieldsTotal - yields}")
         if (Optimizations.chunkBudget) println("WORLD $name distant=${Optimizations.distantCopies - copies} " +
             "deferred=${Optimizations.deferredCopies - deferred}")
         println("WORLD $name chunks=$chunks->${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
@@ -813,6 +815,7 @@ object WorldSmoke {
             return
         }
         if (label.endsWith("-budget")) check(Optimizations.chunkBudget)
+        val initialYields = PacketBudget.yieldsTotal
         sample("crowd")
         command("fill -16 200 7 16 210 7 stone")
         yield(after(2000))
@@ -829,6 +832,9 @@ object WorldSmoke {
             sample("view-$distance")
             sample("flight-$distance", true)
             check(mc.player!!.z > 1660)
+        }
+        if (PacketBudget.enabled) check(PacketBudget.yieldsTotal > initialYields) {
+            "The workload did not exercise packet pacing"
         }
         if (Optimizations.chunkBudget) check(Optimizations.distantCopies > 0 && Optimizations.deferredCopies > 0)
     }
