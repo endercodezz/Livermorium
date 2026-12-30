@@ -52,8 +52,12 @@ internal object Walls {
 
     private fun hidden(box: AABB): Boolean {
         val mc = Minecraft.getInstance()
-        // Packs can move vertices or use these objects as shadow casters.
-        if (WorldEffects.selected.startsWith("zip:") || mc.wireframe) return false
+        // Sunlight and ZIP packs can use these objects as shadow casters.
+        if (mc.wireframe) return false
+        when (WorldEffects.selected) {
+            "Off", "Identity", "Depth", "Monochrome" -> Unit
+            else -> return false
+        }
         val camera = mc.gameRenderer.mainCamera()
         if (mc.level?.getBlockState(camera.blockPosition())?.isSolidRender != false) return false
         val eye = camera.position()

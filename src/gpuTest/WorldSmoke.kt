@@ -796,6 +796,11 @@ object WorldSmoke {
                 }
                 check(compare("$scene-false", "$scene-true").first <= 1)
             }
+            select("Sunlight")
+            Walls.mobs = 0
+            Walls.blocks = 0
+            yield(after(500))
+            check(WorldEffects.casters > 0 && Walls.mobs == 0 && Walls.blocks == 0)
             return
         }
         sample("crowd")
