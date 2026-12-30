@@ -71,7 +71,7 @@ pub struct Shadow {
 
 /// What the game draws from its own vertex batches, and the programs that can draw it.
 /// Later programs are used when earlier ones are missing.
-const FEATURES: [(&str, Kind, &[&str]); 14] = [
+const FEATURES: [(&str, Kind, &[&str]); 17] = [
     ("entity", Kind::Feature, &["gbuffers_entities"]),
     (
         "entity_blended",
@@ -97,6 +97,17 @@ const FEATURES: [(&str, Kind, &[&str]); 14] = [
         "particle_blended",
         Kind::Feature,
         &["gbuffers_particles_translucent", "gbuffers_particles"],
+    ),
+    (
+        "destroy",
+        Kind::Feature,
+        &["gbuffers_damagedblock", "gbuffers_terrain"],
+    ),
+    ("beacon", Kind::Feature, &["gbuffers_beaconbeam"]),
+    (
+        "lightning",
+        Kind::Feature,
+        &["gbuffers_lightning", "gbuffers_basic"],
     ),
     ("weather", Kind::Feature, &["gbuffers_weather"]),
     ("clouds", Kind::Clouds, &["gbuffers_clouds"]),
@@ -1128,6 +1139,16 @@ mod tests {
         assert!(first.caster.is_some());
         assert_eq!(first.entities.len(), 2);
         assert!(first.notes.is_empty(), "{:?}", first.notes);
+
+        for (name, stem) in [
+            ("destroy", "gbuffers_damagedblock"),
+            ("beacon", "gbuffers_beaconbeam"),
+            ("lightning", "gbuffers_lightning"),
+        ] {
+            files.insert(format!("{stem}.vsh"), vertex.into());
+            files.insert(format!("{stem}.fsh"), color.into());
+            assert_eq!(uses(&run(&files), name).as_deref(), Some(stem));
+        }
 
         // A broken program leaves its features to the game.
         files.insert("gbuffers_entities.fsh".into(), "not a shader".into());
