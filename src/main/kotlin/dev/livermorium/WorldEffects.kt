@@ -40,6 +40,21 @@ private const val MAX_UNSEEN = 256
 /** Objects that can cast a shadow even when the pack has no program for their image. */
 private val SOLID = setOf(Use.ENTITY, Use.ENTITY_BLENDED, Use.BLOCK, Use.BLOCK_BLENDED)
 
+// Visit each chunk once, starting near the camera so distant casters cannot exhaust the budget first.
+internal inline fun visitShadowChunks(cx: Int, cz: Int, radius: Int, visit: (Int, Int) -> Unit) {
+    visit(cx, cz)
+    for (r in 1..radius) {
+        for (x in cx - r..cx + r) {
+            visit(x, cz - r)
+            visit(x, cz + r)
+        }
+        for (z in cz - r + 1 until cz + r) {
+            visit(cx - r, z)
+            visit(cx + r, z)
+        }
+    }
+}
+
 /** Owns the selected effect and decides when its passes run inside the game's frame. */
 object WorldEffects {
     private val log = LoggerFactory.getLogger("Livermorium")
@@ -120,13 +135,11 @@ object WorldEffects {
         val radius = minOf(mc.options.effectiveRenderDistance, kotlin.math.ceil(reach / 16).toInt())
         val cx = SectionPos.blockToSectionCoord(camera.x)
         val cz = SectionPos.blockToSectionCoord(camera.z)
-        for (x in cx - radius..cx + radius) for (z in cz - radius..cz + radius) {
-            val chunk = chunks.getChunk(x, z, ChunkStatus.FULL, false) ?: continue
-            val blocks = chunk.blockEntities
-            if (blocks.isEmpty()) continue
-            for (block in blocks.values) {
+        visitShadowChunks(cx, cz, radius) { x, z ->
+            val chunk = chunks.getChunk(x, z, ChunkStatus.FULL, false) ?: return@visitShadowChunks
+            for (block in chunk.blockEntities.values) {
                 val pos = block.blockPos
-                if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || !seen.add(pos)) continue
+                if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || pos in seen) continue
                 val state = dispatcher.tryExtractRenderState<_, BlockEntityRenderState>(block, partial, null, false) ?: continue
                 hiddenBlocks += state
                 if (hiddenBlocks.size >= MAX_UNSEEN) return
