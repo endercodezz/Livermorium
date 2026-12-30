@@ -11,6 +11,8 @@ Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0
 Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change **F9** and **F8** under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
 
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
+- **Graphics** saves a quality preset per effect. Performance requests a 1024-pixel shadow map at 80 blocks, Balanced 2048 at 128 and Ultra 4096 at 192. They prefer the pack's Low, Medium and Ultra profiles where available. Explicit pack options still win. Custom restores the pack settings. The frame interval is a half-second average, including time in menus. Performance can cap the game at 60, 90, 120 or 144 FPS while the effect is running. A lower game limit still wins.
+- **Vanilla | Effect** in Graphics shows the game's world on the left and the selected effect on the right. Each frame refreshes one side, so motion can differ by one frame. Pausing or switching the effect exits comparison.
 - **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
 - **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect. Enable it and open **GPU passes** to see each active program in milliseconds. Each reading includes its mipmap generation. Rows starting with `lv/` measure the renderer's own clears, depth conversions and color transfers. The total includes setup.
 - **Test Vulkan** checks shader module creation and reports total device-local heap size. On a device with Ray Query enabled it also traces four rays against a test triangle. The diagnostics screen lists supported and enabled features. A passing result shows **4/4**, device-local bytes for the test BLAS, both TLAS and scratch space, and GPU build times in microseconds when available. **Run again** repeats the measurement. The test waits for GPU completion and may pause the game briefly. Start with `-Dlivermorium.disableRayQuery=true` to skip the optional feature request and ray test.
@@ -49,7 +51,9 @@ Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, han
 | Solas 3.10 | Runs, partial. Some geometry, samplers and uniforms are missing |
 | Bliss 2.1.2 | Refused. The deferred vertex shader has a conflicting `tanh` declaration |
 | Rethinking Voxels r0.1-beta9 | Refused. Needs the `deferred1` compute program |
-| Photon 1.4 | Refused. Needs compute programs and 3D textures |
+| Photon 1.4 | Refused. Needs multiple writable images and compute features beyond the supported subset |
+
+Independent compute programs that write one texel per invocation can run as fullscreen passes. One writable RGBA volume supports trilinear sampling. See [supported image operations](docs/architecture.md#image-kernels) for formats and restrictions.
 
 Pack code is checked before it reaches the driver, but a pack can still contain a very long loop that hangs the GPU. Use packs you trust.
 
@@ -102,6 +106,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
+- `-PworldTest=kernels` writes a 3D color ramp, samples between slices and checks the resulting screen pixels.
 - `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.

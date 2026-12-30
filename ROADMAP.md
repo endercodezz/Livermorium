@@ -54,19 +54,20 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 
 - [x] S ★: Show GPU time per pass in Frame timing, to see where a pack spends it.
 - [x] S: Profile BSL and isolate the cost of preserving translucent draws. See [measurements](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti).
-- [ ] S: Compare terrain and fullscreen costs with Iris to explain the remaining BSL gap.
-- [ ] S: Find the cause of the long frames in Complementary.
+- [x] S: Compare terrain and fullscreen costs with Iris to explain the remaining BSL gap.
+- [x] S: Trace long frames in Complementary. [Frame timings](docs/validation.md#bsl-stage-comparison-and-complementary-pauses) show both GC pauses and GPU-bound bursts.
 - [x] S: Measure GPU load and power at 60 and 144 FPS limits. Without a limit, load is always high.
-- [ ] M: Skip work that cannot change the image, such as passes whose output nothing reads.
-- [ ] M: Redraw distant shadows less often when neither the sun nor the player has moved far.
+- [x] M: Skip work that cannot change the image, such as passes whose output nothing reads.
+- [x] M: Redraw distant opaque shadows less often in Performance with vanilla terrain while the sun and player stay nearly still.
 
 Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 
 ### Run more packs
 
 - [x] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
-- [ ] M: Support compute programs. Photon 1.4 needs them.
-- [ ] M: Support 3D textures and image writes. Photon also needs 3D textures.
+- [x] Run independent screen and volume kernels and sample writable and raw 3D textures. See [supported operations](docs/architecture.md#image-kernels).
+- [ ] M: Extend compute support beyond independent texels to the stages and synchronization required by Photon 1.4.
+- [ ] M: Support multiple writable images and integer volumes for Photon.
 
 ### Make it pleasant to use
 
@@ -77,15 +78,15 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 - [x] S: Reload the current pack when its file changes. Useful for shader authors.
 - [x] S: List what a pack is missing on the settings screen.
 - [x] S ★: Translate the settings screens, starting with Russian.
-- [ ] M: Add a split view with the effect on one side and the vanilla image on the other.
+- [x] M: Add a split view with the effect on one side and the vanilla image on the other.
 
 ### One simple graphics menu
 
 Pick a preset and play. Options appear only when they work. If the hardware cannot run one, the menu says why.
 
-- [ ] M: Add Performance, Balanced and Ultra presets. They set the shadow map size and distance and the pack's own profile.
-- [ ] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
-- [ ] S: Show the measured frame time next to the current preset.
+- [x] M: Add Performance, Balanced and Ultra presets. They set the shadow map size and distance and the pack's own profile.
+- [x] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
+- [x] S: Show the measured frame time next to the current preset.
 - [ ] L: Add an upscaling choice (Quality, Balanced, Performance, Off) once DLSS, FSR or XeSS works. See [0.5.0](#050--nvidia-rtx).
 - [ ] L: Add a ray tracing switch once the [reference pack](#060--livermorium-reference-shader-pack) supports it.
 

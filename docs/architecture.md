@@ -92,7 +92,7 @@ Entities and block entities in view reuse the recorded draws. Up to 256 entities
 
 The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
 
-Known gaps are line programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
+Known gaps are line programs, general compute and geometry stages, arbitrary image writes, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
 
 ## Renderer contracts for subsequent work
 
@@ -102,3 +102,17 @@ Known gaps are line programs, compute and geometry stages, 3D textures and image
 - Keep world color separate from the HUD. Record shadow, opaque geometry, deferred, translucent geometry, composite and final work around the actual game boundaries. Track ping-pong attachments and preserve depth conventions.
 - The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. No game image is bound yet. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
 - Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. No SDK or vendor DLL ships in this alpha.
+
+## Image kernels
+
+RenderPearl exposes render passes and 2D images on the live Vulkan device. The Rust planner lowers a limited class of compute programs to fragment shaders. A `.csh` runs immediately before the matching prepare, deferred or composite program, including when that program has no fragment shader. Each invocation covers exactly one texel. The regular shader compiler and SPIR-V gate still check every generated module. There is no direct compute dispatch or relaxation of the storage and barrier rules.
+
+- For a screen image, declare `const vec2 workGroupsRender = vec2(1.0)`, an explicit local size with Z equal to one and a write-only RGBA image2D named colorimg0 through colorimg30. The last statement stores at `ivec2(gl_GlobalInvocationID.xy)`. The existing color buffer controls the destination format.
+- For a volume, declare one fixed, cleared image in shaders.properties, for example `image.field = density rgba rgba8 unsigned_byte true false 8 8 8`. RGBA16F with half_float is also supported. The local size times the literal ivec3 workGroups must equal the dimensions. Store at `ivec3(gl_GlobalInvocationID)`. An ordinary fragment program or a later kernel can sample `uniform sampler3D density` using texture or texture3D.
+- The renderer reserves colortex31 for consecutive Z slices. Two bilinear reads at level zero interpolate between adjacent slices with clamp-to-edge addressing. Each axis is at most 256, the stacked height at most 8192 and the total at most 2,097,152 texels. Resize and camera resets invalidate the same buffers as other passes.
+- Up to four raw TEXTURE_3D bindings can supply R8, RGBA8, RGB16F or RGBA16F data. Use a stage and a color or depth sampler name, for example `texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE`. Data runs X first, then Y, then Z. The loader checks the exact byte count before upload. RGB half-float data expands to RGBA with alpha one.
+- Multiple stores, scatter writes, shared memory, synchronization, arbitrary dispatch shapes and general storage resources are outside this path. See the kernels workload for a complete example.
+
+## Performance shadows
+
+With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.

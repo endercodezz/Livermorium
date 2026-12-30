@@ -388,3 +388,12 @@ For a second run on the same machine, use `runClient -PgpuTest -PworldTest=stall
 - In round 1, nine of ten outliers had at least 5 ms of GPU time. Five had at least 5 ms in submission. None overlapped GC. One 7.630 ms interval had 7.806 ms on the GPU and 5.423 ms in submission. CPU and GPU times overlap and must not be added.
 
 These traces distinguish JVM pauses from GPU-bound bursts and submission delays. They cannot attribute a GPU burst to one specific shader or explain every outlier.
+
+## Graphics controls and image kernels
+
+Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480. Run the GPU world workloads with the build environment in README.
+
+- `image` compared the left half against vanilla and the right half against Depth with both transparency modes.
+- `life` applied Performance and a 60 FPS cap to Sunlight. It checked the effective limit, three window sizes, three resource reloads, dimension changes with Amber and shutdown. The hidden client skipped fullscreen and minimize.
+- `terrain` passed with BSL and Complementary Reimagined across resize, resource reload, dimension changes, both transparency modes and shutdown.
+- `kernels` ran deferred.csh, composite.csh and final in order. The first wrote an 8×8×8 RGB ramp into RGBA8. The second sampled (1, 0, 0.5) and set green from a separate 2×2×2 R8 file before writing colorimg0. The test checks a 33×33 area beside the crosshair for red, quarter green and half blue.
