@@ -168,7 +168,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val featurePipelines = HashMap<FeatureShape, CompiledRenderPipeline>()
     private val skyPipelines = HashMap<SkyShape, CompiledRenderPipeline>()
     private val buffers = HashMap<Int, Buffer>()
-    private val depths = ArrayList<Image>()
+    private val depths = HashMap<Int, Image>()
     private var width = 0
     private var height = 0
     private var phase = 0
@@ -212,8 +212,19 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         { "Livermorium tags" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, Features.TAGS * 16L))
     // The table often stays identical for many frames. Its GPU buffer lives as long as this chain.
     private var uploadedTags: IntArray? = null
-    private val readsHandless = plan.passes.plus(source.features.values.map { it.plan }).plus(listOfNotNull(plan.terrain, plan.water))
-        .any { pass -> pass.samplers.any { it.name == "depthtex2" } }
+    private val depthInputs = buildSet {
+        val world = opaquePasses + source.features.values + listOfNotNull(source.terrain, source.water,
+            source.skyBasic, source.skyTextured, source.shadow, source.caster)
+        fun read(stage: Stage, current: Int) {
+            for (sampler in stage.plan.samplers) when (sampler.name) {
+                "depthtex0" -> add(current)
+                "depthtex1" -> add(0)
+                "depthtex2" -> add(2)
+            }
+        }
+        world.forEach { read(it, 0) }
+        latePasses.forEach { read(it, 1) }
+    }
     private var draws = FrameDraws()
     private val custom = ArrayList<Pair<TexturePlan, Image>>()
     private val noise: Image
@@ -472,7 +483,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         releaseTargets()
         // The renderer does not round a level up to one pixel, so stop at the shorter side.
         val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
-        repeat(if (readsHandless) 3 else 2) { depths += Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
+        depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
             fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index), w, h,
                 if (buffer.index in mipmapped) levels else 1)
@@ -550,7 +561,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun copyDepth(main: RenderTarget, index: Int) = blit("depth", depthPipeline, depths[index].view, GpuFormat.R32_FLOAT,
+    private fun copyDepth(main: RenderTarget, index: Int) = blit("depth", depthPipeline, depths.getValue(index).view, GpuFormat.R32_FLOAT,
         main.depthTextureView!!, nearest, state.depth[0], state.depth[1], state.depth[2], state.depth[3])
 
     private fun load(main: RenderTarget) {
@@ -592,9 +603,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                     val attached = (stage.camera || stage.sky || stage.feature) && index in stage.plan.targets
                     pass.setUniform(name, (if (attached) buffer.back else buffer.front).view, linear)
                 }
-                name == "depthtex0" -> pass.setUniform(name, depths[phase].view, nearest)
-                name == "depthtex1" -> pass.setUniform(name, depths[0].view, nearest)
-                name == "depthtex2" -> pass.setUniform(name, depths[2].view, nearest)
+                name == "depthtex0" -> pass.setUniform(name, depths.getValue(phase).view, nearest)
+                name == "depthtex1" -> pass.setUniform(name, depths.getValue(0).view, nearest)
+                name == "depthtex2" -> pass.setUniform(name, depths.getValue(2).view, nearest)
                 name == "shadowtex1" && solidShadow != null -> pass.setUniform(name, solidShadow.view, nearest)
                 name.startsWith("shadowtex") -> pass.setUniform(name, (shadowDepth ?: white).view, nearest)
                 name.startsWith("shadowcolor") ->
@@ -899,12 +910,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             visible?.let { terrain(source.terrain!!, main, it, Casters.opaque) }
             val objects = if (visible != null) draws else FrameDraws()
             objects(objects.solid, main)
-            if (readsHandless) timed("lv/world depth") { copyDepth(main, 2) }
+            if (2 in depthInputs) timed("lv/world depth") { copyDepth(main, 2) }
             val (blended, held) = objects.hand.partition { it.use == Use.HAND_BLENDED }
             objects(held, main)
             // After terrain, so hidden parts of an expensive sky are never shaded.
             background?.let { sky(it, main) }
-            timed("lv/opaque depth") { copyDepth(main, 0) }
+            if (0 in depthInputs) timed("lv/opaque depth") { copyDepth(main, 0) }
             run(opaquePasses, main)
             objects(objects.before, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
@@ -944,7 +955,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (latePasses.isEmpty()) return
         phases[2].measure {
             phase = 1
-            timed("lv/final depth") { copyDepth(main, 1) }
+            if (1 in depthInputs) timed("lv/final depth") { copyDepth(main, 1) }
             timed(if (drawn) "lv/merge" else "lv/reload") { if (drawn) merge(main) else load(main) }
             run(latePasses, main)
             if (latePasses.last().plan.targets.isNotEmpty()) timed("lv/output") { store(main) }
@@ -957,7 +968,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         previousVanilla = null
         snapshot?.close()
         snapshot = null
-        depths.forEach { it.close() }
+        depths.values.forEach { it.close() }
         depths.clear()
         buffers.values.forEach { it.close() }
         buffers.clear()

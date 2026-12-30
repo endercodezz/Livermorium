@@ -959,6 +959,33 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     if shadow.is_none() && terrain.is_none() && features.is_empty() {
         blocks.clear();
     }
+    // Fullscreen draws have no side effects outside their attachments. Keep history, explicit
+    // flips and colortex0 (the game can read it at either world boundary).
+    let read: BTreeSet<u8> = passes
+        .iter()
+        .chain(&terrain)
+        .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
+        .chain(shadow.iter().map(|s| &s.pass))
+        .chain(&caster)
+        .chain(features.iter().map(|f| &f.pass))
+        .flat_map(|pass| {
+            pass.samplers
+                .iter()
+                .filter_map(|(s, _)| glsl::color_index(s))
+        })
+        .collect();
+    passes.retain(|p| {
+        p.targets.is_empty()
+            || p.flips != p.targets
+            || p.targets
+                .iter()
+                .any(|i| *i == 0 || read.contains(i) || !buffers[i].clear)
+    });
+    if passes.is_empty() {
+        return Err("No visible fullscreen output".into());
+    }
     Ok(Plan {
         shadow,
         features,
@@ -1172,6 +1199,21 @@ mod tests {
         assert_eq!(uses(&broken, "entity"), None);
         assert!(uses(&broken, "particle").is_some());
         assert_eq!(broken.notes.len(), 1, "{:?}", broken.notes);
+    }
+
+    #[test]
+    fn drops_only_unread_transient_outputs() {
+        let mut files = sources(&[
+            (
+                "composite.fsh",
+                "/* RENDERTARGETS: 6 */ void main(){gl_FragColor=vec4(1.0);}",
+            ),
+            ("final.fsh", COLOR),
+        ]);
+        let world = "minecraft:overworld";
+        assert_eq!(names(&files, world, &[]), ["final"]);
+        files.insert("final.fsh".into(), COLOR.replace("colortex0", "colortex6"));
+        assert_eq!(names(&files, world, &[]), ["composite", "final"]);
     }
 
     #[test]
