@@ -1006,7 +1006,8 @@ object WorldSmoke {
             castScene()
             select("zip:" + pack.toAbsolutePath().normalize())
             shoot("colors")
-            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+            val expected = if (label.endsWith("-sodium")) listOf("block IDs and chunk fade with Sodium") else emptyList()
+            check(WorldEffects.notes == expected) { WorldEffects.notes }
             fun expect(name: String, x: Double, y: Double, z: Double, color: Int) {
                 val found = shots.getValue("colors")[index(x, y, z)] and 0xffffff
                 println("WORLD $name %06x".format(found))
