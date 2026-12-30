@@ -367,3 +367,17 @@ With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized 
 - Entity, hand, particle and weather programs were only compared with Iris in one scene. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
 - A pack loop that never ends can still hang the GPU.
+
+## BSL stage comparison and Complementary pauses
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Vulkan, Minecraft 26.4.1, 1920×1080, frozen overlook with 376 chunks. Run the profile workload and then speed with `-PrunSuffix=iris-bsl-shaders` using Iris 1.12.5, Sodium 0.9.4 and BSL 10.1.10 selected in the Iris instance. The effect selector in the speed log says Off because Iris owns the shaders. The test samples one Iris frame in 16 with GPU timestamps. Livermorium samples each pass independently in rounds 3 and 4.
+
+| Mean time in ms | Livermorium | Iris |
+| --- | ---: | ---: |
+| Frame interval | 2.978 | 2.541 |
+| Terrain including water, excluding shadows | 0.882 | 0.721 |
+| Deferred, composite and final | 1.365 | 1.140 |
+
+Terrain and fullscreen work both contributed to the 0.437 ms gap. Boundaries differ across engines. Iris times whole composite renderers, including their setup. Livermorium counts its transfers separately. The measurements do not isolate a single cause.
+
+In the same profile run, Complementary Reimagined had 12, 12, 1, 2 and 2 intervals of at least 5 ms across five rounds. JFR recorded overlapping GC pauses in 1, 2, 1, 2 and 2 respectively. All five late outliers coincided with GC. This leaves 21 early intervals unexplained. Overlap alone cannot establish how much of the delay came from GC.

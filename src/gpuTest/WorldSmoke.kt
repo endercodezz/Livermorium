@@ -57,6 +57,7 @@ object WorldSmoke {
         frames?.let {
             it.add(System.nanoTime())
             profile?.sample(it.size)
+            if (part == "speed" && "iris-" in label) IrisTimes.frame(it.size)
         }
         check(System.nanoTime() < deadline) { "WORLD TEST TIMEOUT ${WorldEffects.status} ${mc.gui.screen()}" }
         check(System.nanoTime() < stepDeadline) { "WORLD STEP TIMEOUT ${WorldEffects.status}" }
@@ -734,6 +735,7 @@ object WorldSmoke {
         frames = ArrayList(20_000)
         yield(after(5000))
         val end = System.currentTimeMillis()
+        if (part == "speed" && "iris-" in label) IrisTimes.report(name)
         profile?.report(name, frames!!)
         profile = null
         val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
