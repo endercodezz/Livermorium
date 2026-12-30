@@ -205,7 +205,7 @@ object WorldSmoke {
     private fun steps(): Sequence<() -> Boolean> = sequence {
         scene()
         when (part) {
-            "bench", "walls" -> bench()
+            "bench", "walls", "poses" -> bench()
             "image" -> image()
             "life" -> life()
             "items" -> items()
@@ -714,6 +714,25 @@ object WorldSmoke {
         yield { mc.level!!.entitiesForRendering().count { it.type == net.minecraft.world.entity.EntityTypes.COW } >= 192 }
         yield(after(3000))
         check(mc.window.width == 1920 && mc.window.height == 1080)
+        if (part == "poses") {
+            check(Optimizations.poses)
+            mc.gui.hud.toggle()
+            command("tp @s 0.5 206 -10.5 0 14")
+            command("fill -10 200 5 10 200 7 chest")
+            yield(after(2500))
+            for (active in listOf(false, true)) {
+                Optimizations.poses = active
+                Optimizations.animals = 0
+                Optimizations.chests = 0
+                yield(after(500))
+                shoot("poses-$active")
+                sample("poses-$active")
+                println("WORLD reused poses $active animals=${Optimizations.animals} chests=${Optimizations.chests}")
+                check((Optimizations.animals > 0) == active && (Optimizations.chests > 0) == active)
+            }
+            check(compare("poses-false", "poses-true").first <= 1)
+            return
+        }
         if (part == "walls") {
             check(Walls.supported)
             mc.gui.hud.toggle()

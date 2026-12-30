@@ -3,6 +3,12 @@ package dev.livermorium
 import net.fabricmc.loader.api.FabricLoader
 
 internal object Optimizations {
+    var poses = java.lang.Boolean.getBoolean("livermorium.poses") &&
+        listOf("immediatelyfast", "entity_model_features", "moreculling", "sodium", "entityculling")
+            .none(FabricLoader.getInstance()::isModLoaded)
+    var animals = 0L
+    var chests = 0L
+
     val chunkBudget = java.lang.Boolean.getBoolean("livermorium.chunkBudget") &&
         listOf("sodium", "vulkanmod", "bobby", "c2me", "nvidium").none(FabricLoader.getInstance()::isModLoaded)
 }

@@ -111,6 +111,7 @@ loom {
     runs.named("client") {
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
         if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
+        if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
         if (gpuTest && worldTest == "walls") jvmArguments.add("-Dlivermorium.walls=true")
         if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")
         providers.gradleProperty("runSuffix").orNull?.let { jvmArguments.add("-Dlv.runSuffix=-$it") }
