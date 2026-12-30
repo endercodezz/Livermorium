@@ -14,6 +14,7 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
 import com.mojang.renderpearl.api.pipeline.RenderPassLayout
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import dev.livermorium.Features
+import dev.livermorium.RenderedItem
 import dev.livermorium.Tagged
 import dev.livermorium.Walls
 import dev.livermorium.WorldEffects
@@ -36,10 +37,17 @@ import net.minecraft.client.renderer.feature.FeatureFrameContext
 import net.minecraft.client.renderer.feature.ItemFeatureRenderer
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer
 import net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer
+import net.minecraft.client.renderer.item.ItemModelResolver
+import net.minecraft.client.renderer.item.ItemStackRenderState
 import net.minecraft.client.renderer.rendertype.PreparedRenderType
 import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.client.renderer.state.level.CameraRenderState
 import net.minecraft.client.renderer.state.level.PlayerRenderState
+import net.minecraft.world.entity.ItemOwner
+import net.minecraft.world.item.Item
+import net.minecraft.world.item.ItemDisplayContext
+import net.minecraft.world.item.ItemStack
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.entity.BlockEntity
 import net.minecraft.world.level.block.state.BlockState
 import org.lwjgl.system.MemoryUtil
@@ -133,6 +141,32 @@ abstract class BlockEntityHooks {
 abstract class ModelHooks {
     @Inject(method = ["prepareModel"], at = [At("HEAD")])
     private fun begin(submit: ModelFeatureRenderer.Submit<*>, ci: CallbackInfo) = Features.building(submit.pose())
+}
+
+@Mixin(ItemModelResolver::class)
+abstract class ItemModelHooks {
+    @Inject(method = ["updateForTopItem"], at = [At("RETURN")])
+    private fun resolved(state: ItemStackRenderState, stack: ItemStack, context: ItemDisplayContext, level: Level?,
+        owner: ItemOwner?, seed: Int, ci: CallbackInfo) {
+        (state as RenderedItem).livermoriumItem = if (stack.isEmpty) null else stack.item
+    }
+}
+
+@Mixin(ItemStackRenderState::class)
+abstract class ItemStateHooks : RenderedItem {
+    @Unique private var livermoriumType: Item? = null
+    override var livermoriumItem: Item?
+        get() = livermoriumType
+        set(value) { livermoriumType = value }
+
+    @Inject(method = ["clear"], at = [At("HEAD")])
+    private fun reset(ci: CallbackInfo) { livermoriumType = null }
+
+    @WrapMethod(method = ["submit"])
+    private fun submit(poses: PoseStack, output: SubmitNodeCollector, light: Int, overlay: Int, outline: Int,
+        original: Operation<Void>) {
+        Features.item(livermoriumType) { original.call(poses, output, light, overlay, outline) }
+    }
 }
 
 @Mixin(ItemFeatureRenderer::class)

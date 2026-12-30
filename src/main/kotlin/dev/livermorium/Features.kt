@@ -19,6 +19,7 @@ import net.minecraft.client.renderer.pipeline.RenderPipelines
 import net.minecraft.client.renderer.pipeline.variant.ParticleRenderPipelineVariant
 import net.minecraft.client.renderer.rendertype.PreparedRenderType
 import net.minecraft.world.entity.EntityType
+import net.minecraft.world.item.Item
 import net.minecraft.world.level.block.state.BlockState
 import org.lwjgl.PointerBuffer
 import java.nio.ByteBuffer
@@ -30,6 +31,10 @@ import java.util.function.Supplier
 /** A pose the game copied while it submitted an object, with the tag of that object. */
 interface Tagged {
     var livermoriumTag: Int
+}
+
+interface RenderedItem {
+    var livermoriumItem: Item?
 }
 
 /** What a draw contains. [plan] is the name the native planner uses. */
@@ -65,8 +70,9 @@ internal class FeatureDraw(val use: Use, val pipeline: RenderPipeline, val textu
  */
 internal object Features {
     const val TAGS = 256
-    private val tags = HashMap<Long, Int>()
-    /** Entity and block entity id for each tag, then two spare values. */
+    private data class Ids(val entity: Int, val block: Int, val item: Int)
+    private val tags = HashMap<Ids, Int>()
+    /** Entity, block entity and item id for each tag, then one spare value. */
     val table = IntArray(TAGS * 4)
     /** The object being submitted. */
     private var submitting = 0
@@ -83,18 +89,20 @@ internal object Features {
         tags.clear()
         blocks.clear()
         table.fill(-1)
+        table[2] = 0
         submitting = 0
         current = 0
         type = null
         pipeline = null
     }
 
-    private fun tag(entity: Int, block: Int): Int {
-        val key = entity.toLong() shl 32 or (block.toLong() and 0xffffffffL)
+    private fun tag(entity: Int, block: Int, item: Int = 0): Int {
+        val key = Ids(entity, block, item)
         return tags[key] ?: if (tags.size == TAGS - 1) 0 else (tags.size + 1).also {
             tags[key] = it
             table[it * 4] = entity
             table[it * 4 + 1] = block
+            table[it * 4 + 2] = item
         }
     }
 
@@ -109,6 +117,17 @@ internal object Features {
     }
 
     fun done() { submitting = 0 }
+
+    /** An item may be part of an entity or block entity. Restore its parent after all layers. */
+    inline fun item(item: Item?, submit: () -> Unit) {
+        val parent = submitting
+        val items = ids?.itemIds
+        if (items != null && item != null) {
+            val block = if (parent == 0) NONE else table[parent * 4 + 1]
+            submitting = tag(table[parent * 4], block, items[item] ?: -1)
+        }
+        try { submit() } finally { submitting = parent }
+    }
 
     @JvmStatic
     fun copied(pose: PoseStack.Pose) { (pose as Any as Tagged).livermoriumTag = submitting }

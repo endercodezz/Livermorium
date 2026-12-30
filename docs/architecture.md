@@ -76,7 +76,7 @@ The End flash is left out when a pack reads `endFlashPosition`, since such a pac
 
 The chain does not build this geometry. The game batches it as usual, then its own drawing code runs once against a recorder instead of a render pass. The recorder keeps each draw's pipeline state, texture, transforms and borrowed buffer slices for the current frame. The chain replays them with the pack's programs, and the game's later pass skips the draws a pack program took. A draw without a program stays with the game.
 
-The game can write many objects into one draw, so each vertex carries a tag in the unused byte of its normal. Sodium 0.9.4 writes model cuboids directly, so its vertex writer gets the same tag as the vanilla buffer builder. A table of 255 tags per frame maps it to `entityId` and `blockEntityId`. Objects beyond that limit get no id. No call to Rust is made per object.
+The game can write many objects into one draw, so each vertex carries a tag in the unused byte of its normal. Sodium 0.9.4 writes model cuboids directly, so its vertex writer gets the same tag as the vanilla buffer builder. A table of 255 tags per frame maps it to `entityId`, `blockEntityId` and `currentRenderedItemId`. Item render states retain the top-level item type until submission. The render thread resolves it against the active pack and restores the enclosing object tag after submitting all layers. Objects beyond that limit get no id. No call to Rust is made per object.
 
 The hand is collected before the world is drawn. Packs find it by its depth, so its projection squeezes depth toward the camera as OptiFine does. `depthtex2` holds the depth without the hand. A held map uses textured text quads in this pass. World labels stay with the game. If the recorder cannot handle a layer of the hand, the game draws the whole hand.
 
@@ -92,7 +92,7 @@ Entities and block entities in view reuse the recorded draws. Up to 256 entities
 
 The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
 
-Known gaps are line programs, geometry stages, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
+Known gaps are line programs, geometry stages, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them.
 
 ## Renderer contracts for subsequent work
 

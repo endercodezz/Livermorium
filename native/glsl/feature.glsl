@@ -1,5 +1,5 @@
 // Geometry the game batches on the CPU: entities, block entities, items, particles and weather.
-// Pack ids for each tag the client wrote next to the vertex normals: entity, then block entity.
+// Pack ids for each tag the client wrote next to the vertex normals: entity, block entity and item.
 layout(set=0, binding=1) uniform isamplerBuffer lvTags;
 // The game's own block, see include/dynamictransforms.glsl in 26.4 and 26.4.1.
 layout(std140, set=0, binding=2) uniform LvTransform { mat4 lvGameView; mat4 lvGameTexture; vec4 lvGameTint; };
