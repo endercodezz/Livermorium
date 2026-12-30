@@ -69,7 +69,7 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 - [x] M: Extend compute support beyond independent texels with storage buffers, shared memory, barriers and setup and shadowcomp stages. See [compute programs](docs/architecture.md#compute-programs).
 - [x] M: Support several custom images and integer volumes for Photon. See [custom images](docs/architecture.md#custom-images).
 - [ ] M: Run Rethinking Voxels. It first stops at its geometry shader for shadows.
-- [ ] S: Report `currentRenderedItemId`, so packs can give held and dropped items their own materials.
+- [x] S: Report `currentRenderedItemId`, so packs can give held and dropped items their own materials.
 
 ### Make it pleasant to use
 

@@ -36,7 +36,7 @@ Each switch is a JVM argument. All three default to off and stay off with Sodium
 
 While a world is open, saving or replacing the selected ZIP reloads it automatically once the file settles. If a broken ZIP disables the effect, save a corrected copy at the same path to try again.
 
-Packs can assign IDs to held items in `shaders/item.properties`. The uniforms `heldItemId` and `heldItemId2` report the main and off hand respectively. Both default to 0 without that file. With it, empty hands and unmapped items report -1.
+Packs can assign IDs to items in `shaders/item.properties`. The uniforms `heldItemId` and `heldItemId2` report the main and off hand respectively. Both default to 0 without that file. With it, empty hands and unmapped items report -1. For tagged item models, `currentRenderedItemId` reports the ID of the item being drawn, including dropped items. It returns -1 for an unmapped model and 0 without the file or outside an item draw.
 
 For third-person lighting, subtract `relativeEyePosition` (vec3) from the camera position to find the camera entity's interpolated eyes in world space. `velocity` (float) gives the distance the camera moved in blocks since the previous frame. It is zero when camera history resets.
 
