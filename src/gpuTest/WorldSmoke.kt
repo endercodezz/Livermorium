@@ -208,6 +208,13 @@ object WorldSmoke {
 
     private fun steps(): Sequence<() -> Boolean> = sequence {
         scene()
+        if (label.endsWith("-sodium") || label.endsWith("-base")) {
+            val sodium = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")
+            check(sodium == label.endsWith("-sodium")) { "Unexpected Sodium configuration: $label" }
+            if (part == "life") {
+                check(Walls.supported == !sodium && Optimizations.poses == !sodium && Optimizations.chunkBudget == !sodium)
+            }
+        }
         when (part) {
             "bench", "walls", "poses" -> bench()
             "batches" -> batches()
@@ -737,8 +744,6 @@ object WorldSmoke {
     }
 
     private suspend fun SequenceScope<() -> Boolean>.bench() {
-        val sodium = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")
-        check(sodium == label.endsWith("-sodium")) { "Unexpected Sodium configuration: $label" }
         select("Off")
         mc.options.enableVsync().set(false)
         mc.framerateLimitTracker.framerateLimit = 260
