@@ -4,6 +4,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import dev.livermorium.Compute;
 import dev.livermorium.RaySupport;
+import dev.livermorium.Volumes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -21,5 +22,11 @@ abstract class RayFeatureHooks {
     @Inject(method = "optionalFeatureSets", at = @At("RETURN"))
     private static void requestBoundedStorage(CallbackInfoReturnable<Set<FeatureSet>> result) {
         result.getReturnValue().add(Compute.robustness);
+    }
+
+    @Inject(method = "optionalFeatureSets", at = @At("RETURN"))
+    private static void requestPackImages(CallbackInfoReturnable<Set<FeatureSet>> result) {
+        result.getReturnValue().add(Volumes.features);
+        result.getReturnValue().add(Volumes.blending);
     }
 }

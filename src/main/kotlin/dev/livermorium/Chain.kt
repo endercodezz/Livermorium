@@ -133,6 +133,11 @@ private const val FEATURE_CONSTANTS = 12
 
 private val HELD = setOf(Use.HAND, Use.HAND_BLENDED, Use.HAND_EYES, Use.HAND_GLINT)
 
+// Values of MC_RENDER_STAGE_* in pipeline.rs. The shadow map draws solid and cut-out blocks together as solid ones.
+private const val STAGE_SOLID = 8
+private const val STAGE_CUTOUT = 10
+private const val STAGE_TRANSLUCENT = 17
+
 /** Values of MC_RENDER_STAGE_* in pipeline.rs. */
 private fun stage(use: Use) = when (use) {
     Use.ENTITY, Use.ENTITY_BLENDED, Use.EYES, Use.GLINT, Use.SPOT, Use.LIGHTNING -> 11
@@ -234,6 +239,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         latePasses.forEach { read(it, 1) }
     }
     private var draws = FrameDraws()
+    /** Raw 3D textures and the pack's own images, by the names programs bind. */
+    private val images = HashMap<String, PackImage>()
     private val custom = ArrayList<Pair<TexturePlan, Image>>()
     private val noise: Image
     var sodiumSections = 0
@@ -275,9 +282,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         for ((texture, bytes) in source.images) {
             if (texture.format.isNotEmpty()) {
                 val type = if (texture.format == "RGB16_FLOAT") GpuFormat.RGBA16_FLOAT else GpuFormat.valueOf(texture.format)
-                val target = own(Image(device, "lv-volume", type, texture.width, texture.height))
-                upload(target, bytes)
-                custom += texture to target
+                images[texture.resource] = own(PackImage(device, "lv-volume", type, texture.width, texture.height, texture.depth,
+                    storage = false, texture.clamp, texture.blur)).apply { upload(bytes) }
                 continue
             }
             NativeImage.read(bytes).use { image ->
@@ -286,7 +292,28 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 custom += texture to target
             }
         }
+        val mixed = (listOfNotNull(source.terrain, source.water, source.skyBasic, source.skyTextured) + source.features.values)
+            .firstOrNull { it.plan.blend.distinct().size > 1 }
+        require(mixed == null || Volumes.supports(device, Volumes.blending)) {
+            "${mixed?.plan?.name}: this GPU blends all targets alike" }
+        require(plan.images.isEmpty() || Volumes.supports(device, Volumes.features)) { "This GPU cannot write images from every shader stage" }
+        for (image in plan.images) images[image.name] = own(PackImage(device, "lv-" + image.name, GpuFormat.valueOf(image.format),
+            image.width, image.height, image.depth, storage = true, clamp = true, blur = true))
     }
+
+    private fun clearImages(all: Boolean) {
+        val cleared = plan.images.filter { all || it.clear }
+        if (cleared.isEmpty()) return
+        val commands = Volumes.commands(device)
+        MemoryStack.stackPush().use { stack ->
+            Compute.sync(commands, stack)
+            cleared.forEach { images.getValue(it.name).clear(commands, stack) }
+            Compute.sync(commands, stack)
+        }
+    }
+
+    private fun stores(plan: PassPlan) = plan.images.map {
+        CreateInfo.Uniform(Volumes.STORE + it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
 
     private fun upload(image: Image, bytes: ByteArray) {
         val data = MemoryUtil.memAlloc(bytes.size).put(bytes).flip()
@@ -389,6 +416,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 if (shape.format == null) GpuFormat.R8_SINT else GpuFormat.RGBA32_SINT),
             CreateInfo.Uniform("LvTransform", 0, BLOCK_BINDING, UniformType.UNIFORM_BUFFER, null))
         stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
+        uniforms += stores(stage.plan)
         // A part the format lacks reads the position, and lvParts tells the shader to ignore it.
         fun attribute(location: Int, name: String, format: GpuFormat) =
             CreateInfo.AttribBinding(0, location, shape.format?.getElement(name)?.offset() ?: 0, format)
@@ -468,6 +496,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             uniforms += CreateInfo.Uniform("lvBlocks", 0, BLOCK_BINDING, UniformType.TEXEL_BUFFER, GpuFormat.R32_SINT)
         }
         stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
+        uniforms += stores(stage.plan)
         // The final pass writes the game's own target, whose alpha is not the pack's to change.
         val mask = if (!terrain && sky == null && stage.plan.targets.isEmpty()) ColorTargetState.WRITE_COLOR else ColorTargetState.WRITE_ALL
         val layout = layout(stage)
@@ -503,12 +532,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun resize(w: Int, h: Int) {
         if (w == width && h == height) return
         releaseTargets()
-        // The renderer does not round a level up to one pixel, so stop at the shorter side.
-        val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
         depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
-            fun allocate() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index),
-                buffer.width.takeIf { it > 0 } ?: w, buffer.height.takeIf { it > 0 } ?: h,
+            val width = buffer.width(w)
+            val height = buffer.height(h)
+            // The renderer does not round a level up to one pixel, so stop at the shorter side.
+            val levels = 32 - Integer.numberOfLeadingZeros(minOf(width, height))
+            fun allocate() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index), width, height,
                 if (buffer.index in mipmapped) levels else 1)
             fun image() = if (buffer.index in writable) Compute.writable { allocate() } else allocate()
             val front = image()
@@ -615,11 +645,14 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     private fun bind(pass: RenderPass, stage: Stage, atlas: Pair<GpuTextureView, GpuSampler>? = null) {
         pass.setUniform("LvUniforms", uniforms.slice(0, uniformSize))
+        for (image in stage.plan.images) pass.setUniform(Volumes.STORE + image.name, images.getValue(image.name).view, nearest)
         for (sampler in stage.plan.samplers) {
             val name = sampler.name
+            val image = images[name]
             val texture = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }
             when {
-                texture != null -> pass.setUniform(name, texture.second.view, if (texture.first.format.isEmpty()) repeat else linear)
+                image != null -> pass.setUniform(name, image.view, image.sampler)
+                texture != null -> pass.setUniform(name, texture.second.view, repeat)
                 name.startsWith("colortex") -> {
                     val index = name.drop(8).toInt()
                     val buffer = buffers.getValue(index)
@@ -653,10 +686,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             val kernel = kernels[stage]
             if (kernel != null) {
                 kernel.run(width, height, uniforms, uniformSize, storageBuffers,
-                    { buffers.getValue(it).front.levels[0] }) { name ->
+                    { buffers.getValue(it).front.levels[0] }, { images.getValue(it).view }) { name ->
+                    val image = images[name]
                     val texture = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }
                     when {
-                        texture != null -> texture.second.view to (if (texture.first.format.isEmpty()) repeat else linear)
+                        image != null -> image.view to image.sampler
+                        texture != null -> texture.second.view to repeat
                         name.startsWith("colortex") -> buffers.getValue(name.drop(8).toInt()).front.view to linear
                         name.startsWith("depthtex") -> depths.getValue(when (name) {
                             "depthtex0" -> phase
@@ -675,13 +710,15 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             val targets = if (stage.plan.targets.isEmpty()) listOf(main.colorTextureView!!)
                 else stage.plan.targets.map { buffers.getValue(it).back.levels[0] }
             fullscreen(stage.plan.name, pipelines.getValue(stage), layout(stage), targets) { bind(it, stage) }
+            if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
             stage.plan.flips.forEach { buffers.getValue(it).flip() }
         }
     }
 
     // The Performance preset keeps a copy of distant opaque terrain only. Near sections,
     // moving objects and translucent casters still draw against it every frame.
-    private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.distance == 80f &&
+    // A program that also writes images has to see every section each time.
+    private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.pass.images.isEmpty() && plan.shadow.distance == 80f &&
         Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled)
         (shadowColors.values + shadowDepth!!).map { image ->
             image to own(Image(device, "lv-distant", image.texture.format, image.width, image.height))
@@ -747,10 +784,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             device.createCommandEncoder().copyTextureToTexture(shadowDepth!!.texture, solidShadow.texture, 0, 0, 0, 0, 0,
                 solidShadow.width, solidShadow.height)
             if (clear != null) pass(false) {
-                geometry(it, stage)
+                geometry(it, stage, STAGE_TRANSLUCENT)
                 clear.draw(it)
             }
         }
+        if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
     }
 
     /** A recorded draw with the pipeline state it needs. */
@@ -824,24 +862,26 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 stage.plan.targets.forEach { descriptor.withAttachment(buffers.getValue(it).front.levels[0]) }
                 descriptor.withAttachment(main.depthTextureView!!)
                 device.createCommandEncoder().createRenderPass(descriptor.build()).use { features(it, group) }
+                if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
             }
             first = end
         }
     }
 
-    private fun geometry(pass: RenderPass, stage: Stage) {
+    private fun geometry(pass: RenderPass, stage: Stage, layer: Int = STAGE_SOLID) {
         pass.setPipeline(pipelines.getValue(stage))
         bind(pass, stage)
         pass.setUniform("lvBlocks", blocks!!.slice())
-        place(pass, -1f)
+        place(pass, -1f, layer)
     }
 
-    /** Set the camera's block and the alpha a fragment must exceed. A negative limit keeps every fragment. */
-    private fun place(pass: RenderPass, limit: Float) {
+    /** Set the camera's block, the pack's render stage and the alpha a fragment must exceed. A negative limit keeps every fragment. */
+    private fun place(pass: RenderPass, limit: Float, layer: Int) {
         MemoryStack.stackPush().use { stack ->
             val constants = stack.calloc(32)
             state.block.forEachIndexed { i, v -> constants.putInt(i * 4, v) }
             state.offset.forEachIndexed { i, v -> constants.putFloat(16 + i * 4, v) }
+            constants.putInt(12, layer)
             constants.putFloat(28, limit)
             pass.pushConstants(constants)
         }
@@ -857,7 +897,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
             geometry(pass, stage)
             for ((i, layer) in layers.withIndex()) {
-                place(pass, if (layer == ChunkSectionLayer.CUTOUT) CUTOUT else -1f)
+                place(pass, if (layer == ChunkSectionLayer.CUTOUT) CUTOUT else -1f, when (layer) {
+                    ChunkSectionLayer.CUTOUT -> STAGE_CUTOUT
+                    ChunkSectionLayer.TRANSLUCENT -> STAGE_TRANSLUCENT
+                    else -> STAGE_SOLID
+                })
                 if (visible is ChunkSectionsToRender.DrawIndirect) Casters.visible(pass, visible, layer)
                 else sodium!![i]?.let {
                     it.draw(pass)
@@ -865,6 +909,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 }
             }
         }
+        if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
     }
 
     /** Replace the game's sky wherever nothing else was drawn. */
@@ -902,6 +947,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                         SkyFrame.draw(pass, draw)
                     }
                 }
+                if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
             }
         }
     }
@@ -975,7 +1021,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             device.createCommandEncoder().writeToBuffer(uniforms.slice(0, uniformSize), data)
         } finally { MemoryUtil.memFree(data) }
         if (jump && storageBuffers.isNotEmpty()) Compute.zero(device, storageBuffers.values)
-        timed("lv/clear") { clear(all = jump) }
+        timed("lv/clear") {
+            clear(all = jump)
+            clearImages(all = jump)
+        }
         phase = 0
         if (jump) distantAge = 0
         if (jump) run(setupPasses, main)

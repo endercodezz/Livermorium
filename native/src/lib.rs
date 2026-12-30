@@ -1,8 +1,8 @@
-mod compute;
 mod core;
 mod dispatch;
 mod glsl;
 mod ids;
+mod images;
 mod passes;
 mod pipeline;
 mod preprocess;
@@ -118,7 +118,7 @@ extern "system" fn Java_dev_livermorium_Native_validateCompute(
                 .collect(),
         };
         let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
-        spirv::compute(&bytes, bindings as u64, &kernel).map(|()| "valid".into())
+        spirv::compute(&bytes, bindings as u64, &kernel).map(|shared| format!("valid {shared}"))
     })
 }
 

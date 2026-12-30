@@ -1,5 +1,6 @@
 //! Rewrite legacy pack GLSL to the Vulkan dialect. Resource declarations are replaced by
 //! generated ones, so a pack can only name resources this module chose to expose.
+use crate::images::{self, Scope};
 use crate::preprocess::{identifier, tokenize};
 use crate::uniforms::Layout;
 use std::collections::{BTreeMap, HashMap};
@@ -84,6 +85,8 @@ pub struct Linked {
     pub fragment: String,
     /// Sampler resource names in binding order, starting at SAMPLER_BINDING.
     pub samplers: Vec<(String, u32)>,
+    /// Storage image resources and their bindings.
+    pub images: Vec<(String, u32)>,
     pub outputs: usize,
 }
 
@@ -125,6 +128,7 @@ void lvLoad() {
 );
 
 /// The block of terrain.glsl for the fragment stage. The last component of the offset is the alpha limit.
+/// The last component of the block is the render stage.
 const TERRAIN_DRAW: &str =
     "layout(push_constant) uniform LvDraw { ivec4 block; vec4 offset; } lvDraw;\n";
 
@@ -251,10 +255,10 @@ pub fn color_index(name: &str) -> Option<u8> {
 fn legacy(token: &str) -> Option<&'static str> {
     Some(match token {
         "texture2D" | "texture3D" => "texture",
-        "texture2DLod" | "texture2DLodEXT" => "textureLod",
+        "texture2DLod" | "texture2DLodEXT" | "texture3DLod" => "textureLod",
         "texture2DGrad" | "texture2DGradARB" => "textureGrad",
         "texture2DProj" => "textureProj",
-        "texelFetch2D" => "texelFetch",
+        "texelFetch2D" | "texelFetch3D" => "texelFetch",
         "shadow2D" | "shadow2DLod" => "lvShadow2D",
         "ftransform" => "lvTransform",
         "gl_Vertex" => "lvVertex",
@@ -287,13 +291,25 @@ struct Varying {
     kind: String,
     array: String,
     slots: usize,
+    /// Every float of a structure, as a path from the variable. Empty for plain types.
+    parts: Vec<String>,
+}
+
+struct StorageImage {
+    name: String,
+    kind: String,
+    memory: Vec<String>,
+    format: Option<String>,
 }
 
 #[derive(Default)]
 struct Stage {
     body: String,
     uniforms: Vec<(String, String)>,
-    samplers: Vec<(String, String)>,
+    /// Name, resource and type.
+    samplers: Vec<(String, String, String)>,
+    /// Name, type, memory qualifiers and format of images the pack writes.
+    images: Vec<StorageImage>,
     varyings: BTreeMap<String, Varying>,
     /// Name, type and explicit location.
     outputs: Vec<(String, String, Option<usize>)>,
@@ -367,11 +383,62 @@ fn declarators(tokens: &[String]) -> Result<Vec<(String, String, Option<String>)
     Ok(result)
 }
 
+/// Name and floats of a structure that only has float members. RenderPearl links no other kind of value
+/// than numbers and vectors, so these travel packed into vec4s.
+fn structure(tokens: &[String]) -> Option<(&str, Vec<String>)> {
+    let [word, name, open, members @ .., close, _] = tokens else {
+        return None;
+    };
+    if word != "struct" || open != "{" || close != "}" {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for member in members.split(|t| t == ";").filter(|m| !m.is_empty()) {
+        let (kind, names) = member.split_first()?;
+        let lanes = ["float", "vec2", "vec3", "vec4"]
+            .iter()
+            .position(|k| k == kind)?;
+        for name in names.split(|t| t == ",") {
+            let [name] = name else {
+                return None;
+            };
+            match lanes {
+                0 => parts.push(format!(".{name}")),
+                _ => parts.extend("xyzw"[..=lanes].chars().map(|c| format!(".{name}.{c}"))),
+            }
+        }
+    }
+    (!parts.is_empty() && parts.len() <= 4 * MAX_VARYINGS).then_some((name, parts))
+}
+
+/// Paths to every float of a plain float type.
+fn floats(kind: &str) -> Vec<String> {
+    let digits: Vec<usize> = kind
+        .chars()
+        .filter_map(|c| c.to_digit(10))
+        .map(|d| d as usize)
+        .collect();
+    match (
+        kind.trim_end_matches(|c: char| c.is_ascii_digit()),
+        &*digits,
+    ) {
+        ("float", []) => vec![String::new()],
+        ("vec", [n]) => (0..*n).map(|i| format!("[{i}]")).collect(),
+        _ if kind.starts_with("mat") => {
+            let (columns, rows) = (digits[0], digits[digits.len() - 1]);
+            (0..columns * rows)
+                .map(|i| format!("[{}][{}]", i / rows, i % rows))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn slots(kind: &str, array: &str) -> Result<usize> {
     let base = match kind {
-        "mat2" => 2,
-        "mat3" => 3,
-        "mat4" => 4,
+        "mat2" | "mat2x3" | "mat2x4" => 2,
+        "mat3" | "mat3x2" | "mat3x4" => 3,
+        "mat4" | "mat4x2" | "mat4x3" => 4,
         "float" | "int" | "uint" | "vec2" | "vec3" | "vec4" | "ivec2" | "ivec3" | "ivec4"
         | "uvec2" | "uvec3" | "uvec4" => 1,
         _ => return Err(format!("Unsupported varying type {kind}")),
@@ -388,7 +455,7 @@ fn slots(kind: &str, array: &str) -> Result<usize> {
     Ok(base * count)
 }
 
-fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
+fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Result<Stage> {
     let raw: Vec<String> = tokenize(source).into_iter().filter(|t| t != " ").collect();
     *budget = budget.checked_sub(raw.len()).ok_or("Shader too large")?;
     if raw.iter().any(|t| {
@@ -447,6 +514,7 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
         index += 1;
     }
     let mut unsupported: Vec<(String, String)> = Vec::new();
+    let mut structures: HashMap<&str, Vec<String>> = HashMap::new();
     for statement in statements(&tokens)? {
         let mut words = statement.tokens;
         if statement.function {
@@ -458,6 +526,8 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
             continue;
         }
         let mut location = None;
+        let mut format = None;
+        let mut memory: Vec<String> = Vec::new();
         let mut qualifiers = Vec::new();
         let mut storage = None;
         while let Some(word) = words.first() {
@@ -471,6 +541,7 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
                         .windows(3)
                         .find(|w| w[0] == "location")
                         .and_then(|w| w[2].parse().ok());
+                    format = words[..end].iter().find(|w| images::is_format(w)).cloned();
                     words = &words[end + 1..];
                     continue;
                 }
@@ -481,8 +552,10 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
                 "uniform" | "in" | "out" | "varying" | "attribute" => {
                     storage = Some(word.as_str());
                 }
-                "readonly" | "writeonly" | "coherent" | "restrict" | "volatile" | "lv_buffer"
-                | "lv_shared" => {
+                "readonly" | "writeonly" | "coherent" | "restrict" | "volatile" => {
+                    memory.push(word.clone());
+                }
+                "lv_buffer" | "lv_shared" => {
                     return Err("Storage resources are unsupported".into());
                 }
                 "precision" => {
@@ -494,6 +567,7 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
             words = &words[1..];
         }
         let Some(storage) = storage else {
+            structures.extend(structure(statement.tokens));
             emit(&mut stage.body, statement.tokens);
             continue;
         };
@@ -501,17 +575,36 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
             continue;
         }
         let kind = words[0].as_str();
+        if !memory.is_empty() && (storage != "uniform" || !kind.contains("image")) {
+            return Err("Storage resources are unsupported".into());
+        }
         if words.iter().any(|t| t == "{") && !words.iter().any(|t| t == "=") {
             return Err("Interface blocks are unsupported".into());
         }
         for (name, array, initializer) in declarators(&words[1..words.len() - 1])? {
             match storage {
-                "uniform" if kind == "sampler2D" => {
+                "uniform" if images::sampler_type(kind).is_some() => {
                     if !array.is_empty() {
                         unsupported.push((name, "sampler array".into()));
                         continue;
                     }
-                    stage.samplers.push((name.clone(), resource(&name)));
+                    let found = match scope.sampler(&name, kind) {
+                        Ok(None) if kind == "sampler2D" => Ok(Some(resource(&name))),
+                        other => other,
+                    };
+                    match found {
+                        Ok(Some(source)) => stage.samplers.push((name, source, kind.into())),
+                        Ok(None) => unsupported.push((name, kind.into())),
+                        Err(reason) => unsupported.push((name, format!("({reason})"))),
+                    }
+                }
+                "uniform" if images::image_type(kind).is_some() && array.is_empty() => {
+                    stage.images.push(StorageImage {
+                        name,
+                        kind: kind.into(),
+                        memory: memory.clone(),
+                        format: format.clone(),
+                    });
                 }
                 "uniform" if kind.contains("sampler") || kind.contains("image") => {
                     unsupported.push((name, kind.into()));
@@ -552,7 +645,17 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
                 }
                 "out" if !vertex => stage.outputs.push((name, kind.into(), location)),
                 "varying" | "in" | "out" => {
-                    let count = slots(kind, &array)?;
+                    let parts = match structures.get(kind) {
+                        Some(parts) if array.is_empty() => parts.clone(),
+                        _ => Vec::new(),
+                    };
+                    let count = if parts.is_empty() {
+                        slots(kind, &array)?
+                    } else {
+                        // The variable itself is a global, filled from or copied to the packed values.
+                        stage.body.push_str(&format!("{kind} {name};\n"));
+                        parts.len().div_ceil(4)
+                    };
                     stage.varyings.insert(
                         name,
                         Varying {
@@ -560,6 +663,7 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
                             kind: kind.into(),
                             array,
                             slots: count,
+                            parts,
                         },
                     );
                 }
@@ -576,20 +680,17 @@ fn parse(source: &str, vertex: bool, budget: &mut usize) -> Result<Stage> {
         *mentions.entry(token).or_default() += 1;
     }
     let mut declared: HashMap<String, usize> = HashMap::new();
-    for name in (stage
-        .samplers
-        .iter()
-        .chain(&stage.uniforms)
-        .chain(&unsupported))
-    .map(|(n, _)| n)
-    {
+    let names = stage.uniforms.iter().chain(&unsupported).map(|(n, _)| n);
+    let names = names.chain(stage.samplers.iter().map(|(n, ..)| n));
+    for name in names.chain(stage.images.iter().map(|i| &i.name)) {
         *declared.entry(name.clone()).or_default() += 1;
     }
     let used = |name: &String| mentions.get(name.as_str()) > declared.get(name);
     if let Some((name, kind)) = unsupported.iter().find(|(n, _)| used(n)) {
         return Err(format!("Unsupported resource {kind} {name}"));
     }
-    stage.samplers.retain(|(n, _)| used(n));
+    stage.samplers.retain(|(n, ..)| used(n));
+    stage.images.retain(|i| used(&i.name));
     stage.uniforms.retain(|(n, _)| used(n));
     if tokens.iter().any(|t| t == "lvFog") {
         for (name, kind) in [
@@ -654,16 +755,23 @@ pub fn link(
     kind: Kind,
     geometry: Geometry,
     layout: &mut Layout,
+    scope: &Scope,
 ) -> Result<Linked> {
     let mut budget = MAX_TOKENS;
-    let mut vs = parse(vertex, true, &mut budget).map_err(|e| format!("vertex: {e}"))?;
-    let mut fs = parse(fragment, false, &mut budget).map_err(|e| format!("fragment: {e}"))?;
-    let draw = if kind == Kind::Sky || kind.feature() {
+    let mut vs = parse(vertex, true, &mut budget, scope).map_err(|e| format!("vertex: {e}"))?;
+    let mut fs =
+        parse(fragment, false, &mut budget, scope).map_err(|e| format!("fragment: {e}"))?;
+    let sections = matches!(kind, Kind::Terrain | Kind::Water | Kind::Shadow);
+    let staged = |stage: &Stage| stage.uniforms.iter().any(|(name, _)| name == "renderStage");
+    let reads_stage = sections && staged(&fs);
+    let draw = if kind != Kind::Fullscreen {
         for stage in [&mut vs, &mut fs] {
             stage.uniforms.retain(|(name, _)| name != "renderStage");
         }
         if kind == Kind::Sky {
             SKY_DRAW
+        } else if sections {
+            "#define renderStage lvDraw.block.w\n"
         } else {
             FEATURE_DRAW
         }
@@ -673,6 +781,7 @@ pub fn link(
     let (vertex_ids, fragment_ids) = identities(kind, &mut vs, &mut fs);
 
     let mut samplers: Vec<(String, u32)> = Vec::new();
+    let mut images: Vec<(String, u32)> = Vec::new();
     let mut declare = |stage: &Stage, own: &[(&str, &str)]| -> Result<String> {
         let mut text = String::new();
         // Members keep their pack names in global scope, so parameters and locals may shadow them.
@@ -694,7 +803,7 @@ pub fn link(
             text.push_str("};\n");
         }
         let mut names = Vec::new();
-        for (name, source) in &stage.samplers {
+        for (name, source, ty) in &stage.samplers {
             if names.contains(name) {
                 continue;
             }
@@ -714,16 +823,36 @@ pub fn link(
             let first = stage
                 .samplers
                 .iter()
-                .find(|(_, s)| s == source)
-                .map(|(n, _)| n)
+                .find(|(_, s, _)| s == source)
+                .map(|(n, ..)| n)
                 .unwrap();
             if first == name {
                 text.push_str(&format!(
-                    "layout(set=0, binding={binding}) uniform sampler2D {name};\n"
+                    "layout(set=0, binding={binding}) uniform {ty} {name};\n"
                 ));
             } else {
                 aliases.push_str(&format!("#define {name} {first}\n"));
             }
+        }
+        for (index, image) in stage.images.iter().enumerate() {
+            if stage.images[..index].iter().any(|i| i.name == image.name) {
+                continue;
+            }
+            let next = images::BINDING + images.len() as u32;
+            let memory: Vec<_> = image.memory.iter().map(String::as_str).collect();
+            let declare = |binding| {
+                let format = image.format.as_deref();
+                scope.image(&image.name, &image.kind, &memory, format, binding)
+            };
+            let (source, mut code) = declare(next)?;
+            if let Some((_, binding)) = images.iter().find(|(s, _)| *s == source) {
+                code = declare(*binding)?.1;
+            } else if images.len() == images::MAX_BOUND {
+                return Err("Too many storage images".into());
+            } else {
+                images.push((source, next));
+            }
+            text.push_str(&code);
         }
         Ok(text + &aliases)
     };
@@ -753,27 +882,68 @@ pub fn link(
     };
     let vertex_resources = declare(&vs, own)?;
     if kind == Kind::Water {
-        fs.samplers.push(("lvWaterMask".into(), "watermask".into()));
+        fs.samplers
+            .push(("lvWaterMask".into(), "watermask".into(), "sampler2D".into()));
     }
     let fragment_resources = declare(&fs, if world { DEPTH_TERMS } else { &[] })?;
 
     // The fragment stage decides interpolation. Unread vertex outputs become globals.
     let (mut outs, mut ins) = (String::new(), String::new());
+    // Values without interpolation can share slots when a program would otherwise need too many.
+    let flat = |a: &Varying, b: &Varying| [a, b].iter().any(|v| v.qualifiers.contains("flat"));
+    let linked = vs
+        .varyings
+        .iter()
+        .filter(|(n, _)| fs.varyings.contains_key(*n));
+    let tight = linked.map(|(_, v)| v.slots).sum::<usize>() > MAX_VARYINGS;
+    let mut packed = 0usize;
+    let (mut pack, mut unpack) = (String::new(), String::new());
     let mut location = 0;
     for (name, varying) in &vs.varyings {
         let Varying {
-            kind, array, slots, ..
+            kind,
+            array,
+            slots,
+            parts,
+            ..
         } = varying;
         let Some(read) = fs.varyings.get(name) else {
-            outs.push_str(&format!("{kind} {name} {array};\n"));
+            if parts.is_empty() {
+                outs.push_str(&format!("{kind} {name} {array};\n"));
+            }
             continue;
         };
-        if read.kind != *kind || read.array != *array {
+        if read.kind != *kind || read.array != *array || read.parts != *parts {
             return Err(format!("Mismatched varying {name}"));
         }
         let mut qualifiers = read.qualifiers.clone();
         if qualifiers.is_empty() {
             qualifiers = varying.qualifiers.clone();
+        }
+        if flat(varying, read) && (tight || !parts.is_empty()) {
+            let own = floats(kind);
+            if parts.is_empty() && !own.is_empty() && array.is_empty() {
+                for text in [&mut outs, &mut ins] {
+                    text.push_str(&format!("{kind} {name};\n"));
+                }
+            }
+            let parts = if parts.is_empty() && array.is_empty() {
+                &own
+            } else {
+                parts
+            };
+            for part in parts {
+                let lane = format!("lvPack[{}][{}]", packed / 4, packed % 4);
+                pack.push_str(&format!("{lane} = {name}{part}; "));
+                unpack.push_str(&format!("{name}{part} = {lane}; "));
+                packed += 1;
+            }
+            if !parts.is_empty() {
+                continue;
+            }
+        }
+        if !parts.is_empty() {
+            return Err(format!("Varying {name} is a structure without flat"));
         }
         if !kind.contains("vec") && !kind.contains("mat") && kind != "float"
             || kind.starts_with(['i', 'u'])
@@ -786,6 +956,18 @@ pub fn link(
         ins.push_str(&format!(
             "layout(location={location}) {qualifiers} in {kind} {name} {array};\n"
         ));
+        location += slots;
+    }
+    if packed > 0 {
+        let slots = packed.div_ceil(4);
+        for index in packed..slots * 4 {
+            pack.push_str(&format!("lvPack[{}][{}] = 0.0; ", index / 4, index % 4));
+        }
+        for (stage, text) in [("out", &mut outs), ("in", &mut ins)] {
+            text.push_str(&format!(
+                "layout(location={location}) flat {stage} vec4 lvPack[{slots}];\n"
+            ));
+        }
         location += slots;
     }
     // The game supplies visibility per section. Match its fully visible near field.
@@ -930,6 +1112,7 @@ void main() {{
     {tagged}{visibility}
     {assign}
     lvMain();
+    {pack}
     gl_Position.z = {clip};
 }}
 ",
@@ -946,6 +1129,7 @@ void main() {{
         }
         _ => ("", String::new()),
     };
+    let limits = if reads_stage { TERRAIN_DRAW } else { limits };
     // Dither coverage instead of blending arbitrary pack outputs (normals, ids, depth).
     // Keep the pattern stable across frames and identical for water and opaque geometry.
     let fade = if fades {
@@ -968,7 +1152,7 @@ void main() {{
     };
     let fragment = format!(
         "#version 450\n{draw}{limits}{fragment_resources}{ins}{results}{LIBRARY}{position}{fragment_ids}{}
-void main() {{ {mask} lvMain(); {test} {fade} }}
+void main() {{ {mask} {unpack} lvMain(); {test} {fade} }}
 ",
         fs.body
     );
@@ -976,6 +1160,7 @@ void main() {{ {mask} lvMain(); {test} {fade} }}
         vertex,
         fragment,
         samplers,
+        images,
         outputs,
     })
 }
@@ -994,6 +1179,7 @@ mod tests {
             Kind::Fullscreen,
             Geometry::default(),
             &mut layout,
+            &Scope::default(),
         )
         .unwrap();
         assert_eq!(linked.outputs, 2);
@@ -1014,7 +1200,15 @@ mod tests {
         let vertex = "attribute vec4 mc_Entity; varying vec2 lm; flat out int id; void main(){ gl_Position = ftransform(); lm = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy; id = int(mc_Entity.x); }";
         let fragment = "varying vec2 lm; flat in int id; uniform sampler2D lightmap; void main(){ gl_FragData[0] = texture2D(lightmap, lm) * gl_FragCoord.z * float(id); }";
         let build = |kind, geometry| {
-            link(vertex, fragment, kind, geometry, &mut Layout::default()).unwrap()
+            link(
+                vertex,
+                fragment,
+                kind,
+                geometry,
+                &mut Layout::default(),
+                &Scope::default(),
+            )
+            .unwrap()
         };
         let terrain = build(Kind::Terrain, Geometry::default());
         assert!(
@@ -1075,7 +1269,15 @@ mod tests {
         let fragment = "uniform int blockEntityId; uniform vec4 entityColor; uniform sampler2D tex; varying vec4 c; void main(){ vec4 a = texture2D(tex, c.xy); a.rgb = mix(a.rgb, entityColor.rgb, entityColor.a); gl_FragData[0] = blockEntityId == 7 ? c : a * gl_FragCoord.z; }";
         let build = |kind| {
             let mut layout = Layout::default();
-            let linked = link(vertex, fragment, kind, Geometry::default(), &mut layout).unwrap();
+            let linked = link(
+                vertex,
+                fragment,
+                kind,
+                Geometry::default(),
+                &mut layout,
+                &Scope::default(),
+            )
+            .unwrap();
             assert_eq!(layout.missing().count(), 0);
             linked
         };
@@ -1115,7 +1317,15 @@ mod tests {
             alpha_test: Some(-1.0),
             ..Geometry::default()
         };
-        let sky = link(vertex, fragment, Kind::Sky, shape, &mut layout).unwrap();
+        let sky = link(
+            vertex,
+            fragment,
+            Kind::Sky,
+            shape,
+            &mut layout,
+            &Scope::default(),
+        )
+        .unwrap();
         for stage in [&sky.vertex, &sky.fragment] {
             assert!(stage.contains("uniform LvSky"));
             assert!(!stage.contains("int renderStage;"));
@@ -1125,6 +1335,63 @@ mod tests {
         assert!(!sky.fragment.contains("discard"));
         assert_eq!(sky.samplers, [("atlas".into(), 3)]);
         assert_eq!(layout.missing().count(), 0);
+    }
+
+    #[test]
+    fn packs_structures_and_flat_values_that_need_fewer_slots() {
+        let values: String = (0..20).map(|i| format!("flat FLOW float a{i};")).collect();
+        let outputs = format!(
+            "struct Fog {{ vec3 color; float far; vec3 light; }}; flat FLOW Fog fog; {values} varying vec4 c;"
+        );
+        let vertex = format!(
+            "{outputs} void main(){{ gl_Position = ftransform(); fog.color = gl_Color.rgb; fog.far = 1.0; fog.light = vec3(1.0); a3 = 2.0; c = gl_Color; }}"
+        );
+        let fragment = format!(
+            "{outputs} void main(){{ gl_FragColor = vec4(fog.color * fog.far + fog.light, a3) * c; }}"
+        );
+        let linked = link(
+            &vertex.replace("FLOW", "out"),
+            &fragment.replace("FLOW", "in"),
+            Kind::Fullscreen,
+            Geometry::default(),
+            &mut Layout::default(),
+            &Scope::default(),
+        )
+        .unwrap();
+        // Seven components and twenty values fill seven slots.
+        assert!(
+            linked.vertex.contains("flat out vec4 lvPack[7];"),
+            "{}",
+            linked.vertex
+        );
+        assert!(linked.fragment.contains("flat in vec4 lvPack[7];"));
+        assert!(linked.fragment.contains("Fog fog;"));
+    }
+
+    #[test]
+    fn terrain_stages_write_declared_images() {
+        let declared = [(
+            "image.voxels".to_owned(),
+            "voxel_sampler red_integer r8ui unsigned_byte true false 8 8 8".to_owned(),
+        )];
+        let images = crate::images::Images::parse(&declared, &Default::default()).unwrap();
+        let vertex = "uniform int renderStage; writeonly uniform uimage3D voxels; void main(){ gl_Position = ftransform(); if (renderStage == 8) imageStore(voxels, ivec3(1), uvec4(2u)); }";
+        let build = |scope: &Scope| {
+            link(
+                vertex,
+                "void main(){ gl_FragColor = vec4(1.0); }",
+                Kind::Shadow,
+                Geometry::default(),
+                &mut Layout::default(),
+                scope,
+            )
+        };
+        let shadow = build(&images.scope("shadow")).unwrap();
+        assert_eq!(shadow.images, [("image.voxels".into(), 40)]);
+        assert!(shadow.vertex.contains("#define renderStage lvDraw.block.w"));
+        assert!(shadow.vertex.contains("binding=40"));
+        assert!(!shadow.fragment.contains("voxels"));
+        assert!(build(&Scope::default()).is_err());
     }
 
     #[test]
@@ -1141,6 +1408,7 @@ mod tests {
                 Kind::Terrain,
                 Geometry::default(),
                 &mut Layout::default(),
+                &Scope::default(),
             )
         };
         let spare = build(MAX_VARYINGS - 1).unwrap();
@@ -1169,7 +1437,8 @@ mod tests {
                     source,
                     Kind::Fullscreen,
                     Geometry::default(),
-                    &mut Layout::default()
+                    &mut Layout::default(),
+                    &Scope::default()
                 )
                 .is_err(),
                 "{source}"

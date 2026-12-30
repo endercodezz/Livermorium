@@ -65,9 +65,11 @@ Speeding up the game itself has its own stage, [0.4.0](#040--faster-game).
 ### Run more packs
 
 - [x] S ★: Test Solas, Bliss and Rethinking Voxels and record what each one is missing.
-- [x] Run independent screen and volume kernels and sample writable and raw 3D textures. See [supported operations](docs/architecture.md#image-kernels).
+- [x] Run independent screen and volume kernels and sample writable and raw 3D textures. See [supported operations](docs/architecture.md#custom-images).
 - [x] M: Extend compute support beyond independent texels with storage buffers, shared memory, barriers and setup and shadowcomp stages. See [compute programs](docs/architecture.md#compute-programs).
-- [ ] M: Support several custom images and integer volumes for Photon and Rethinking Voxels.
+- [x] M: Support several custom images and integer volumes for Photon. See [custom images](docs/architecture.md#custom-images).
+- [ ] M: Run Rethinking Voxels. It first stops at its geometry shader for shadows.
+- [ ] S: Report `currentRenderedItemId`, so packs can give held and dropped items their own materials.
 
 ### Make it pleasant to use
 

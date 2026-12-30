@@ -134,7 +134,7 @@ class Smoke {
                 }
                 return runCatching {
                     prepare("zip:$file\u001fminecraft:overworld").use {
-                        check(it.names == listOf("composite.csh", "final"))
+                        check(it.names == listOf("composite.csh", "final") && it.passes.first().shared == shared * 16)
                         val dispatch = checkNotNull(it.plan.passes.first().dispatch)
                         check(dispatch.local.toList() == listOf(8, 8, 1) && dispatch.scale.toList() == listOf(0.5f, 0.5f))
                         check(dispatch.buffers.single().let { b -> b.slot == 3 && b.bytes == bytes })
@@ -145,7 +145,7 @@ class Smoke {
         // mat3 takes 48 bytes, two padded colors 32 and one element of the tail 4.
         run(84, 64).getOrThrow()
         check("needs 84 bytes" in run(80, 64).exceptionOrNull()?.message.orEmpty())
-        check("Shared memory" in run(84, 1025).exceptionOrNull()?.message.orEmpty())
+        check("Shared memory" in run(84, 4097).exceptionOrNull()?.message.orEmpty())
     }
 
     /** Packs are not redistributed, so this part only runs where a developer placed them. */

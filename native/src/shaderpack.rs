@@ -113,7 +113,7 @@ fn read_pack(reader: impl Read + Seek) -> Result<Sources> {
         }
         if !matches!(
             relative.rsplit('.').next(),
-            Some("vsh" | "fsh" | "gsh" | "csh" | "glsl" | "properties")
+            Some("vsh" | "fsh" | "gsh" | "csh" | "glsl" | "properties" | "mcmeta")
         ) {
             continue;
         }

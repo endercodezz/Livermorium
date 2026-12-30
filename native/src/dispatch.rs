@@ -2,6 +2,7 @@
 //! never taken from a pack's descriptor set or binding decorations.
 use crate::{
     glsl,
+    images::{self, Scope},
     pipeline::Pass,
     preprocess::{identifier, tokenize},
     uniforms::Layout,
@@ -69,11 +70,60 @@ fn vector<T: std::str::FromStr + Copy, const N: usize>(text: &str, kind: &str) -
         .map_err(|_| "Wrong dispatch dimension".into())
 }
 
+struct Declared<'a> {
+    name: &'a str,
+    kind: &'a str,
+    memory: Vec<&'a str>,
+    format: Option<&'a str>,
+}
+
+/// A storage image at the start of these tokens and how many tokens declare it.
+fn image(tokens: &[String]) -> Option<(Declared<'_>, usize)> {
+    let mut at = 0;
+    let mut format = None;
+    if tokens[0] == "layout" {
+        let [_, open, word, close, ..] = tokens else {
+            return None;
+        };
+        if open != "(" || close != ")" || !images::is_format(word) {
+            return None;
+        }
+        format = Some(word.as_str());
+        at = 4;
+    }
+    let mut memory = Vec::new();
+    let mut uniform = false;
+    loop {
+        match tokens.get(at)?.as_str() {
+            "uniform" => uniform = true,
+            word @ ("readonly" | "writeonly" | "coherent" | "restrict" | "volatile") => {
+                memory.push(word);
+            }
+            _ => break,
+        }
+        at += 1;
+    }
+    let [kind, name, end, ..] = &tokens[at..] else {
+        return None;
+    };
+    let known = images::image_type(kind).is_some() && identifier(name) && end == ";";
+    (uniform && known).then_some((
+        Declared {
+            name,
+            kind,
+            memory,
+            format,
+        },
+        at + 3,
+    ))
+}
+
 pub fn compile(
     name: &str,
     code: &str,
     layout: &mut Layout,
     props: &[(String, String)],
+    scope: &Scope,
 ) -> Result<Pass> {
     if code.len() > 2 << 20 {
         return Err("Compute source too large".into());
@@ -96,7 +146,8 @@ pub fn compile(
     }
     let mut body = String::new();
     let mut uniforms = BTreeMap::new();
-    let mut samplers = Vec::new();
+    let mut samplers: Vec<(String, u32)> = Vec::new();
+    let mut images: Vec<(String, u32)> = Vec::new();
     let mut dispatch = Dispatch::default();
     let mut i = 0;
     let mut depth = 0usize;
@@ -105,6 +156,29 @@ pub fn compile(
     while i < tokens.len() {
         let t = &tokens[i..];
         let word = t[0].as_str();
+        if depth == 0
+            && let Some((declared, used)) = image(t)
+            && declared.name.strip_prefix("colorimg").is_none()
+        {
+            let binding = images::BINDING + images.len() as u32;
+            if images.len() == images::MAX_BOUND {
+                return Err("Too many storage images".into());
+            }
+            let (resource, code) = scope.image(
+                declared.name,
+                declared.kind,
+                &declared.memory,
+                declared.format,
+                binding,
+            )?;
+            if images.iter().any(|(name, _)| *name == resource) {
+                return Err(format!("Duplicate image {}", declared.name));
+            }
+            images.push((resource, binding));
+            body.push_str(&code);
+            i += used;
+            continue;
+        }
         if depth == 0 && word == "layout" {
             let end = t
                 .iter()
@@ -284,15 +358,19 @@ pub fn compile(
                 if !identifier(id) {
                     return Err("Invalid uniform name".into());
                 }
-                if ty == "sampler2D" {
-                    let resource = glsl::resource(id);
+                if images::sampler_type(ty).is_some() {
+                    let resource = match scope.sampler(id, ty)? {
+                        Some(resource) => resource,
+                        None if ty == "sampler2D" => glsl::resource(id),
+                        None => return Err(format!("Unsupported compute sampler {ty} {id}")),
+                    };
                     if resource == "missing" || samplers.len() >= 16 {
                         return Err(format!("Unsupported compute sampler {id}"));
                     }
                     let binding = 1 + samplers.len() as u32;
                     samplers.push((resource, binding));
                     body.push_str(&format!(
-                        "layout(set=0,binding={binding}) uniform sampler2D {id};\n"
+                        "layout(set=0,binding={binding}) uniform {ty} {id};\n"
                     ));
                 } else {
                     let offset = layout.declare(id, ty)?;
@@ -311,14 +389,18 @@ pub fn compile(
         if word == "}" {
             depth = depth.checked_sub(1).ok_or("Unbalanced compute braces")?
         }
-        body.push_str(if word == "texture2D" { "texture" } else { word });
+        body.push_str(match word {
+            "texture2D" | "texture3D" => "texture",
+            "texelFetch2D" | "texelFetch3D" => "texelFetch",
+            _ => word,
+        });
         body.push(' ');
         i += 1;
     }
     if !domain
         || dispatch.local[0] == 0
         || depth != 0
-        || dispatch.images.is_empty() && dispatch.buffers.is_empty()
+        || dispatch.images.is_empty() && images.is_empty() && dispatch.buffers.is_empty()
     {
         return Err("Incomplete compute program".into());
     }
@@ -342,6 +424,7 @@ pub fn compile(
         vertex: String::new(),
         fragment: source,
         samplers,
+        images,
         targets,
         mipmaps: vec![],
         flips: vec![],
@@ -366,7 +449,13 @@ mod tests {
     fn run(code: &str) -> Result<Pass> {
         let mut layout = Layout::with_custom(std::iter::empty(), &mut Vec::new());
         let props = [("bufferObject.2".to_owned(), "64".to_owned())];
-        compile("composite.csh", code, &mut layout, &props)
+        compile(
+            "composite.csh",
+            code,
+            &mut layout,
+            &props,
+            &Scope::default(),
+        )
     }
 
     #[test]

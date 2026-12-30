@@ -28,6 +28,8 @@ import kotlin.math.abs
  * "fade" measures coverage on a newly loaded wall,
  * "sky" checks coverage and direction of pack skies,
  * "items" checks both hands and edits the selected ZIP in place,
+ * "kernels" checks 3D and integer images, raw volumes and buffer sizes,
+ * "lights" runs Photon with and without colored lights across dimensions, resize and reload,
  * "compute" checks shared memory, storage buffers, atomics and setup across resize and reload,
  * "uniforms" checks camera motion and a flash in the End,
  * "features" checks entities, block entities, the hand and their shadows,
@@ -224,6 +226,7 @@ object WorldSmoke {
             "life" -> life()
             "compute" -> compute()
             "kernels" -> kernels()
+            "lights" -> lights()
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
@@ -535,8 +538,39 @@ object WorldSmoke {
                     zip.putNextEntry(ZipEntry("shaders/$name"))
                     zip.write(text.toByteArray())
                 }
-                file("shaders.properties", "image.field = density rgba rgba8 unsigned_byte true false 8 8 8\n" +
-                    "texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE")
+                file("shaders.properties", """
+                    image.field = density rgba rgba8 unsigned_byte true false 8 8 8
+                    image.ids = id_sampler red_integer r8ui unsigned_byte true false 4 5 6
+                    image.table = table_sampler rgba rgba16f half_float false false 3 2
+                    texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE
+                    texture.composite.colortex6.1 = edge.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE
+                    size.buffer.colortex2 = 0.5 0.25
+                    size.buffer.colortex3 = 40 30
+                """.trimIndent())
+                file("edge.dat.mcmeta", """{ "texture": { "blur": false, "clamp": true } }""")
+                zip.putNextEntry(ZipEntry("shaders/edge.dat"))
+                zip.write(byteArrayOf(0, 0, 0, 0, -128, -128, -128, -128))
+                // Written once and kept. The other images are cleared every frame.
+                file("setup.csh", """
+                    layout(local_size_x=3) in;
+                    const ivec3 workGroups = ivec3(1);
+                    writeonly uniform image2D table;
+                    void main() { imageStore(table, ivec2(gl_LocalInvocationID.x, 1), vec4(gl_LocalInvocationID.x * 100.0)); }
+                """)
+                // An integer image written by a vertex shader, through a function parameter.
+                file("deferred1.vsh", """
+                    writeonly uniform uimage3D ids;
+                    void put(writeonly uimage3D target, uint id) { imageStore(target, ivec3(3, 4, 5), uvec4(id)); }
+                    void main() { gl_Position = ftransform(); put(ids, 200u); }
+                """)
+                file("deferred1.fsh", """
+                    /* RENDERTARGETS: 2 */
+                    void main() { gl_FragData[0] = vec4(gl_FragCoord.xy, 0.0, 1.0); }
+                """)
+                file("deferred2.fsh", """
+                    /* RENDERTARGETS: 3 */
+                    void main() { gl_FragData[0] = vec4(1.0); }
+                """)
                 zip.putNextEntry(ZipEntry("shaders/ramp.dat"))
                 zip.write(byteArrayOf(0, 0, 0, 0, -128, -128, -128, -128))
                 file("deferred.csh", """
@@ -554,9 +588,26 @@ object WorldSmoke {
                     layout(rgba8) uniform writeonly image2D colorimg0;
                     uniform sampler3D density;
                     uniform sampler3D colortex5;
+                    uniform sampler3D colortex6;
+                    uniform usampler3D id_sampler;
+                    uniform sampler2D table_sampler;
+                    uniform sampler2D colortex2, colortex3;
+                    uniform float viewWidth, viewHeight;
                     void main() {
                         vec4 v = texture(density,vec3(1.0,0.0,0.5));
                         v.g = texture(colortex5,vec3(0.5)).r;
+                        // One failed check turns one bit of the blue channel on.
+                        int bad = 0;
+                        if (texelFetch(id_sampler, ivec3(3,4,5), 0).r != 200u) bad |= 1;
+                        if (texelFetch(id_sampler, ivec3(3,4,4), 0).r != 0u) bad |= 2;
+                        if (texelFetch(table_sampler, ivec2(2,1), 0).r != 200.0) bad |= 4;
+                        // Without a filtering file a volume repeats on every axis.
+                        if (texture(colortex5, vec3(0.5,0.5,1.25)).r > 0.01) bad |= 8;
+                        if (texture(colortex6, vec3(0.5,0.5,1.25)).r < 0.49) bad |= 16;
+                        if (texture(colortex6, vec3(0.5,0.5,0.45)).r > 0.01) bad |= 32;
+                        ivec2 part = ivec2(viewWidth * 0.5, viewHeight * 0.25);
+                        if (textureSize(colortex2, 0) != part || textureSize(colortex3, 0) != ivec2(40, 30)) bad |= 64;
+                        if (bad != 0) v = vec4(0.0, 0.0, float(bad) / 255.0, 1.0);
                         imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),v);
                     }
                 """)
@@ -800,6 +851,60 @@ object WorldSmoke {
             mc.options.cameraType = CameraType.FIRST_PERSON
             Files.deleteIfExists(pack)
         }
+    }
+
+    /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */
+    private suspend fun SequenceScope<() -> Boolean>.lights() {
+        val pack = Path.of("../packs/photon-shader.zip")
+        check(Files.exists(pack)) { "Place photon-shader.zip in .tmp/packs" }
+        val source = "zip:" + pack.toAbsolutePath().normalize()
+        if (!Client.timing) Client.toggle()
+        packScene()
+        suspend fun SequenceScope<() -> Boolean>.healthy(event: String) {
+            yield { WorldEffects.status.let { !it.startsWith("Waiting") && !it.startsWith("Preparing") } }
+            yield(after(2500))
+            println("WORLD $event ${WorldEffects.status} ${mc.window.width}x${mc.window.height} casters=${WorldEffects.casters} " +
+                "gpu=${WorldEffects.gpuMs}ms notes=${WorldEffects.notes}")
+            check(WorldEffects.status.startsWith("Active")) { "$event: ${WorldEffects.status}" }
+        }
+        WorldEffects.choose(source)
+        healthy("day")
+        shootScene("day")
+        command("time set 18000")
+        // Red and blue lights on a neutral floor.
+        command("fill -20 199 -20 20 199 20 white_concrete")
+        command("setblock -4 200 6 redstone_torch")
+        command("setblock 4 200 6 soul_lantern")
+        yield(after(1500))
+        val tint = listOf("false", "true").map { colored ->
+            Preferences.save("COLORED_LIGHTS", colored)
+            WorldEffects.choose(source)
+            healthy("colored lights $colored")
+            shootScene("night-$colored")
+            // Packs replace the frame with a message when they miss a feature. The sky above stays dark otherwise.
+            val sky = shots.getValue("night-$colored")[shotWidth / 2 + shotWidth * 20].let { it and 255 }
+            check(sky < 160) { "The night sky is $sky bright" }
+            // How much redder the floor is beside the red torch than beside the blue lantern.
+            fun red(x: Double) = shots.getValue("night-$colored")[index(x, 200.0, 5.0)].let {
+                (it shr 16 and 255).toDouble() / maxOf(1, it and 255) }
+            (red(-3.5) / red(4.5)).also { println("WORLD tint $colored $it") }
+        }
+        for ((w, h) in listOf(1100 to 620, 854 to 480)) {
+            SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
+            yield(after(600))
+            healthy("resize")
+        }
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null }
+        healthy("reload")
+        for (dimension in listOf("the_nether", "the_end", "overworld")) {
+            command("execute in minecraft:$dimension run tp @s 0.5 200 0.5 0 5")
+            yield { mc.level?.dimension()?.identifier()?.path == dimension && mc.gui.screen() == null }
+            healthy(dimension)
+            shoot(dimension)
+        }
+        check(tint[1] > tint[0] * 1.2) { "Lights have no color of their own: $tint" }
     }
 
     /** Resize, reload, both dimensions and shutdown with packs that own terrain passes. */

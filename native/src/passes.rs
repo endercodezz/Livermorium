@@ -149,16 +149,19 @@ fn pass(p: &Pass) -> String {
             )
         },
     );
+    let bound = |v: &[(String, u32)]| {
+        list(v, |(name, binding)| {
+            format!(r#"{{"name":{},"binding":{binding}}}"#, quote(name))
+        })
+    };
     let numbers = |v: &[u8]| list(v, ToString::to_string);
     format!(
-        r#"{{"dispatch":{dispatch},"name":{},"vertex":{},"fragment":{},"samplers":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
+        r#"{{"dispatch":{dispatch},"name":{},"vertex":{},"fragment":{},"samplers":{},"images":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
         quote(&p.name),
         quote(&p.vertex),
         quote(&p.fragment),
-        list(&p.samplers, |(name, binding)| format!(
-            r#"{{"name":{},"binding":{binding}}}"#,
-            quote(name)
-        )),
+        bound(&p.samplers),
+        bound(&p.images),
         numbers(&p.targets),
         numbers(&p.mipmaps),
         numbers(&p.flips),
@@ -177,7 +180,7 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
     });
     let optional = |p: &Option<Pass>| p.as_ref().map_or("null".into(), pass);
     format!(
-        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"skyBasic":{},"skyTextured":{},"features":{},"caster":{},"casts":{},"entities":{},"hidden":{},"blocks":{},"items":{},"passes":{},"buffers":{},"textures":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
+        r#"{{"id":{id},"gain":{gain},"shadow":{shadow},"terrain":{},"water":{},"skyBasic":{},"skyTextured":{},"features":{},"caster":{},"casts":{},"entities":{},"hidden":{},"blocks":{},"items":{},"passes":{},"buffers":{},"textures":{},"images":{},"noise":{},"sunRotation":{},"notes":{}}}"#,
         optional(&plan.terrain),
         optional(&plan.water),
         optional(&plan.sky_basic),
@@ -207,22 +210,33 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
         ),
         list(&plan.passes, pass),
         list(&plan.buffers, |(index, b)| format!(
-            r#"{{"index":{index},"format":{},"width":{},"height":{},"clear":{}}}"#,
+            r#"{{"index":{index},"format":{},"width":{},"height":{},"scale":{:?},"clear":{}}}"#,
             quote(&b.format),
             b.extent[0],
             b.extent[1],
+            b.scale,
             b.clear
         )),
         list(&plan.textures, |t| {
-            let (w, h, format) = t.volume.as_ref().map_or((0, 0, ""), |v| {
-                (v.size[0], v.size[1] * v.size[2], v.format.as_str())
-            });
+            let volume = t.volume.as_ref();
+            let ([w, h, d], format) = volume.map_or(([0; 3], ""), |v| (v.size, v.format));
+            let clamp = volume.is_some_and(|v| v.clamp);
+            let blur = volume.is_none_or(|v| v.blur);
             format!(
-                r#"{{"resource":{},"prefix":{},"path":{},"width":{w},"height":{h},"format":{}}}"#,
+                r#"{{"resource":{},"prefix":{},"path":{},"width":{w},"height":{h},"depth":{d},"format":{},"clamp":{clamp},"blur":{blur}}}"#,
                 quote(&t.resource),
                 quote(&t.prefix),
                 quote(&t.path),
                 quote(format)
+            )
+        }),
+        list(&plan.images, |i| {
+            let [w, h, d] = i.size;
+            format!(
+                r#"{{"name":{},"width":{w},"height":{h},"depth":{d},"format":{},"clear":{}}}"#,
+                quote(&i.resource()),
+                quote(i.format),
+                i.clear
             )
         }),
         plan.noise,
