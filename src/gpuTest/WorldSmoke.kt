@@ -1256,11 +1256,12 @@ object WorldSmoke {
                 }
                 fun shader(name: String, code: String) {
                     file("$name.vsh", "#version 120\nvarying vec2 uv; void main() { gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy; }")
-                    file("$name.fsh", "#version 120\nuniform sampler2D tex; varying vec2 uv; uniform int entityId, blockEntityId;\n" +
+                    file("$name.fsh", "#version 120\nuniform sampler2D tex; varying vec2 uv; uniform int entityId, blockEntityId, currentRenderedItemId, heldItemId;\n" +
                         "void main() { vec4 t = texture2D(tex, uv); vec3 c = vec3(1.0); $code gl_FragColor = vec4(c, t.a); }")
                 }
                 shader("gbuffers_terrain", "c = vec3(0.5);")
-                shader("gbuffers_entities", "c = entityId == 11 ? vec3(1.0, 0.0, 0.0) : entityId == 12 ? vec3(1.0, 1.0, 0.0) : vec3(0.0);")
+                shader("gbuffers_entities", "c = entityId == 11 ? vec3(1.0, 0.0, 0.0) : entityId == 12 ? vec3(1.0, 1.0, 0.0) : " +
+                    "entityId == 13 && currentRenderedItemId == 32 ? vec3(1.0, 0.0, 1.0) : vec3(0.0);")
                 shader("gbuffers_block", "c = blockEntityId == 21 ? vec3(0.0, 1.0, 0.0) : vec3(0.0);")
                 shader("gbuffers_beaconbeam", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
                 shader("gbuffers_damagedblock", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
@@ -1268,13 +1269,15 @@ object WorldSmoke {
                 file("shaders.properties", "blend.gbuffers_damagedblock=off\nblend.gbuffers_lightning=off")
                 shader("gbuffers_clouds", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
                 shader("gbuffers_weather", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
-                shader("gbuffers_hand", "c = vec3(0.0, 0.0, 1.0);")
+                shader("gbuffers_hand", "c = currentRenderedItemId == 31 || heldItemId == 33 ? vec3(0.0, 0.0, 1.0) : vec3(0.0);")
                 file("final.fsh", "#version 120\nuniform sampler2D colortex0; varying vec2 texcoord; void main() { gl_FragColor = texture2D(colortex0, texcoord); }")
-                file("entity.properties", "entity.11=pig\nentity.12=minecraft:slime")
+                file("entity.properties", "entity.11=pig\nentity.12=minecraft:slime\nentity.13=item")
+                file("item.properties", "item.31=diamond_sword\nitem.32=stone\nitem.33=filled_map")
                 file("block.properties", "block.21=chest")
             }
             mc.options.improvedTransparency().set(false)
             castScene()
+            command("summon item 1.5 201 4.5 {Item:{id:\"minecraft:stone\",count:1},NoGravity:1b,PickupDelay:32767s}")
             select("zip:" + pack.toAbsolutePath().normalize())
             shoot("colors")
             val expected = if (label.endsWith("-sodium")) listOf("block IDs and chunk fade with Sodium") else emptyList()
@@ -1288,7 +1291,11 @@ object WorldSmoke {
             expect("slime", 5.5, 200.25, 5.5, 0xffff00)
             expect("armor stand", 0.5, 201.2, 7.4, 0x000000)
             expect("chest", -0.5, 200.4, 5.05, 0x00ff00)
-            check(shots.getValue("colors").count { it and 0xffff00 == 0 && it and 0xff > 240 } > 2000) { "The hand is missing" }
+            val sword = shots.getValue("colors").count { it and 0xffff00 == 0 && it and 0xff > 240 }
+            val stone = shots.getValue("colors").count { it and 0xffffff == 0xff00ff }
+            println("WORLD rendered items sword=$sword stone=$stone")
+            check(sword > 2000 && stone > 100) { "Missing held or dropped item material" }
+            command("kill @e[type=item,distance=..6]")
             command("tick unfreeze")
             command("item replace entity @s weapon.mainhand with filled_map[map_id=0]")
             command("tp @s 0.5 200 0.5 0 42")
