@@ -228,7 +228,7 @@ object WorldSmoke {
             "sky" -> sky()
             "features" -> features()
             "cast" -> cast()
-            "speed", "power", "profile" -> speed()
+            "speed", "power", "profile", "stalls" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
                 packScene()
@@ -879,6 +879,11 @@ object WorldSmoke {
         println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
         val packs = listOf("bsl-shaders", "complementary-reimagined")
             .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
+        if (part == "stalls") {
+            select(packs.last())
+            repeat(4) { sample("complementary-$it") }
+            return
+        }
         if (part == "profile") {
             if (Client.timing) Client.toggle()
             for (round in 0..4) {
