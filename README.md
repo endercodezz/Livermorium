@@ -28,7 +28,7 @@ Each switch is a JVM argument. All three default to off and stay off with Sodium
 
 - `-Dlivermorium.walls=true` skips cows, pigs, sheep, chickens, ordinary and trapped chests and signs when a nearby solid wall covers their padded bounds. This uses a copy of the compiled section's solid mask, up to 512 bytes of bits per section. It skips the optimization with Sunlight and ZIP packs so objects can still cast shadows, and with EntityCulling, MoreCulling or VulkanMod. Custom models that extend far outside their bounds may be hidden incorrectly.
 - `-Dlivermorium.poses=true` reuses consecutive identical chest lid poses and poses of cows and pigs at least 16 blocks away within a model batch. It leaves motion and game ticks alone. ImmediatelyFast, Entity Model Features, MoreCulling and EntityCulling also disable this switch.
-- `-Dlivermorium.chunkBudget=true` allows eight new distant section snapshots per frame. Sections within two chunks of the camera, edits by the player and rebuilds keep their usual priority. Distant terrain may appear later. This gave mixed results during loading. VulkanMod, Bobby, C2ME and Nvidium also disable it.
+- `-Dlivermorium.chunkBudget=true` limits new distant section snapshots to a 0.5 ms window per extraction, allowing at least two when ready and at most 32. A single copy can overrun the window. Sections within two chunks of the camera, edits by the player and rebuilds keep their usual priority. Distant terrain may appear later. The [timing tests](docs/validation.md#timed-section-budget) still show occasional long frames. VulkanMod, Bobby, C2ME and Nvidium also disable it.
 
 ## Shader packs
 

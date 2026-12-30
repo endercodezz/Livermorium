@@ -268,7 +268,7 @@ Run `scripts/compare.ps1 -World bench` in the README environment. To measure the
 
 Each cell gives the median and p99 frame interval in ms. CPU and GPU columns give the corresponding render times for the base run. CSVs in each test directory pair the CPU wall time from just before the GUI update through command recording with Vulkan timestamps around that same work. Intervals also include ticks, waiting and presentation. CPU and GPU work can overlap. Timestamps can include queue idle time.
 
-| Scene | Base | Base CPU | Base GPU | Sodium | Section budget |
+| Scene | Base | Base CPU | Base GPU | Sodium | Original eight-section budget |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | crowd | 1.248 / 3.180 | 1.112 / 2.675 | 0.241 / 0.399 | 0.868 / 1.700 | 1.090 / 2.592 |
 | wall | 1.116 / 2.411 | 1.008 / 2.190 | 0.223 / 0.376 | 0.777 / 1.162 | 1.007 / 1.588 |
@@ -280,6 +280,23 @@ Each cell gives the median and p99 frame interval in ms. CPU and GPU columns giv
 | flight-32 | 1.888 / 10.067 | 1.656 / 7.660 | 0.581 / 1.476 | 0.841 / 5.417 | 1.531 / 8.634 |
 
 The base flight at 32 chunks spends considerably longer recording frames on the CPU than executing them on the GPU. The eight-section budget lowered flight p99 in that run but increased the initial load p99 from 5.590 to 8.174 ms. At 16 chunks the change in flight p99 went the other way. Keep this experiment off by default. World generation, server updates and worker completion order introduce noise. The run gives no evidence that a replacement Rust terrain renderer would beat Sodium.
+
+### Timed section budget
+
+Repeat the workload above without Sodium, first with `-PrunSuffix=base` and then with `-PrunSuffix=budget -PchunkBudget`. The client starts a 0.5 ms window at the first ready distant section in each extraction. It allows up to two copies even when the first is slow and caps bursts at 32. Nearby sections, player edits and existing meshes bypass this check. Deferred sections stay dirty. Sodium uses its own scheduler.
+
+The table gives p99 frame intervals in ms on the same PC. Each column pair uses a fresh world per run. A separate Gradle test ran during the first budget client's warmup and crowd scene. The repeat ran without a concurrent build.
+
+| Scene | Base 1 | Timed 1 | Base 2 | Timed 2 |
+| --- | ---: | ---: | ---: | ---: |
+| load-16 | 3.552 | 3.101 | 2.830 | 2.363 |
+| flight-16 | 2.645 | 2.352 | 4.883 | 2.351 |
+| load-32 | 5.825 | 4.344 | 6.738 | 4.580 |
+| flight-32 | 8.768 | 7.274 | 7.427 | 7.147 |
+
+In the repeat the timed client deferred zero copies during the 16-chunk load and flight. Its 16-chunk stationary view had 1,057 loaded chunks versus 1,282 for the base run. Differences there cannot be attributed to throttling. At 32 chunks the timed load admitted 1,617 distant copies and deferred 3,392 attempts including retries. Both stationary views reached 3,725 loaded chunks. The timed flight deferred 115 attempts.
+
+For the repeated 32-chunk load, subtract consecutive `start_ns` values in `load-32.csv`. The maximum fell from 82.175 to 65.116 ms, but intervals over 1/60 s increased from 11 to 14 and those over 50 ms from one to two. The longest timed interval included only 1.4 ms of measured CPU rendering and 0.2 ms of GPU work. These samples do not isolate the remaining delay. The budget stays off by default. The benchmark logs interval counts, the longest interval and the corresponding render times under `WORLD stalls`.
 
 ### Object visibility and animation
 
