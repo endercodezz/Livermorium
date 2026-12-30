@@ -76,7 +76,7 @@ The End flash is left out when a pack reads `endFlashPosition`, since such a pac
 
 The chain does not build this geometry. The game batches it as usual, then its own drawing code runs once against a recorder instead of a render pass. The recorder keeps each draw's pipeline state, texture, transforms and borrowed buffer slices for the current frame. The chain replays them with the pack's programs, and the game's later pass skips the draws a pack program took. A draw without a program stays with the game.
 
-The game can write many objects into one draw, so each vertex carries a tag in the unused byte of its normal. A table of 255 tags per frame maps it to `entityId` and `blockEntityId`. Objects beyond that limit get no id. No call to Rust is made per object.
+The game can write many objects into one draw, so each vertex carries a tag in the unused byte of its normal. Sodium 0.9.4 writes model cuboids directly, so its vertex writer gets the same tag as the vanilla buffer builder. A table of 255 tags per frame maps it to `entityId` and `blockEntityId`. Objects beyond that limit get no id. No call to Rust is made per object.
 
 The hand is collected before the world is drawn. Packs find it by its depth, so its projection squeezes depth toward the camera as OptiFine does. `depthtex2` holds the depth without the hand. A held map uses textured text quads in this pass. World labels stay with the game. If the recorder cannot handle a layer of the hand, the game draws the whole hand.
 
