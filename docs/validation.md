@@ -139,7 +139,7 @@ Single readings at 854x480 with render distance 8 while another test client was 
 
 Sodium 0.9.4 and Iris 1.12.5 on Minecraft 26.4.1. Iris requires Sodium, so its rows include it. All ran on the Vulkan backend.
 
-With Sodium, the `image`, `life` and `packs` tests pass. The status shows "no shadows", and the game draws the terrain instead of the pack.
+The original Sodium runs of `image`, `life` and `packs` used the fallback without shadows or pack terrain. See [the newer checks](#sodium-terrain-and-shadows).
 
 ### Image
 
@@ -298,9 +298,15 @@ The `walls` test uses the same crowd with 17 chests. It compares frozen frames w
 
 The paired `life` runs completed three resizes, three resource reloads, a round trip through the Nether and shutdown with Sunlight active. The tests requested all three switches and checked that they were disabled with Sodium. Minimize and fullscreen were skipped in the hidden client.
 
-The `image` runs passed the identity, depth and Sunlight checks with classic and improved transparency. The shadow sample divided by the same pixel without Sunlight was 0.602 on the base renderer and 1.051 with Sodium, where the caster count was zero. This confirms the existing fallback. Sodium 0.9.4 replaces the vanilla section draws with region allocations and compact vertices. Livermorium reads the vanilla indirect draw groups and packed face buffer, including the block state word written during vanilla section compilation. Treating the two layouts as interchangeable would give invalid offsets and block IDs. Pack terrain and terrain shadows with Sodium remain unsupported.
+The earlier `image` runs measured a shadow ratio of 0.602 on the base renderer and 1.051 with the Sodium fallback. The Sodium timing and power rows above predate pack terrain support.
 
 The paired `batches` test counted one call to `PreparedRenderType.draw` in a frame with two block entity submissions (one chest and one sign) and one with 26 submissions (13 of each). That counter covers the prepared render type path only. The test clears ambient particles, adds 512 flames in front and 512 behind the camera and advances the particle engine once. The largest submitted quad group held 512 particles in both clients. Minecraft 26.4.1 already tests particle centers against the frustum in `QuadParticleGroup` and groups the survivors by layer. These checks exercise the existing game renderer. They do not measure other block entity types or custom particles.
+
+## Sodium terrain and shadows
+
+Same Windows PC, Vulkan driver, game, loader and Sodium configuration as the client workloads. Use `scripts/compare.ps1 -World image,terrain` with the local packs described above. At 854×480 the Sodium Sunlight test measured 0.602 at the off-screen caster shadow and 1.050 on the lit ground relative to the vanilla frame, with both classic and improved transparency. Pausing restored 1.000 at the shadow sample and resuming restored 0.602.
+
+With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized to 1100×620 and back, reloaded resources, visited the Nether, returned to the Overworld and shut down. Each pack submitted 40 camera section draws and 657 solid shadow section draws in both transparency modes in this run. Counts vary with loading. Ground luminance without a torch, then with one in the main hand and off hand, was 18.5 / 27.9 / 29.4 for BSL and 13.6 / 27.0 / 27.1 for Complementary. This checks that the pack draws geometry and responds to light. Block-specific materials and chunk fade remain unverified and unsupported on this path.
 
 ## Not verified
 

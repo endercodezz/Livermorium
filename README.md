@@ -6,7 +6,7 @@ Without a shader pack, Minecraft draws the world itself. Livermorium adds a shad
 
 ## Install and use
 
-Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. With Sodium 0.9.4 effects run, but without shadows or pack-drawn terrain, because Sodium keeps terrain in its own buffers. Other mods are untested. Effects need the game's Vulkan backend.
+Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Sodium 0.9.4 for 26.4.x supports shadows and pack terrain on Vulkan devices with multi-draw indirect and nonzero first instance. Pack terrain with Sodium lacks block IDs and chunk fade. Other Sodium versions and installations with Iris, Nvidium or VulkanMod do not use this integration. Other mods are untested. Effects need the game's Vulkan backend.
 
 Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change **F9** and **F8** under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
 
@@ -107,7 +107,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 
 ### Paired world tests
 
-With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all three optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. The script also accepts `speed` with the packs listed above.
+With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all three optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
 
 For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 
