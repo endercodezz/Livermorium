@@ -95,6 +95,7 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
             fun label() = Component.literal(font.plainSubstrByWidth("$display = " + Preferences.read(name, row[1]), 212))
             addRenderableWidget(Button.builder(label()) {
                 val now = domain.indexOf(Preferences.read(name, row[1]))
+                if (name == "PROFILE") Preferences.save("@quality", "custom")
                 Preferences.save(name, domain[(now + 1) % domain.size])
                 WorldEffects.choose(source)
                 it.message = label()

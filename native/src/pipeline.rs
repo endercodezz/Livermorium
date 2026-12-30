@@ -408,7 +408,22 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     let dir = directory(files, dimension);
     // Explicit settings take precedence over the selected preset.
     let mut preset = BTreeMap::new();
-    if let Some(name) = settings.get("PROFILE") {
+    let quality = match settings.get("@quality").copied() {
+        Some("performance") => Some((1024, 80.0, ["LOW", "PERFORMANCE", "FAST"])),
+        Some("balanced") => Some((2048, 128.0, ["MEDIUM", "BALANCED", "NORMAL"])),
+        Some("ultra") => Some((4096, 192.0, ["ULTRA", "VERY_HIGH", "HIGH"])),
+        _ => None,
+    };
+    let profiles = profiles(files);
+    let selected = quality.and_then(|(_, _, names)| {
+        names
+            .iter()
+            .find_map(|name| profiles.iter().find(|p| p.eq_ignore_ascii_case(name)))
+    });
+    if let Some(name) = selected
+        .map(String::as_str)
+        .or_else(|| settings.get("PROFILE").copied())
+    {
         profile(files, name, 0, &mut preset);
     }
     let mut merged: BTreeMap<&str, &str> = preset
@@ -827,8 +842,11 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     }
     let shadow = shadow_pass.map(|pass| Shadow {
         pass,
-        size: number("shadowMapResolution", 1024.0, 256.0, 8192.0) as u32,
-        distance: number("shadowDistance", 160.0, 16.0, 512.0),
+        size: quality.map_or_else(
+            || number("shadowMapResolution", 1024.0, 256.0, 8192.0) as u32,
+            |q| q.0,
+        ),
+        distance: quality.map_or_else(|| number("shadowDistance", 160.0, 16.0, 512.0), |q| q.1),
     });
     let mut used: BTreeSet<u8> = BTreeSet::from([0]);
     for pass in passes
@@ -1012,6 +1030,14 @@ mod tests {
         );
         assert_eq!(names(&files, "minecraft:the_nether", &[]), ["final"]);
         assert_eq!(profiles(&files), ["LOW", "BASE"]);
+        assert_eq!(
+            names(
+                &files,
+                "minecraft:overworld",
+                &[("@quality", "performance")]
+            ),
+            names(&files, "minecraft:overworld", &[("PROFILE", "LOW")])
+        );
         let low = [("PROFILE", "LOW")];
         assert_eq!(
             names(&files, world, &low),

@@ -1,4 +1,12 @@
 {
+  "livermorium.graphics": "Graphics",
+  "livermorium.preset": "Preset: %s",
+  "livermorium.custom": "Custom",
+  "livermorium.performance": "Performance",
+  "livermorium.balanced": "Balanced",
+  "livermorium.ultra": "Ultra",
+  "livermorium.cap": "FPS limit: %s",
+  "livermorium.interval": "Frame time: %s ms",
   "livermorium.timing": "Frame timing: %s",
   "livermorium.breakdown": "GPU passes",
   "livermorium.pass_time": "GPU time per pass (ms)",

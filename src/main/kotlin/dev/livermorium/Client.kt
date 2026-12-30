@@ -108,9 +108,22 @@ object Client {
         return true
     }
 
+    var frameMs = 0f
+        private set
+    private var sampleStart = 0L
+    private var frames = 0
+
     fun frame() {
         if (!active) return
         val mc = Minecraft.getInstance()
+        val time = System.nanoTime()
+        if (mc.level == null || time - sampleStart >= 500_000_000L) {
+            frameMs = if (frames > 0 && time - sampleStart < 2_000_000_000L)
+                (time - sampleStart) / (frames * 1e6f) else 0f
+            frames = 0
+            sampleStart = time
+        }
+        if (mc.level != null) frames++
         val gameplay = mc.isWindowActive && mc.gui.overlay() == null && mc.gui.screen() == null
         if (Controls.settings.consumeClick() && gameplay) mc.gui.setScreen(Settings(null))
         // Ignore keyboard repeat, but keep quick presses released between frames.
