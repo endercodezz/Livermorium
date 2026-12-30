@@ -27,7 +27,7 @@ internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float
 internal class FeaturePlan(val uses: List<String>, val pass: PassPlan)
 internal class BlockPlan(val id: Int, val name: String, val states: List<String>)
 internal class ItemPlan(val id: Int, val name: String)
-internal class BufferPlan(val index: Int, val format: String, val clear: Boolean)
+internal class BufferPlan(val index: Int, val format: String, val width: Int, val height: Int, val clear: Boolean)
 internal class TexturePlan(val resource: String, val prefix: String, val path: String)
 internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val terrain: PassPlan?, val water: PassPlan?,
     val skyBasic: PassPlan?, val skyTextured: PassPlan?, val features: List<FeaturePlan>, val caster: PassPlan?,

@@ -221,6 +221,7 @@ object WorldSmoke {
             "batches" -> batches()
             "image" -> image()
             "life" -> life()
+            "kernels" -> kernels()
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
@@ -435,6 +436,51 @@ object WorldSmoke {
             WorldEffects.choose("Off")
             Files.deleteIfExists(pack)
         }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.kernels() {
+        val pack = Files.createTempFile(Path.of("."), "volume-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun file(name: String, text: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$name"))
+                    zip.write(text.toByteArray())
+                }
+                file("shaders.properties", "image.field = density rgba rgba8 unsigned_byte true false 8 8 8")
+                file("deferred.csh", """
+                    layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+                    const ivec3 workGroups = ivec3(2,2,2);
+                    layout(rgba8) uniform writeonly image3D field;
+                    void main() {
+                        vec3 v = vec3(gl_GlobalInvocationID) / 7.0;
+                        imageStore(field, ivec3(gl_GlobalInvocationID), vec4(v,1.0));
+                    }
+                """)
+                file("composite.csh", """
+                    layout(local_size_x=8,local_size_y=8) in;
+                    const vec2 workGroupsRender = vec2(1.0);
+                    layout(rgba8) uniform writeonly image2D colorimg0;
+                    uniform sampler3D density;
+                    void main() {
+                        vec4 v = texture(density,vec3(1.0,0.0,0.5));
+                        imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),v);
+                    }
+                """)
+                file("final.fsh", "uniform sampler2D colortex0; void main(){gl_FragColor=texture2D(colortex0,vec2(0.5));}")
+            }
+            select("zip:" + pack.toAbsolutePath().normalize())
+            shoot("volume")
+            // Sample beside the crosshair and away from the corner vignette.
+            val pixels = shots.getValue("volume")
+            val center = pixels.size / shotWidth / 2 * shotWidth + shotWidth / 2
+            for (dy in -16..16) for (dx in -56..-24) {
+                val pixel = pixels[center + dy * shotWidth + dx]
+                check((pixel shr 16 and 255) > 248 && (pixel shr 8 and 255) < 8 && (pixel and 255) in 124..132) {
+                    "Volume interpolation failed at $dx,$dy: ${pixel.toUInt().toString(16)}"
+                }
+            }
+            select("Off")
+        } finally { Files.deleteIfExists(pack) }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.items() {

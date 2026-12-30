@@ -193,8 +193,10 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
         ),
         list(&plan.passes, pass),
         list(&plan.buffers, |(index, b)| format!(
-            r#"{{"index":{index},"format":{},"clear":{}}}"#,
+            r#"{{"index":{index},"format":{},"width":{},"height":{},"clear":{}}}"#,
             quote(&b.format),
+            b.extent[0],
+            b.extent[1],
             b.clear
         )),
         list(&plan.textures, |(resource, prefix, path)| format!(

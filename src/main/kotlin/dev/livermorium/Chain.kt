@@ -485,7 +485,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val levels = 32 - Integer.numberOfLeadingZeros(minOf(w, h))
         depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
-            fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index), w, h,
+            fun image() = Image(device, "lv-colortex${buffer.index}", formats.getValue(buffer.index),
+                buffer.width.takeIf { it > 0 } ?: w, buffer.height.takeIf { it > 0 } ?: h,
                 if (buffer.index in mipmapped) levels else 1)
             val front = image()
             val back = try { image() } catch (e: Throwable) { front.close(); throw e }
