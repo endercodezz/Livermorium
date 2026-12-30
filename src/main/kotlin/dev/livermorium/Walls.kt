@@ -1,18 +1,19 @@
 package dev.livermorium
 
 import dev.livermorium.mixin.MeshAccess
-import java.util.BitSet
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh
 import net.minecraft.core.BlockPos
+import net.minecraft.util.Util
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityTypes
 import net.minecraft.world.entity.Mob
 import net.minecraft.world.level.block.entity.BlockEntity
 import net.minecraft.world.level.block.entity.BlockEntityTypes
 import net.minecraft.world.phys.AABB
+import java.util.BitSet
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -53,7 +54,9 @@ internal object Walls {
         val mc = Minecraft.getInstance()
         // Packs can move vertices or use these objects as shadow casters.
         if (WorldEffects.selected.startsWith("zip:") || mc.wireframe) return false
-        val eye = mc.gameRenderer.mainCamera().position()
+        val camera = mc.gameRenderer.mainCamera()
+        if (mc.level?.getBlockState(camera.blockPosition())?.isSolidRender != false) return false
+        val eye = camera.position()
         val x = box.minX - eye.x
         val z = box.minZ - eye.z
         val xx = box.maxX - eye.x
@@ -71,7 +74,10 @@ internal object Walls {
         val near = if (sign > 0) a else -b
         if (near < 2) return false
         val far = maxOf(abs(a), abs(b))
-        val area = Minecraft.getInstance().levelRenderer.viewArea() ?: return false
+        val client = Minecraft.getInstance()
+        val area = client.levelRenderer.viewArea() ?: return false
+        val now = Util.getMillis()
+        val fade = Util.toMillis(client.options.chunkSectionFadeInTime().get())
         for (i in 2..12) {
             val plane = floor(depth).toInt() + sign * i
             val distance = abs(plane + 0.5 - depth)
@@ -86,9 +92,11 @@ internal object Walls {
             var solid = true
             scan@ for (h in low..high) for (s in first..last) {
                 if (alongX) pos.set(plane, h, s) else pos.set(s, h, plane)
-                val mesh = area.getRenderSectionAt(pos)?.getSectionMesh() as? CompiledSectionMesh
+                val section = area.getRenderSectionAt(pos) ?: return false
+                val mesh = section.getSectionMesh() as? CompiledSectionMesh
                 val index = (pos.x and 15) or ((pos.z and 15) shl 4) or ((h and 15) shl 8)
-                if (mesh == null || mesh.isEmpty(ChunkSectionLayer.SOLID) || !mesh.isVertexBufferUploaded(ChunkSectionLayer.SOLID) ||
+                if (mesh == null || section.getVisibility(now, fade) < 1f ||
+                    mesh.isEmpty(ChunkSectionLayer.SOLID) || !mesh.isVertexBufferUploaded(ChunkSectionLayer.SOLID) ||
                     ((mesh as MeshAccess).livermoriumVisibility() as Occupancy).livermoriumBlocks?.get(index) != true) {
                     solid = false
                     break@scan
