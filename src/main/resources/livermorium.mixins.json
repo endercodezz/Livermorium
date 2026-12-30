@@ -3,7 +3,8 @@
   "package": "dev.livermorium.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": ["RayFeatureHooks", "RayDeviceAccess", "LanguageHooks", "ControlsHooks", "MenuKeyboard", "MenuMouse", "DeviceAccess", "StorageUsage", "VolumeTexture", "VolumeView", "VolumeSampler", "ImageValidator", "ImageLayout", "ImageDescriptors", "ImagePool", "ComputeAccess", "ClientHooks", "LimitHooks", "WorldHooks", "LevelAccess", "LevelHooks", "SkyAccess", "SkyHooks", "SodiumArenaHooks", "SodiumModelHooks", "TerrainAccess", "TerrainHooks", "SectionHooks", "FaceHooks",
-    "PoseHooks", "EntityHooks", "BlockEntityAccess", "BlockEntityHooks", "ModelHooks", "ItemHooks", "BlockModelHooks", "CustomHooks",
+    "PoseHooks", "EntityHooks", "BlockEntityAccess", "BlockEntityHooks", "ModelHooks", "ItemModelHooks", "ItemStateHooks",
+    "ItemHooks", "BlockModelHooks", "CustomHooks",
     "BatchHooks", "GroupHooks", "DrawHooks", "PipelineHooks", "NormalHooks", "HandAccess", "HandHooks", "ExtractHooks",
     "GraphAccess", "MeshAccess", "VisibilityHooks", "WallHooks", "ChunkHooks", "AnimationHooks"],
   "injectors": {"defaultRequire": 1}
