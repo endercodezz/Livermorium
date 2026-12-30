@@ -8,6 +8,8 @@ import java.util.Locale
 internal object FrameSamples {
     private class Frame(val start: Long, var cpu: Long = 0, var gpu: Long = 0) {
         val phases = LongArray(Phase.entries.size)
+        var chunkCount = 0
+        var maxChunk = 0L
     }
     enum class Phase { SUBMIT, PRESENT, BETWEEN, PACKETS, CHUNKS, TASKS, UPDATES, SETUP }
 
@@ -23,7 +25,13 @@ internal object FrameSamples {
     fun mark(next: Phase) {
         if (!recording || frames.isEmpty()) return
         val now = System.nanoTime()
-        frames.last().phases[phase.ordinal] += now - since
+        val frame = frames.last()
+        val elapsed = now - since
+        frame.phases[phase.ordinal] += elapsed
+        if (phase == Phase.CHUNKS) {
+            frame.chunkCount++
+            frame.maxChunk = maxOf(frame.maxChunk, elapsed)
+        }
         since = now
         phase = next
     }
@@ -82,16 +90,17 @@ internal object FrameSamples {
         var slowWithWait = 0
         Path.of("$name.csv").toFile().bufferedWriter().use { out ->
             val columns = Phase.entries.joinToString(",") { "${it.name.lowercase()}_ns" }
-            out.appendLine("start_ns,cpu_render_ns,gpu_ns,$columns" + if (pauses == null) "" else ",gc_ns,wait_ns")
+            out.appendLine("start_ns,cpu_render_ns,gpu_ns,$columns,chunk_count,max_chunk_ns" + if (pauses == null) "" else ",gc_ns,wait_ns")
             frames.forEachIndexed { index, frame ->
                 out.append("${frame.start},${frame.cpu},${frame.gpu},")
                 val next = frames.getOrNull(index + 1)
                 if (next == null) {
                     // There is no following render start to close the last interval.
-                    out.appendLine(",".repeat(Phase.entries.size - 1 + if (pauses == null) 0 else 2))
+                    out.appendLine(",".repeat(Phase.entries.size + 1 + if (pauses == null) 0 else 2))
                 } else {
                     check(frame.cpu + frame.phases.sum() == next.start - frame.start)
                     out.append(frame.phases.joinToString(","))
+                    out.append(",${frame.chunkCount},${frame.maxChunk}")
                     if (pauses != null) {
                         val overlap = pauses(frame.start, next.start)
                         if (next.start - frame.start > 1_000_000_000L / 60) {
@@ -115,6 +124,9 @@ internal object FrameSamples {
         val intervals = frames.zipWithNext { a, b -> b.start - a.start }
         val longest = intervals.indices.maxBy { intervals[it] }
         fun ms(ns: Long) = "%.3f".format(Locale.ROOT, ns / 1e6)
+        val burst = frames.maxBy { it.phases[Phase.CHUNKS.ordinal] }
+        println("WORLD chunks $name peakMs=${ms(burst.phases[Phase.CHUNKS.ordinal])} " +
+            "count=${burst.chunkCount} maxSingleMs=${ms(burst.maxChunk)}")
         val breakdown = Phase.entries.joinToString(" ") { "${it.name.lowercase()}=${ms(frames[longest].phases[it.ordinal])}" }
         println("WORLD stalls $name over16.67/33.33/50ms=" +
             listOf(60, 30, 20).joinToString("/") { hz -> intervals.count { it > 1_000_000_000L / hz }.toString() } +
