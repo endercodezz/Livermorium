@@ -362,7 +362,7 @@ With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized 
 
 ## Not verified
 
-- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky and Pack objects.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky, Pack objects and Compute programs.
 - Linux, AMD, Intel and non-Vulkan backends.
 - Entity, hand, particle and weather programs were only compared with Iris in one scene. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
@@ -397,3 +397,12 @@ Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480. Run
 - `life` applied Performance and a 60 FPS cap to Sunlight. It checked the effective limit, three window sizes, three resource reloads, dimension changes with Amber and shutdown. The hidden client skipped fullscreen and minimize.
 - `terrain` passed with BSL and Complementary Reimagined across resize, resource reload, dimension changes, both transparency modes and shutdown.
 - `kernels` ran deferred.csh, composite.csh and final in order. The first wrote an 8×8×8 RGB ramp into RGBA8. The second sampled (1, 0, 0.5) and set green from a separate 2×2×2 R8 file before writing colorimg0. The test checks a 33×33 area beside the crosshair for red, quarter green and half blue.
+
+## Compute programs
+
+Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480, hidden client.
+
+- `compute` ran setup, two compute programs and final under Khronos validation with synchronization checks and logged no errors. A workgroup of 64 counted itself through shared memory and barriers, wrote the count to a storage buffer and incremented an R32UI image. The second program wrote two color buffers from those values. The pixels also show that setup ran once and that indices far outside a storage buffer changed nothing visible. The checks repeated at 640×480, back at 854×480 and after a resource reload.
+- `kernels`, `life`, `image`, `terrain` and `packs` passed without validation layers. BSL and Complementary still ran. Photon stopped at its raw volume bindings and Rethinking Voxels at its custom images, so no published pack has exercised these programs yet.
+
+Drivers without `VK_EXT_pipeline_robustness`, AMD and Intel GPUs and GPU cost were not tested.
