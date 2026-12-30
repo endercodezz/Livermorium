@@ -2,6 +2,7 @@ package dev.livermorium.mixin
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue
 import com.llamalad7.mixinextras.sugar.Local
+import dev.livermorium.ChunkBudget
 import dev.livermorium.Optimizations
 import net.minecraft.client.Camera
 import net.minecraft.client.SectionUpdateTracker
@@ -17,11 +18,11 @@ import kotlin.math.abs
 /** Limit initial region copies. Existing meshes and edits keep their normal update priority. */
 @Mixin(LevelExtractor::class)
 abstract class ChunkHooks {
-    @Unique private var livermoriumRemaining = 0
+    @Unique private val livermoriumBudget = ChunkBudget()
 
     @Inject(method = ["extract"], at = [At("HEAD")])
     private fun resetBudget(ci: CallbackInfo) {
-        livermoriumRemaining = 8
+        livermoriumBudget.reset()
     }
 
     // Only uncompiled sections go through hasAllNeighbors. Returning false keeps the dirty
@@ -34,8 +35,6 @@ abstract class ChunkHooks {
         val node = dirty.sectionNode
         val eye = camera.blockPosition()
         if (abs(SectionPos.x(node) - (eye.x shr 4)) <= 2 && abs(SectionPos.z(node) - (eye.z shr 4)) <= 2) return true
-        if (livermoriumRemaining == 0) return false
-        livermoriumRemaining--
-        return true
+        return livermoriumBudget.admit(System.nanoTime())
     }
 }
