@@ -1,12 +1,14 @@
 package dev.livermorium
 
-/** Client thread only. After two yields drain normally so later packets cannot starve. */
+/** Client thread only. Bound the delay to later packets by eventually draining the queue normally. */
 internal class PacketBudget {
     companion object {
-        val enabled = java.lang.Boolean.getBoolean("lv.packetBudget")
+        private val mode = System.getProperty("lv.packetBudget")
+        val enabled = mode != null
         var yieldsTotal = 0L
     }
 
+    private var firstYield = 0L
     private var start = 0L
     private var chunks = 0
     private var yields = 0
@@ -15,7 +17,12 @@ internal class PacketBudget {
 
     fun deferChunk(now: Long): Boolean {
         if (chunks++ == 0) start = now
-        if (yields >= 2 || now - start < 2_000_000L) return false
+        if (now - start < 2_000_000L) return false
+        if (mode == "timed") {
+            // Give fast clients up to one tick of wall time to absorb a burst across frames.
+            if (yields == 0) firstYield = now
+            if (now - firstYield >= 50_000_000L) return false
+        } else if (yields >= 2) return false
         yields++
         return true
     }

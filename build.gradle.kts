@@ -125,7 +125,11 @@ loom {
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true", "-Dlivermorium.chunkBudget=true")
         }
-        if (packetBudget) jvmArguments.add("-Dlv.packetBudget=true")
+        if (packetBudget) {
+            val mode = providers.gradleProperty("packetBudget").get().ifEmpty { "two" }
+            require(mode in listOf("two", "timed"))
+            jvmArguments.add("-Dlv.packetBudget=$mode")
+        }
         if (gpuTest && providers.gradleProperty("testZgc").isPresent) jvmArguments.add("-XX:+UseZGC")
         if (gpuTest && providers.gradleProperty("stallProfile").isPresent) jvmArguments.add("-Dlv.stallProfile=true")
         if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
