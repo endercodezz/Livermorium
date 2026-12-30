@@ -60,7 +60,9 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
-    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"" else ""
+    val probes = if (providers.gradleProperty("worldTest").orNull == "batches")
+        ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"$probes" else ""
     inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }

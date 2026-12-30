@@ -49,6 +49,10 @@ object WorldSmoke {
     private var stepDeadline = Long.MAX_VALUE
     private val script by lazy { steps().iterator() }
 
+    var largestBatch = 0
+    var draws = 0
+    var objects = 0
+
     fun tick(mc: Minecraft) {
         frames?.let {
             it.add(System.nanoTime())
@@ -206,6 +210,7 @@ object WorldSmoke {
         scene()
         when (part) {
             "bench", "walls", "poses" -> bench()
+            "batches" -> batches()
             "image" -> image()
             "life" -> life()
             "items" -> items()
@@ -231,6 +236,37 @@ object WorldSmoke {
             else -> error("Unknown world test $part")
         }
         select("Off")
+    }
+
+    /** Check the game's grouping and frustum rejection before considering a second batcher. */
+    private suspend fun SequenceScope<() -> Boolean>.batches() {
+        select("Off")
+        command("gamemode spectator @s")
+        command("tp @s 0.5 206 0.5 0 15")
+        yield(after(2000))
+        val counts = mutableListOf<Int>()
+        for (size in listOf(1, 13)) {
+            command("fill -6 200 11 ${size - 7} 200 11 chest")
+            command("fill -6 200 15 ${size - 7} 200 15 oak_sign")
+            yield(after(1500))
+            objects = 0
+            draws = 0
+            yield { true }
+            check(objects >= size * 2) { "Only $objects block entities" }
+            counts += draws
+            println("WORLD batches objects=$objects draws=$draws")
+        }
+        check(counts[0] > 0 && counts[1] < counts[0] + 8)
+        mc.particleEngine.clearParticles()
+        largestBatch = 0
+        for (z in listOf(-14.0, 14.0)) repeat(512) {
+            checkNotNull(mc.particleEngine.createParticle(net.minecraft.core.particles.ParticleTypes.FLAME,
+                0.5, 203.0, z, 0.0, 0.0, 0.0)).lifetime = 500
+        }
+        mc.particleEngine.tick()
+        yield(after(500))
+        println("WORLD particles front=512 back=512 largestBatch=$largestBatch")
+        check(largestBatch == 512)
     }
 
     /** Count visible pixels on a new wall outside the 32-block transition zone. */
