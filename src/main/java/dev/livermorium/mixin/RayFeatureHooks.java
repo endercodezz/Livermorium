@@ -27,5 +27,6 @@ abstract class RayFeatureHooks {
     @Inject(method = "optionalFeatureSets", at = @At("RETURN"))
     private static void requestPackImages(CallbackInfoReturnable<Set<FeatureSet>> result) {
         result.getReturnValue().add(Volumes.features);
+        result.getReturnValue().add(Volumes.blending);
     }
 }

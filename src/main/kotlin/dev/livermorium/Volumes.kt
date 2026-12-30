@@ -26,6 +26,10 @@ internal object Volumes {
         "fragmentStoresAndAtomics", "shaderStorageImageExtendedFormats", "shaderStorageImageWriteWithoutFormat")
         .map { VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, it) }.toSet())
 
+    /** Different blending for the targets of one program. */
+    @JvmField val blending = FeatureSet("Livermorium blending", setOf(),
+        setOf(VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "independentBlend")))
+
     /** Depth of the 3D image, view or sampler being created on this thread, or zero. */
     @JvmField val depth = ThreadLocal.withInitial { 0 }
 

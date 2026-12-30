@@ -292,6 +292,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 custom += texture to target
             }
         }
+        val mixed = (listOfNotNull(source.terrain, source.water, source.skyBasic, source.skyTextured) + source.features.values)
+            .firstOrNull { it.plan.blend.distinct().size > 1 }
+        require(mixed == null || Volumes.supports(device, Volumes.blending)) {
+            "${mixed?.plan?.name}: this GPU blends all targets alike" }
         require(plan.images.isEmpty() || Volumes.supports(device, Volumes.features)) { "This GPU cannot write images from every shader stage" }
         for (image in plan.images) images[image.name] = own(PackImage(device, "lv-" + image.name, GpuFormat.valueOf(image.format),
             image.width, image.height, image.depth, storage = true, clamp = true, blur = true))
