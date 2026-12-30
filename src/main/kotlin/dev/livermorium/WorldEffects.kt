@@ -151,7 +151,7 @@ object WorldEffects {
                     (renderer as HandAccess).livermoriumHand(state.cameraRenderState, state.playerRenderState,
                         renderer.mainRenderTarget().depthTextureView!!)
                 } finally { hand = null }
-                // A held map has text that no pack program draws. The game then draws the whole hand.
+                // Keep the whole hand with the game if any layer needs an unsupported program.
                 if (recorder.draws.isNotEmpty() && !recorder.passed) {
                     draws.hand = recorder.draws
                     handTaken = true

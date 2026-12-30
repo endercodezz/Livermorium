@@ -832,6 +832,10 @@ object WorldSmoke {
                 shader("gbuffers_terrain", "c = vec3(0.5);")
                 shader("gbuffers_entities", "c = entityId == 11 ? vec3(1.0, 0.0, 0.0) : entityId == 12 ? vec3(1.0, 1.0, 0.0) : vec3(0.0);")
                 shader("gbuffers_block", "c = blockEntityId == 21 ? vec3(0.0, 1.0, 0.0) : vec3(0.0);")
+                shader("gbuffers_beaconbeam", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
+                shader("gbuffers_damagedblock", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
+                shader("gbuffers_lightning", "c = vec3(1.0, 0.5, 0.0); t.a = 1.0;")
+                file("shaders.properties", "blend.gbuffers_damagedblock=off\nblend.gbuffers_lightning=off")
                 shader("gbuffers_clouds", "c = vec3(1.0, 0.0, 1.0); t.a = 1.0;")
                 shader("gbuffers_weather", "c = vec3(0.0, 1.0, 1.0); t.a = 1.0;")
                 shader("gbuffers_hand", "c = vec3(0.0, 0.0, 1.0);")
@@ -853,6 +857,31 @@ object WorldSmoke {
             expect("armor stand", 0.5, 201.2, 7.4, 0x000000)
             expect("chest", -0.5, 200.4, 5.05, 0x00ff00)
             check(shots.getValue("colors").count { it and 0xffff00 == 0 && it and 0xff > 240 } > 2000) { "The hand is missing" }
+            command("tick unfreeze")
+            command("item replace entity @s weapon.mainhand with filled_map[map_id=0]")
+            command("tp @s 0.5 200 0.5 0 42")
+            yield(after(1000))
+            shoot("map")
+            check(shots.getValue("map").count { it and 0xf8f8f8 == 0xf8 } > 25000) { "The held map is missing" }
+            command("item replace entity @s weapon.mainhand with air")
+            command("tp @s 0.5 200 0.5 180 0")
+            command("fill 1 199 -7 3 199 -5 iron_block")
+            command("setblock 2 200 -6 beacon")
+            command("setblock -2 200 -6 stone")
+            yield(after(5000))
+            command("tick freeze")
+            command("summon lightning_bolt 0.5 200 -6.5")
+            mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), 6)
+            yield(after(600))
+            shoot("special")
+            fun pixels(color: Int) = shots.getValue("special").count { it and 0xf8f8f8 == color }
+            println("WORLD beacon ${pixels(0xf8f8)} damage ${pixels(0xf800f8)} lightning ${pixels(0xf88000) + pixels(0xf87800)}")
+            check(pixels(0xf8f8) > 100) { "The beacon beam is missing" }
+            check(pixels(0xf800f8) > 100) { "The damage overlay is missing" }
+            check(pixels(0xf88000) + pixels(0xf87800) > 100) { "Lightning is missing" }
+            mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), -1)
+            command("setblock 2 200 -6 air")
+            command("setblock -2 200 -6 air")
             command("tick unfreeze")
             // Clouds are at 192.33, below the scene.
             command("tp @s 60.5 190 0.5 0 -10")

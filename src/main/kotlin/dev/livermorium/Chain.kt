@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.pipeline.variant.EntityRenderPipelineVarian
 import net.minecraft.client.renderer.pipeline.variant.ItemRenderPipelineVariant
 import net.minecraft.client.renderer.pipeline.variant.ParticleRenderPipelineVariant
 import net.minecraft.client.renderer.pipeline.RenderPipelines
+import net.minecraft.client.renderer.pipeline.variant.TextRenderPipelineVariant
 import com.mojang.renderpearl.api.pipeline.*
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline.CreateInfo
 import com.mojang.renderpearl.api.textures.AddressMode
@@ -136,8 +137,9 @@ private val HELD = setOf(Use.HAND, Use.HAND_BLENDED, Use.HAND_EYES, Use.HAND_GLI
 
 /** Values of MC_RENDER_STAGE_* in pipeline.rs. */
 private fun stage(use: Use) = when (use) {
-    Use.ENTITY, Use.ENTITY_BLENDED, Use.EYES, Use.GLINT, Use.SPOT -> 11
-    Use.BLOCK, Use.BLOCK_BLENDED -> 12
+    Use.ENTITY, Use.ENTITY_BLENDED, Use.EYES, Use.GLINT, Use.SPOT, Use.LIGHTNING -> 11
+    Use.BLOCK, Use.BLOCK_BLENDED, Use.BEACON -> 12
+    Use.DESTROY -> 13
     Use.HAND, Use.HAND_EYES, Use.HAND_GLINT -> 16
     Use.PARTICLE, Use.PARTICLE_BLENDED -> 19
     Use.CLOUDS -> 20
@@ -301,12 +303,18 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             ItemRenderPipelineVariant.values().map { RenderPipelines.item(RenderPipelines.ItemParameters(it, null)) } +
             BlockRenderPipelineVariant.values().map { RenderPipelines.block(RenderPipelines.BlockParameters(it, null)) } +
             ParticleRenderPipelineVariant.values().map { RenderPipelines.particle(RenderPipelines.ParticleParameters(it, null)) } +
+            listOf(RenderPipelines.crumbling(null),
+                RenderPipelines.additiveVisualEffect(RenderPipelines.AdditiveVisualEffectParameters(PrimitiveTopology.QUADS, null))) +
+            listOf(true, false).map { RenderPipelines.beaconBeam(RenderPipelines.BeaconBeamParameters(it, null)) } +
             listOf(true, false).map { RenderPipelines.clouds(RenderPipelines.CloudParameters(it)) }
         pipelines.flatMapTo(LinkedHashSet()) { pipeline ->
             listOf(false, true).mapNotNull { Features.classify(pipeline, it) }.distinct().flatMap { use ->
                 listOf(use, use.held()).distinct().flatMap { shapes(it, pipeline).map { (shape) -> shape } } +
                     listOfNotNull(caster(use, pipeline))
             }
+        }.apply {
+            val map = RenderPipelines.text(RenderPipelines.TextParameters(TextRenderPipelineVariant.WORLD, null))
+            shapes(Use.HAND, map).forEach { add(it.first) }
         }.toList()
     }
 
