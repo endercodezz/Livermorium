@@ -206,7 +206,7 @@ pub fn discards(source: &str) -> bool {
 }
 
 /// Map a sampler uniform to the resource bound by the client.
-fn resource(name: &str) -> String {
+pub(crate) fn resource(name: &str) -> String {
     let alias = match name {
         "gcolor" => "colortex0",
         "gdepth" => "colortex1",

@@ -1,5 +1,6 @@
 mod compute;
 mod core;
+mod dispatch;
 mod glsl;
 mod ids;
 mod passes;

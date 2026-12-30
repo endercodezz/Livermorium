@@ -135,9 +135,23 @@ fn list<T>(items: impl IntoIterator<Item = T>, text: impl Fn(T) -> String) -> St
 }
 
 fn pass(p: &Pass) -> String {
+    let dispatch = p.dispatch.as_ref().map_or_else(
+        || "null".to_owned(),
+        |d| {
+            format!(
+                r#"{{"local":{:?},"groups":{:?},"scale":{:?},"buffers":{}}}"#,
+                d.local,
+                d.groups,
+                d.scale,
+                list(&d.buffers, |(id, size)| format!(
+                    r#"{{"slot":{id},"bytes":{size}}}"#
+                ))
+            )
+        },
+    );
     let numbers = |v: &[u8]| list(v, ToString::to_string);
     format!(
-        r#"{{"name":{},"vertex":{},"fragment":{},"samplers":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
+        r#"{{"dispatch":{dispatch},"name":{},"vertex":{},"fragment":{},"samplers":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
         quote(&p.name),
         quote(&p.vertex),
         quote(&p.fragment),
