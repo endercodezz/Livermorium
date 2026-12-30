@@ -875,20 +875,26 @@ object WorldSmoke {
             mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), 6)
             yield(after(600))
             shoot("special")
-            fun pixels(color: Int) = shots.getValue("special").count { it and 0xf8f8f8 == color }
-            println("WORLD beacon ${pixels(0xf8f8)} damage ${pixels(0xf800f8)} lightning ${pixels(0xf88000) + pixels(0xf87800)}")
-            check(pixels(0xf8f8) > 100) { "The beacon beam is missing" }
-            check(pixels(0xf800f8) > 100) { "The damage overlay is missing" }
-            check(pixels(0xf88000) + pixels(0xf87800) > 100) { "Lightning is missing" }
+            fun special(shot: String) {
+                fun pixels(color: Int) = shots.getValue(shot).count { it and 0xf8f8f8 == color }
+                val lightning = pixels(0xf88000) + pixels(0xf87800)
+                println("WORLD $shot beacon ${pixels(0xf8f8)} damage ${pixels(0xf800f8)} lightning $lightning")
+                check(pixels(0xf8f8) > 100) { "The beacon beam is missing" }
+                check(pixels(0xf800f8) > 100) { "The damage overlay is missing" }
+                check(lightning > 100) { "Lightning is missing" }
+            }
+            special("special")
             if (System.getenv("VK_INSTANCE_LAYERS") == null) {
                 mc.options.improvedTransparency().set(true)
                 yield(after(800))
                 check(mc.gameRenderer.useImprovedTransparency())
                 shoot("special-oit")
-                val oit = shots.getValue("special-oit")
-                for (color in listOf(0xf8f8, 0xf800f8, 0xf87800)) {
-                    check(oit.count { it and 0xf8f8f8 == color } > 100) { "OIT lost color ${color.toString(16)}" }
-                }
+                special("special-oit")
+                command("tp @s 0.5 200 0.5 0 12")
+                yield(after(600))
+                shoot("slime-oit")
+                val slime = shots.getValue("slime-oit")[index(5.5, 200.25, 5.5)]
+                check(slime and 0xf0f0f0 == 0xf0f000) { "The translucent slime lost its pack color" }
             }
             mc.level!!.destroyBlockProgress(9876, net.minecraft.core.BlockPos(-2, 200, -6), -1)
             command("setblock 2 200 -6 air")
@@ -923,15 +929,21 @@ object WorldSmoke {
         yield(after(2500))
         select("Sunlight")
         shoot("lit")
-        command("setblock 3 202 0 chest")
+        // Place the chest in a different section. Aim its shadow about three blocks ahead.
+        val level = mc.gameRenderer.gameRenderState().levelRenderState
+        val height = 200 + (21 / abs(kotlin.math.tan(level.skyRenderState.sunAngle))).toInt()
+        command("setblock 18 $height 0 chest")
         yield(after(1500))
         shoot("chest-shadow")
+        check(level.blockEntityRenderStates.none { it.blockPos == net.minecraft.core.BlockPos(18, height, 0) }) {
+            "The chest is still in the game's visible set"
+        }
         val chest = shots.getValue("chest-shadow")
         val lit = shots.getValue("lit")
         val shadow = lit.indices.count { (lit[it] shr 8 and 255) - (chest[it] shr 8 and 255) > 24 }
         println("WORLD chest behind camera shades $shadow pixels")
         check(shadow > 100) { "A chest behind the camera casts no shadow" }
-        command("setblock 3 202 0 air")
+        command("setblock 18 $height 0 air")
         command("summon ghast 6.5 203 0.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
         command("tick unfreeze")
         yield(after(1500))

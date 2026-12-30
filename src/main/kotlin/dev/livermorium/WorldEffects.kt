@@ -17,6 +17,8 @@ import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
 import net.minecraft.client.renderer.state.level.CameraRenderState
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState
 import net.minecraft.world.phys.Vec3
+import net.minecraft.world.level.chunk.status.ChunkStatus
+import net.minecraft.core.SectionPos
 import net.minecraft.world.entity.Entity
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.renderpearl.api.commands.RenderPass
@@ -106,21 +108,25 @@ object WorldEffects {
         if (!shown || !casts("entity")) unseen += mc.levelRenderer.entityRenderDispatcher().extractEntity(player, partial)
     }
 
-    /** Read only compiled meshes during level extraction. Global renderers are handled by the game. */
+    /** During client extraction, sections behind the camera may have no compiled mesh yet. Never load chunks. */
     fun unseenBlocks(camera: Vec3, partial: Float, visible: List<BlockEntityRenderState>) {
         if (!casts("block")) return
-        val renderer = Minecraft.getInstance().levelRenderer
-        val area = renderer.viewArea() ?: return
+        val mc = Minecraft.getInstance()
+        val chunks = mc.level?.chunkSource ?: return
+        val dispatcher = mc.levelRenderer.blockEntityRenderDispatcher()
         val seen = visible.mapTo(HashSet()) { it.blockPos }
         val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
-        for (section in area.sections) {
-            val blocks = section.getSectionMesh().renderableBlockEntities
+        val radius = minOf(mc.options.effectiveRenderDistance, kotlin.math.ceil(reach / 16).toInt())
+        val cx = SectionPos.blockToSectionCoord(camera.x)
+        val cz = SectionPos.blockToSectionCoord(camera.z)
+        for (x in cx - radius..cx + radius) for (z in cz - radius..cz + radius) {
+            val chunk = chunks.getChunk(x, z, ChunkStatus.FULL, false) ?: continue
+            val blocks = chunk.blockEntities
             if (blocks.isEmpty()) continue
-            for (block in blocks) {
+            for (block in blocks.values) {
                 val pos = block.blockPos
                 if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || !seen.add(pos)) continue
-                val state = renderer.blockEntityRenderDispatcher()
-                    .tryExtractRenderState<_, BlockEntityRenderState>(block, partial, null, false) ?: continue
+                val state = dispatcher.tryExtractRenderState<_, BlockEntityRenderState>(block, partial, null, false) ?: continue
                 hiddenBlocks += state
                 if (hiddenBlocks.size >= MAX_UNSEEN) return
             }
