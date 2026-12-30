@@ -13,7 +13,7 @@ mod vulkan;
 
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JFloatArray, JLongArray, JObject, JString},
+    objects::{JByteArray, JFloatArray, JIntArray, JLongArray, JObject, JString},
     sys::{jboolean, jbyteArray, jstring},
 };
 use std::{
@@ -86,6 +86,38 @@ extern "system" fn Java_dev_livermorium_Native_asset(
         let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
         let name: String = env.get_string(&name).map_err(|e| e.to_string())?.into();
         shaderpack::asset(&path, &name)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_validateCompute(
+    env: JNIEnv,
+    _: JObject,
+    code: JByteArray,
+    bindings: i64,
+    limits: JIntArray,
+) -> jstring {
+    response(env, |env| {
+        // Three workgroup dimensions, then binding and size of each storage buffer.
+        let n = env.get_array_length(&limits).map_err(|e| e.to_string())? as usize;
+        if !(3..=19).contains(&n) || n.is_multiple_of(2) {
+            return Err("Invalid compute limits".into());
+        }
+        let mut batch = [0; 19];
+        env.get_int_array_region(&limits, 0, &mut batch[..n])
+            .map_err(|e| e.to_string())?;
+        let batch = batch.map(|v| v.max(0) as u32);
+        let kernel = spirv::Kernel {
+            local: [batch[0], batch[1], batch[2]],
+            buffers: batch[3..n]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[slot, size]| (*slot, (*size).into()))
+                .collect(),
+        };
+        let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
+        spirv::compute(&bytes, bindings as u64, &kernel).map(|()| "valid".into())
     })
 }
 

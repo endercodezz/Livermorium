@@ -30,6 +30,8 @@ object Native {
     /** Pack one frame of schema-ordered values into the plan's std140 block. */
     external fun uniforms(id: Long, values: FloatArray): ByteArray
     external fun asset(path: String, name: String): ByteArray
+    /** [limits] holds the workgroup dimensions, then binding and byte size of each storage buffer. */
+    external fun validateCompute(code: ByteArray, bindings: Long, limits: IntArray): String
     external fun validate(code: ByteArray, bindings: Long): String
     external fun release(id: Long)
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String

@@ -1,10 +1,140 @@
 //! Final gate for modules compiled from pack sources. Runs before any driver call.
+use std::collections::{BTreeMap, HashMap};
 
 /// Matrix, Shader, SampledBuffer, ImageQuery and DerivativeControl.
 const CAPABILITIES: [u32; 5] = [0, 1, 46, 50, 51];
 
+/// Every Vulkan device offers at least this much workgroup memory.
+const SHARED_BYTES: u64 = 16384;
+
+/// What the planner promised about a compute program: its workgroup and the bytes behind each storage binding.
+pub struct Kernel {
+    pub local: [u32; 3],
+    pub buffers: BTreeMap<u32, u64>,
+}
+
+/// Lower bounds for the memory a declared type covers. Decorations precede types in every module.
+#[derive(Default)]
+struct Memory {
+    bindings: HashMap<u32, u32>,
+    strides: HashMap<u32, u64>,
+    offsets: HashMap<(u32, u32), u64>,
+    matrices: HashMap<(u32, u32), u64>,
+    constants: HashMap<u32, u64>,
+    sizes: HashMap<u32, u64>,
+    /// Columns or rows, whichever is larger. Either can be the stride count.
+    lanes: HashMap<u32, u64>,
+    pointers: HashMap<u32, u32>,
+    shared: u64,
+}
+
+impl Memory {
+    fn size(&self, id: u32) -> Result<u64, String> {
+        let size = self.sizes.get(&id).copied();
+        size.ok_or_else(|| "Unsized compute memory".into())
+    }
+
+    fn read(&mut self, code: &[u32], kernel: &Kernel) -> Result<(), String> {
+        let id = code.get(1).copied().unwrap_or(0);
+        match *code {
+            [_, _, 33, binding] if code[0] & 0xffff == 71 => {
+                self.bindings.insert(id, binding);
+            }
+            [_, _, 6, stride] if code[0] & 0xffff == 71 => {
+                self.strides.insert(id, stride.into());
+            }
+            [_, _, member, 35, offset] if code[0] & 0xffff == 72 => {
+                self.offsets.insert((id, member), offset.into());
+            }
+            [_, _, member, 7, stride] if code[0] & 0xffff == 72 => {
+                self.matrices.insert((id, member), stride.into());
+            }
+            _ => self.declare(code, id, kernel)?,
+        }
+        Ok(())
+    }
+
+    fn declare(&mut self, code: &[u32], id: u32, kernel: &Kernel) -> Result<(), String> {
+        let size = match (code[0] & 0xffff, &code[1..]) {
+            (20, _) => 4,
+            (21 | 22, [_, bits, ..]) => u64::from(*bits).div_ceil(8),
+            (23 | 24, [_, part, count]) => {
+                let rows = self.lanes.get(part).copied().unwrap_or(0);
+                self.lanes.insert(id, rows.max((*count).into()));
+                self.size(*part)?.saturating_mul((*count).into())
+            }
+            (28, [_, part, count]) => {
+                let count = self.constants.get(count).ok_or("Unsized compute array")?;
+                let stride = self.strides.get(&id).copied();
+                stride
+                    .map_or_else(|| self.size(*part), Ok)?
+                    .saturating_mul(*count)
+            }
+            // The shader reads the length of a trailing array from the bound range.
+            (29, [_, part]) => self.size(*part)?,
+            (30, [_, members @ ..]) => {
+                let mut end = 0u64;
+                for (i, member) in (0u32..).zip(members) {
+                    let offset = self.offsets.get(&(id, i)).copied().unwrap_or(end);
+                    let size = match self.matrices.get(&(id, i)) {
+                        Some(stride) if self.lanes.contains_key(member) => {
+                            stride.saturating_mul(self.lanes[member])
+                        }
+                        _ => self.size(*member)?,
+                    };
+                    end = end.max(offset.saturating_add(size));
+                }
+                end
+            }
+            (32, [_, _, target]) => {
+                self.pointers.insert(id, *target);
+                return Ok(());
+            }
+            (43, [_, constant, value, ..]) => {
+                self.constants.insert(*constant, (*value).into());
+                return Ok(());
+            }
+            (59, [pointer, variable, class @ (4 | 12), ..]) => {
+                let target = self.pointers.get(pointer).ok_or("Untyped compute memory")?;
+                let size = self.size(*target)?;
+                if *class == 4 {
+                    self.shared = self.shared.saturating_add(size);
+                    if self.shared > SHARED_BYTES {
+                        return Err(format!("Shared memory exceeds {SHARED_BYTES} bytes"));
+                    }
+                } else {
+                    let bound = self.bindings.get(variable);
+                    let bytes = bound.and_then(|b| kernel.buffers.get(b));
+                    let bytes = bytes.ok_or("Undeclared storage buffer")?;
+                    if size > *bytes {
+                        return Err(format!(
+                            "Storage block needs {size} bytes, buffer has {bytes}"
+                        ));
+                    }
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        self.sizes.insert(id, size);
+        Ok(())
+    }
+}
+
 /// Check structure, capabilities and resources. "bindings" is a mask of allowed bindings in set 0.
 pub fn validate(bytes: &[u8], bindings: u64) -> Result<(), String> {
+    check(bytes, bindings, None)
+}
+
+/// Like [validate], for one compute entry point that may write images and storage buffers.
+pub fn compute(bytes: &[u8], bindings: u64, kernel: &Kernel) -> Result<(), String> {
+    check(bytes, bindings, Some(kernel))
+}
+
+fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<(), String> {
+    let local = kernel.map(|k| k.local);
+    let mut memory = Memory::default();
+    let mut sizes = 0;
     let (chunks, rest) = bytes.as_chunks::<4>();
     if !rest.is_empty() || !(5..=1 << 20).contains(&chunks.len()) {
         return Err("Invalid SPIR-V size".into());
@@ -22,12 +152,30 @@ pub fn validate(bytes: &[u8], bindings: u64) -> Result<(), String> {
             .filter(|i| !i.is_empty())
             .ok_or("Truncated SPIR-V instruction")?;
         let operand = |n: usize| instruction.get(n).copied().ok_or("Missing SPIR-V operand");
+        if let Some(kernel) = kernel {
+            memory.read(instruction, kernel)?;
+        }
         match opcode {
             17 if !CAPABILITIES.contains(&operand(1)?) => {
                 return Err(format!("Forbidden shader capability {}", operand(1)?));
             }
             10 => return Err("SPIR-V extensions are not allowed".into()),
-            15 => entries += 1,
+            15 => {
+                if local.is_some() && operand(1)? != 5 {
+                    return Err("Expected compute entry point".into());
+                }
+                entries += 1;
+            }
+            16 if local.is_some() && operand(2)? == 17 => {
+                if Some([operand(3)?, operand(4)?, operand(5)?]) != local {
+                    return Err("Unexpected workgroup dimensions".into());
+                }
+                sizes += 1;
+            }
+            59 if local.is_some() && matches!(operand(3)?, 4 | 12) => (),
+            59 if local.is_some() && operand(3)? == 9 => {
+                return Err("Compute push constants are not allowed".into());
+            }
             // Decorations: only descriptor set zero and the declared bindings.
             71 if operand(2)? == 34 && operand(3)? != 0 => {
                 return Err("Unexpected descriptor set".into());
@@ -43,10 +191,15 @@ pub fn validate(bytes: &[u8], bindings: u64) -> Result<(), String> {
                 return Err("Forbidden storage class".into());
             }
             // Image writes, atomics and barriers.
-            99 | 224 | 225 | 227..=242 => return Err("Forbidden shader operation".into()),
+            99 | 224 | 225 | 227..=242 if local.is_none() => {
+                return Err("Forbidden shader operation".into());
+            }
             _ => (),
         }
         at += length;
+    }
+    if local.is_some() && sizes != 1 {
+        return Err("Expected one local size".into());
     }
     if entries != 1 {
         return Err("Expected one shader entry point".into());
@@ -87,5 +240,59 @@ mod tests {
         truncated.extend(0x0004_0011u32.to_le_bytes());
         assert!(validate(&truncated, 0).is_err());
         assert!(validate(&[1, 2, 3], 0).is_err());
+    }
+
+    #[test]
+    fn bounds_compute_memory_and_workgroups() {
+        // struct { uint head; uint tail[count]; } at binding 48 and a shared uint[words].
+        let run = |count: u32, words: u32, bytes: u64, extra: &[u32]| {
+            let code = module(&[
+                &[17, 1],
+                &[15, 5, 1, 0x6e69_616d, 0],
+                &[16, 1, 17, 8, 8, 1],
+                &[71, 20, 33, 48],
+                &[71, 12, 6, 4],
+                &[72, 13, 0, 35, 0],
+                &[72, 13, 1, 35, 4],
+                &[21, 10, 32, 0],
+                &[43, 10, 11, count],
+                &[28, 12, 10, 11],
+                &[30, 13, 10, 12],
+                &[32, 14, 12, 13],
+                &[59, 14, 20, 12],
+                &[43, 10, 15, words],
+                &[28, 16, 10, 15],
+                &[32, 17, 4, 16],
+                &[59, 17, 21, 4],
+                extra,
+            ]);
+            let kernel = Kernel {
+                local: [8, 8, 1],
+                buffers: BTreeMap::from([(48, bytes)]),
+            };
+            compute(&code, 1 << 48, &kernel)
+        };
+        let none: &[u32] = &[224, 1, 2, 3];
+        assert_eq!(run(63, 4096, 256, none), Ok(()));
+        for (result, reason) in [
+            (run(64, 1, 256, none), "needs 260 bytes"),
+            (run(u32::MAX, 1, 256, none), "Storage block"),
+            (run(1, 4097, 256, none), "Shared memory"),
+            (run(1, 1, 256, &[16, 1, 17, 8, 8, 1]), "local size"),
+            (run(1, 1, 256, &[16, 1, 17, 9, 8, 1]), "workgroup"),
+            (run(1, 1, 256, &[59, 14, 22, 12]), "Undeclared storage"),
+            (run(1, 1, 256, &[59, 14, 22, 9]), "push constants"),
+            (run(1, 1, 256, &[71, 22, 33, 49]), "binding 49"),
+            (run(1, 1, 256, &[17, 5345]), "capability"),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+        let fragment = module(&[&[17, 1], &[15, 4, 1, 0x6e69_616d, 0]]);
+        let kernel = Kernel {
+            local: [1; 3],
+            buffers: BTreeMap::new(),
+        };
+        assert!(compute(&fragment, 0, &kernel).is_err());
     }
 }
