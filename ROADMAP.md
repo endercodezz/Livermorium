@@ -40,9 +40,9 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] M: Draw particles, weather and clouds with pack programs.
 - [x] M: Cast shadows from entities and the player.
 - [x] M: Cast colored shadows from glass and water, with separate depth for translucent blocks.
-- [ ] S: Cast shadows from chests and other block entities outside the view.
-- [ ] S: Draw held maps, block breaking, lightning and beacon beams with pack programs.
-- [ ] M: Give packs translucent objects, weather and clouds while improved transparency is on.
+- [x] S: Cast shadows from chests and other block entities outside the view.
+- [x] S: Draw held maps, block breaking, lightning and beacon beams with pack programs.
+- [x] M: Give packs translucent objects, weather and clouds while improved transparency is on.
 - [x] S: Fade new chunks in, as the game and Iris do.
 - [x] S ★: Fill `heldItemId` and `heldItemId2` from `item.properties`.
 - [x] S ★: Fill `relativeEyePosition` and `velocity` for third-person lighting and camera motion.

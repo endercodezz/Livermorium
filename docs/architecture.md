@@ -74,17 +74,21 @@ The chain does not build this geometry. The game batches it as usual, then its o
 
 The game can write many objects into one draw, so each vertex carries a tag in the unused byte of its normal. A table of 255 tags per frame maps it to `entityId` and `blockEntityId`. Objects beyond that limit get no id. No call to Rust is made per object.
 
-The hand is collected before the world is drawn. Packs find it by its depth, so its projection squeezes depth toward the camera as OptiFine does. `depthtex2` holds the depth without the hand. Text on a held map has no pack program, and in that case the game draws the whole hand.
+The hand is collected before the world is drawn. Packs find it by its depth, so its projection squeezes depth toward the camera as OptiFine does. `depthtex2` holds the depth without the hand. A held map uses textured text quads in this pass. World labels stay with the game. If the recorder cannot handle a layer of the hand, the game draws the whole hand.
+
+Breaking overlays, beacon beams and lightning use `gbuffers_damagedblock`, `gbuffers_beaconbeam` and `gbuffers_lightning`. Lightning has vertex colors and no texture, so a program that samples its texture gets white.
+
+With improved transparency, the game submits the same translucent geometry for depth bounds, transmittance and accumulation. The recorder takes the accumulation draws once and uses their ordinary blend and depth state in pack buffers after water. The game skips those draws in all three stages. Unsupported draws still use the game's order-independent transparency. Pack draws use the pack's blending and do not participate in the game's transparency bins.
 
 Pipelines for every state the game declares are built while the chain loads. Others are built when first seen. If a translucent program cannot run, the opaque one for the same objects is used. Complementary writes five images from its translucent entity program, and the game allows four.
 
 ### Shadows of objects and colored light
 
-Entities and block entities in view reuse the recorded draws. Up to 256 entities outside the view are extracted and batched separately each frame, along with the player in first person. Block entities outside the view cast no shadow. The game's round shadow is hidden when the pack draws real ones.
+Entities and block entities in view reuse the recorded draws. Up to 256 entities outside the view are extracted and batched separately each frame, along with the player in first person. Up to 256 additional block entities come from already loaded chunks, including sections that have no compiled mesh. Extraction skips positions already in the camera list, removed objects and positions outside the shadow range plus a 16-block margin. The dispatcher applies its own distance and renderer checks. The game's round shadow is hidden when the pack draws real ones.
 
 The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
 
-Known gaps are block breaking, beacon beam, lightning and line programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
+Known gaps are line programs, compute and geometry stages, 3D textures and image writes, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them. `currentRenderedItemId` is not supported.
 
 ## Renderer contracts for subsequent work
 
