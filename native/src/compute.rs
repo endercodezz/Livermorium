@@ -18,6 +18,17 @@ fn tokens(code: &str) -> Result<Vec<String>> {
     Ok(tokenize(code).into_iter().filter(|s| s != " ").collect())
 }
 
+fn dimensions(values: [&str; 3]) -> Result<[usize; 3]> {
+    let size = values.map(|s| s.parse::<usize>().unwrap_or(0));
+    if !size.iter().all(|d| (1..=256).contains(d))
+        || size[1] * size[2] > 8192
+        || size.iter().product::<usize>() > 2_097_152
+    {
+        return Err("Volume exceeds image budget".into());
+    }
+    Ok(size)
+}
+
 impl Volume {
     pub fn parse(props: &[(String, String)]) -> Result<Option<Self>> {
         let mut volume = None;
@@ -37,13 +48,7 @@ impl Volume {
                 ("rgba16f", "half_float") => "RGBA16_FLOAT",
                 _ => return Err("Unsupported volume format".into()),
             };
-            let size = [x, y, z].map(|s| s.parse::<usize>().unwrap_or(0));
-            if !size.iter().all(|d| (1..=256).contains(d))
-                || size[1] * size[2] > 8192
-                || size.iter().product::<usize>() > 2_097_152
-            {
-                return Err("Volume exceeds image budget".into());
-            }
+            let size = dimensions([x, y, z])?;
             volume = Some(Self {
                 image: image.into(),
                 sampler: (*sampler).into(),
@@ -54,9 +59,30 @@ impl Volume {
         Ok(volume)
     }
 
+    pub fn raw(sampler: &str, spec: &str) -> Result<Self> {
+        let words: Vec<_> = spec.split_whitespace().collect();
+        let [_, "TEXTURE_3D", internal, x, y, z, channels, ty] = words.as_slice() else {
+            return Err("Malformed TEXTURE_3D".into());
+        };
+        let format = match (*internal, *channels, *ty) {
+            ("R8", "RED", "UNSIGNED_BYTE") => "R8_UNORM",
+            ("RGBA8", "RGBA", "UNSIGNED_BYTE") => "RGBA8_UNORM",
+            ("RGBA16F", "RGBA", "HALF_FLOAT") => "RGBA16_FLOAT",
+            ("RGB16F", "RGB", "HALF_FLOAT") => "RGB16_FLOAT",
+            _ => return Err("Unsupported raw volume format".into()),
+        };
+        let size = dimensions([x, y, z])?;
+        Ok(Self {
+            image: String::new(),
+            sampler: sampler.into(),
+            size,
+            format: format.into(),
+        })
+    }
+
     // Store consecutive Z slices in rows. Clamp each bilinear lookup to its own slice.
     pub fn sample(&self, code: &str) -> Result<String> {
-        if !code.contains("sampler3D") {
+        if !code.contains("sampler3D") || !code.contains(&self.sampler) {
             return Ok(code.into());
         }
         let t = tokens(code)?;
@@ -64,6 +90,12 @@ impl Volume {
         let mut i = 0;
         let [x, y, z] = self.size;
         let mut declared = false;
+        let resource = if self.image.is_empty() {
+            self.sampler.as_str()
+        } else {
+            "colortex31"
+        };
+        let function = format!("sampleVolume_{resource}");
         while i < t.len() {
             let s = &t[i..];
             if s.len() >= 4
@@ -74,14 +106,14 @@ impl Volume {
                 && !declared
             {
                 declared = true;
-                out.push_str(&format!("uniform sampler2D colortex31;
-                vec4 sampleVolume(vec3 p) {{
+                out.push_str(&format!("uniform sampler2D {resource};
+                vec4 {function}(vec3 p) {{
                     vec3 size3 = vec3({x},{y},{z});
                     vec3 q = clamp(p*size3-0.5,vec3(0.0),size3-1.0);
                     vec2 a = (q.xy+0.5)/size3.xy;
                     vec2 lo = vec2(a.x,(a.y+floor(q.z))/size3.z);
                     vec2 hi = vec2(a.x,(a.y+ceil(q.z))/size3.z);
-                    return mix(textureLod(colortex31,lo,0.0),textureLod(colortex31,hi,0.0),fract(q.z));
+                    return mix(textureLod({resource},lo,0.0),textureLod({resource},hi,0.0),fract(q.z));
                 }} "));
                 i += 4;
             } else if s.len() >= 4
@@ -90,10 +122,11 @@ impl Volume {
                 && s[2] == self.sampler
                 && s[3] == ","
             {
-                out.push_str("sampleVolume ( ");
+                out.push_str(&function);
+                out.push_str(" ( ");
                 i += 4;
             } else {
-                if s[0] == self.sampler || s[0] == "sampler3D" {
+                if s[0] == self.sampler {
                     return Err("Unsupported volume lookup".into());
                 }
                 out.push_str(&s[0]);

@@ -199,12 +199,18 @@ fn serialize(plan: &Plan, id: i64, gain: f32) -> String {
             b.extent[1],
             b.clear
         )),
-        list(&plan.textures, |(resource, prefix, path)| format!(
-            r#"{{"resource":{},"prefix":{},"path":{}}}"#,
-            quote(resource),
-            quote(prefix),
-            quote(path)
-        )),
+        list(&plan.textures, |t| {
+            let (w, h, format) = t.volume.as_ref().map_or((0, 0, ""), |v| {
+                (v.size[0], v.size[1] * v.size[2], v.format.as_str())
+            });
+            format!(
+                r#"{{"resource":{},"prefix":{},"path":{},"width":{w},"height":{h},"format":{}}}"#,
+                quote(&t.resource),
+                quote(&t.prefix),
+                quote(&t.path),
+                quote(format)
+            )
+        }),
         plan.noise,
         plan.sun_rotation,
         list(&plan.notes, |n| quote(n)),

@@ -265,6 +265,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         Random(0).nextBytes(random)
         upload(noise, random)
         for ((texture, bytes) in source.images) {
+            if (texture.format.isNotEmpty()) {
+                val type = if (texture.format == "RGB16_FLOAT") GpuFormat.RGBA16_FLOAT else GpuFormat.valueOf(texture.format)
+                val target = own(Image(device, "lv-volume", type, texture.width, texture.height))
+                upload(target, bytes)
+                custom += texture to target
+                continue
+            }
             NativeImage.read(bytes).use { image ->
                 val target = own(Image(device, "lv-custom", GpuFormat.RGBA8_UNORM, image.width, image.height))
                 encoder.writeToTexture(target.texture, image.pixelBytes, 0, 0, 0, 0, image.width, image.height)
@@ -594,9 +601,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         pass.setUniform("LvUniforms", uniforms.slice(0, uniformSize))
         for (sampler in stage.plan.samplers) {
             val name = sampler.name
-            val image = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }?.second
+            val texture = custom.lastOrNull { (t, _) -> t.resource == name && stage.plan.name.startsWith(t.prefix) }
             when {
-                image != null -> pass.setUniform(name, image.view, repeat)
+                texture != null -> pass.setUniform(name, texture.second.view, if (texture.first.format.isEmpty()) repeat else linear)
                 name.startsWith("colortex") -> {
                     val index = name.drop(8).toInt()
                     val buffer = buffers.getValue(index)

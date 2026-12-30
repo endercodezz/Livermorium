@@ -64,6 +64,13 @@ pub struct Buffer {
     pub clear: bool,
 }
 
+pub struct Texture {
+    pub resource: String,
+    pub prefix: String,
+    pub path: String,
+    pub volume: Option<crate::compute::Volume>,
+}
+
 pub struct Shadow {
     pub pass: Pass,
     pub size: u32,
@@ -155,7 +162,7 @@ pub struct Plan {
     pub passes: Vec<Pass>,
     pub buffers: BTreeMap<u8, Buffer>,
     /// Sampler resource, optional pass-name prefix and image path inside the shaders folder.
-    pub textures: Vec<(String, String, String)>,
+    pub textures: Vec<Texture>,
     pub noise: u32,
     pub sun_rotation: f32,
     pub layout: Layout,
@@ -493,6 +500,32 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     };
 
     let volume = crate::compute::Volume::parse(&props)?;
+    let mut raw = Vec::new();
+    for (key, spec) in &props {
+        let Some((prefix, sampler)) = key.strip_prefix("texture.").and_then(|s| s.split_once('.'))
+        else {
+            continue;
+        };
+        if spec.split_whitespace().nth(1) != Some("TEXTURE_3D") {
+            continue;
+        }
+        if !matches!(prefix, "prepare" | "deferred" | "composite" | "gbuffers")
+            || !(glsl::color_index(sampler).is_some()
+                || matches!(sampler, "depthtex0" | "depthtex1" | "depthtex2"))
+        {
+            return Err("Unsupported volume binding".into());
+        }
+        if raw.len() >= 4 {
+            return Err("Too many raw volumes".into());
+        }
+        let data = crate::compute::Volume::raw(sampler, spec)?;
+        raw.push(Texture {
+            resource: sampler.to_string(),
+            prefix: prefix.to_string(),
+            path: spec.split_whitespace().next().unwrap().into(),
+            volume: Some(data),
+        });
+    }
     let mut ranked = BTreeMap::new();
     let mut geometry = BTreeSet::new();
     let mut shadow_program = false;
@@ -584,6 +617,13 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 return Err("Volume reserves colortex31".into());
             }
             fragment.code = v.sample(&fragment.code)?;
+        }
+        for texture in &raw {
+            if stem.starts_with(&texture.prefix)
+                && let Some(v) = &texture.volume
+            {
+                fragment.code = v.sample(&fragment.code)?;
+            }
         }
         let mut mipmaps = Vec::new();
         for (name, value) in vertex
@@ -924,7 +964,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             buffer.clear = value != "false";
         }
     }
-    let mut textures = Vec::new();
+    let mut textures = raw;
     if let Some(volume) = volume {
         let [x, y, z] = volume.size;
         if !passes
@@ -986,7 +1026,14 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             continue;
         }
         if value.ends_with(".png") && !value.contains(':') {
-            textures.push((resource, prefix.to_owned(), value.clone()));
+            textures.push(Texture {
+                resource,
+                prefix: prefix.to_owned(),
+                path: value.clone(),
+                volume: None,
+            });
+        } else if value.split_whitespace().nth(1) == Some("TEXTURE_3D") {
+            continue;
         } else {
             notes.push(format!("texture {}", clip(value)));
         }

@@ -446,7 +446,10 @@ object WorldSmoke {
                     zip.putNextEntry(ZipEntry("shaders/$name"))
                     zip.write(text.toByteArray())
                 }
-                file("shaders.properties", "image.field = density rgba rgba8 unsigned_byte true false 8 8 8")
+                file("shaders.properties", "image.field = density rgba rgba8 unsigned_byte true false 8 8 8\n" +
+                    "texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE")
+                zip.putNextEntry(ZipEntry("shaders/ramp.dat"))
+                zip.write(byteArrayOf(0, 0, 0, 0, -128, -128, -128, -128))
                 file("deferred.csh", """
                     layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
                     const ivec3 workGroups = ivec3(2,2,2);
@@ -461,8 +464,10 @@ object WorldSmoke {
                     const vec2 workGroupsRender = vec2(1.0);
                     layout(rgba8) uniform writeonly image2D colorimg0;
                     uniform sampler3D density;
+                    uniform sampler3D colortex5;
                     void main() {
                         vec4 v = texture(density,vec3(1.0,0.0,0.5));
+                        v.g = texture(colortex5,vec3(0.5)).r;
                         imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),v);
                     }
                 """)
@@ -475,7 +480,7 @@ object WorldSmoke {
             val center = pixels.size / shotWidth / 2 * shotWidth + shotWidth / 2
             for (dy in -16..16) for (dx in -56..-24) {
                 val pixel = pixels[center + dy * shotWidth + dx]
-                check((pixel shr 16 and 255) > 248 && (pixel shr 8 and 255) < 8 && (pixel and 255) in 124..132) {
+                check((pixel shr 16 and 255) > 248 && (pixel shr 8 and 255) in 60..68 && (pixel and 255) in 124..132) {
                     "Volume interpolation failed at $dx,$dy: ${pixel.toUInt().toString(16)}"
                 }
             }
