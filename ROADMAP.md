@@ -130,24 +130,27 @@ Make the game itself faster, with or without shaders. The game can be slow befor
 
 Only the client changes. Mob behavior, redstone and world generation stay as they are. Every optimization has a switch, and turns itself off when another mod already does the same job.
 
+See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All three experiments are opt-in.
+
 Measure first:
 
-- [ ] S: Benchmark render distances 16 and 32, flying, chunk loading and a crowd of mobs. Compare with and without Sodium.
-- [ ] S: Split each frame into processor and GPU time, to see which one holds it back.
+- [x] S: Benchmark render distances 16 and 32, flying, chunk loading and a crowd of mobs. Compare with and without Sodium.
+- [x] S: Split each frame into processor and GPU time, to see which one holds it back.
 - [ ] S ★: Repeat on a weak PC. The development PC is too fast to show these problems.
 
 Work together with Sodium:
 
-- [ ] M: Show shadows and pack terrain when Sodium is installed. Today it turns both off.
-- [ ] S: Run the world tests with Sodium in every comparison, so its updates do not break this unnoticed.
+- [x] M: Show shadows and pack terrain with Sodium 0.9.4. See [the GPU checks](docs/validation.md#sodium-terrain-and-shadows).
+- [ ] M: Supply block IDs and section fade to packs with Sodium.
+- [x] S: Run the world tests with Sodium in every comparison, so its updates do not break this unnoticed.
 
 Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast already do:
 
-- [ ] M: Skip mobs and block entities hidden behind walls. They must still cast shadows into view.
-- [ ] M: Draw chests, signs and other block entities in batches.
-- [ ] S: Update distant animations less often.
-- [ ] M: Draw particles in batches and skip the ones outside the view.
-- [ ] M: Smooth out stutter while chunks load.
+- [ ] M: Skip mobs and block entities hidden behind walls. They must still cast shadows into view. The wall test covers farm animals and chests. Sunlight and ZIP packs keep the original draws for shadows.
+- [ ] M: Draw chests, signs and other block entities in batches. The paired test checks existing grouping for chests and signs. Other types remain unverified.
+- [ ] S: Update distant animations less often. Identical poses of distant cows and pigs now share animation work. Moving poses still update each frame.
+- [x] M: Draw particles in batches and skip the ones outside the view. Verified the existing quad particle path with and without Sodium.
+- [ ] M: Smooth out stutter while chunks load. The [timed budget](docs/validation.md#timed-section-budget) improved 32-chunk load p99 in two runs, but frames over 50 ms remain.
 
 Decide after measuring:
 

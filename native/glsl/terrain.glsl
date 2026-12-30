@@ -18,13 +18,43 @@ vec4 lvCorner(int face, int corner, out float v) {
 
 LvTerrain lvTerrain() {
     int corner = gl_VertexIndex & 3;
-    int start = lvStart.x + (gl_VertexIndex >> 2) * 2;
-    uvec4 first = texelFetch(lvFaces, start);
-    uvec4 second = texelFetch(lvFaces, start + 1);
     vec4 data[4];
     vec4 v;
-    for (int i = 0; i < 4; i++) data[i] = lvCorner(int(second.y), i, v[i]);
-    vec3 origin = (vec3(ivec3(first.x, first.x >> 8, first.x >> 16) & 0xFF) - 7.0) / 15.0;
+    vec3 tint;
+    float shade;
+    uint light;
+    int state;
+    vec3 origin;
+    if (lvStart.y < 0) {
+        // Arenas may start a 20-byte vertex on any word boundary.
+        int base = lvStart.x + (gl_VertexIndex & ~3) * 5;
+        for (int i = 0; i < 4; i++) {
+            int at = base + i * 5;
+            uvec3 shifts = uvec3(0, 10, 20);
+            uvec3 hi = (uvec3(texelFetch(lvFaces, at).r) >> shifts) & 1023u;
+            uvec3 lo = (uvec3(texelFetch(lvFaces, at + 1).r) >> shifts) & 1023u;
+            data[i].xyz = vec3(hi * 1024u + lo) / 32768.0 - 8.0;
+            uint uv = texelFetch(lvFaces, at + 3).r;
+            data[i].w = float(uv & 32767u) / 32768.0;
+            v[i] = float((uv >> 16) & 32767u) / 32768.0;
+        }
+        // Occlusion is baked into RGB. Sodium stores no block state.
+        tint = unpackUnorm4x8(texelFetch(lvFaces, base + corner * 5 + 2).r).rgb;
+        shade = 1.0;
+        light = texelFetch(lvFaces, base + corner * 5 + 4).r;
+        state = -1;
+        origin = vec3(0);
+    } else {
+        int start = lvStart.x + (gl_VertexIndex >> 2) * 2;
+        uvec4 first = texelFetch(lvFaces, start);
+        uvec4 second = texelFetch(lvFaces, start + 1);
+        for (int i = 0; i < 4; i++) data[i] = lvCorner(int(second.y), i, v[i]);
+        origin = (vec3(ivec3(first.x, first.x >> 8, first.x >> 16) & 0xFF) - 7.0) / 15.0;
+        shade = float((first.z >> (8 * corner)) & 0xFFu) / 255.0;
+        tint = unpackUnorm4x8(first.y).yzw;
+        light = ((corner >> 1) == 1 ? second.x : first.w) >> (16 * (corner & 1));
+        state = int(second.z);
+    }
     LvTerrain t;
     t.position = origin + data[corner].xyz + vec3(lvChunk - lvDraw.block.xyz) + lvDraw.offset.xyz;
     vec3 e1 = data[1].xyz - data[0].xyz, e2 = data[2].xyz - data[0].xyz;
@@ -37,7 +67,6 @@ LvTerrain lvTerrain() {
     along = dot(along, along) > 0.0 ? normalize(along) : vec3(1.0, 0.0, 0.0);
     t.tangent = vec4(along, dot(cross(along, t.normal), up) < 0.0 ? -1.0 : 1.0);
 
-    float shade = float((first.z >> (8 * corner)) & 0xFFu) / 255.0;
 #ifndef LV_KEEP_SHADE
     // The game multiplies occlusion by a fixed brightness per direction. Packs light faces themselves.
     vec3 axis = abs(t.normal);
@@ -46,7 +75,6 @@ LvTerrain lvTerrain() {
     else if (axis.x > 0.99) shade /= 0.6;
     shade = min(shade, 1.0);
 #endif
-    vec3 tint = unpackUnorm4x8(first.y).yzw;
 #ifdef LV_SEPARATE_AO
     t.color = vec4(tint, shade);
 #else
@@ -54,11 +82,13 @@ LvTerrain lvTerrain() {
 #endif
     t.uv = vec2(data[corner].w, v[corner]);
     t.center = 0.25 * vec2(data[0].w + data[1].w + data[2].w + data[3].w, dot(v, vec4(1.0)));
-    uint light = ((corner >> 1) == 1 ? second.x : first.w) >> (16 * (corner & 1));
     t.light = vec2(light & 0xFFu, (light >> 8) & 0xFFu);
     // Models can be shifted inside their block by less than half a block.
     t.middle = floor(origin + 0.5) + 0.5 - origin - data[corner].xyz;
-    int state = int(second.z);
     t.block = state >= 0 && state < textureSize(lvBlocks) ? texelFetch(lvBlocks, state).r : -1;
+    if (lvStart.y < 0) {
+        vec3 center = 0.25 * (data[0].xyz + data[1].xyz + data[2].xyz + data[3].xyz);
+        t.middle = floor(center - t.normal * 0.001) + 0.5 - data[corner].xyz;
+    }
     return t;
 }

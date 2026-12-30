@@ -7,8 +7,15 @@ plugins {
 
 group = "dev.livermorium"
 version = "0.2.0"
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven("https://api.modrinth.com/maven") }
+        filter { includeModule("maven.modrinth", "sodium") }
+    }
+}
 dependencies {
+    compileOnly("maven.modrinth:sodium:Q5eO2uNw") // 0.9.4 for 26.4.x, never packaged
     testImplementation("junit:junit:4.13.2")
     minecraft("com.mojang:minecraft:" + providers.gradleProperty("minecraftVersion").getOrElse("26.4.1"))
     implementation("net.fabricmc:fabric-loader:0.20.1")
@@ -60,7 +67,9 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
-    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"" else ""
+    val probes = if (providers.gradleProperty("worldTest").orNull == "batches")
+        ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"$probes" else ""
     inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }
@@ -110,6 +119,12 @@ tasks.test {
 loom {
     runs.named("client") {
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
+        if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
+            jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true", "-Dlivermorium.chunkBudget=true")
+        }
+        if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
+        if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
+        if (gpuTest && worldTest == "walls") jvmArguments.add("-Dlivermorium.walls=true")
         if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")
         providers.gradleProperty("runSuffix").orNull?.let { jvmArguments.add("-Dlv.runSuffix=-$it") }
         if (gpuTest && providers.gradleProperty("showWindow").isPresent) jvmArguments.add("-Dlv.showWindow=true")

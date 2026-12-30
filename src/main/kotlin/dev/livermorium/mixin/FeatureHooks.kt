@@ -14,6 +14,7 @@ import com.mojang.renderpearl.api.pipeline.RenderPassLayout
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import dev.livermorium.Features
 import dev.livermorium.Tagged
+import dev.livermorium.Walls
 import dev.livermorium.WorldEffects
 import net.minecraft.client.Camera
 import net.minecraft.client.DeltaTracker
@@ -38,6 +39,7 @@ import net.minecraft.client.renderer.rendertype.PreparedRenderType
 import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.client.renderer.state.level.CameraRenderState
 import net.minecraft.client.renderer.state.level.PlayerRenderState
+import net.minecraft.world.level.block.entity.BlockEntity
 import net.minecraft.world.level.block.state.BlockState
 import org.lwjgl.system.MemoryUtil
 import org.spongepowered.asm.mixin.Mixin
@@ -89,7 +91,7 @@ abstract class ExtractHooks {
         fade: Long, original: Operation<Boolean>): Boolean {
         val visible = original.call(extractor, entity, frustum, x, y, z, partial, fade)
         if (!visible) WorldEffects.unseen(entity, partial, x, y, z)
-        return visible
+        return visible && !Walls.hidden(entity, partial)
     }
 
     @Inject(method = ["extractVisibleEntities"], at = [At("RETURN")])
@@ -104,6 +106,12 @@ interface BlockEntityAccess {
 
 @Mixin(BlockEntityRenderDispatcher::class)
 abstract class BlockEntityHooks {
+    @Inject(method = ["tryExtractRenderState"], at = [At("HEAD")], cancellable = true)
+    private fun cull(block: BlockEntity, partial: Float, overlay: ModelFeatureRenderer.CrumblingOverlay?, outline: Boolean,
+        ci: CallbackInfoReturnable<BlockEntityRenderState>) {
+        if (!outline && overlay == null && Walls.hidden(block)) ci.returnValue = null
+    }
+
     @Inject(method = ["submit"], at = [At("HEAD")])
     private fun begin(state: BlockEntityRenderState, poses: PoseStack, output: SubmitNodeCollector, camera: CameraRenderState,
         ci: CallbackInfo) = Features.block((state as BlockEntityAccess).livermoriumBlock())

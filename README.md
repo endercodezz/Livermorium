@@ -6,7 +6,7 @@ Without a shader pack, Minecraft draws the world itself. Livermorium adds a shad
 
 ## Install and use
 
-Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. With Sodium 0.9.4 effects run, but without shadows or pack-drawn terrain, because Sodium keeps terrain in its own buffers. Other mods are untested. Effects need the game's Vulkan backend.
+Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Sodium 0.9.4 for 26.4.x supports shadows and pack terrain on Vulkan devices with multi-draw indirect and nonzero first instance. Pack terrain with Sodium lacks block IDs and chunk fade. Other Sodium versions and installations with Iris, Nvidium or VulkanMod do not use this integration. Other mods are untested. Effects need the game's Vulkan backend.
 
 Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change **F9** and **F8** under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
 
@@ -21,6 +21,14 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
 
 Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain, entities and the player).
+
+### Experimental client optimizations
+
+Each switch is a JVM argument. All three default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
+
+- `-Dlivermorium.walls=true` skips cows, pigs, sheep, chickens, ordinary and trapped chests and signs when a nearby solid wall covers their padded bounds. This uses a copy of the compiled section's solid mask, up to 512 bytes of bits per section. It skips the optimization with Sunlight and ZIP packs so objects can still cast shadows, and with EntityCulling, MoreCulling or VulkanMod. Custom models that extend far outside their bounds may be hidden incorrectly.
+- `-Dlivermorium.poses=true` reuses consecutive identical chest lid poses and poses of cows and pigs at least 16 blocks away within a model batch. It leaves motion and game ticks alone. ImmediatelyFast, Entity Model Features, MoreCulling and EntityCulling also disable this switch.
+- `-Dlivermorium.chunkBudget=true` limits new distant section snapshots to a 0.5 ms window per extraction, allowing at least two when ready and at most 32. A single copy can overrun the window. Sections within two chunks of the camera, edits by the player and rebuilds keep their usual priority. Distant terrain may appear later. The [timing tests](docs/validation.md#timed-section-budget) still show occasional long frames. VulkanMod, Bobby, C2ME and Nvidium also disable it.
 
 ## Shader packs
 
@@ -96,6 +104,12 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
+
+### Paired world tests
+
+With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all three optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
+
+For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 
