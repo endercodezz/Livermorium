@@ -14,6 +14,8 @@ import net.minecraft.client.renderer.entity.state.AvatarRenderState
 import net.minecraft.client.renderer.entity.state.EntityRenderState
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher
 import net.minecraft.client.renderer.state.level.CameraRenderState
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState
+import net.minecraft.world.phys.Vec3
 import net.minecraft.world.entity.Entity
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.renderpearl.api.commands.RenderPass
@@ -76,6 +78,7 @@ object WorldEffects {
     private var frame: FeatureRenderDispatcher.PreparedFrame? = null
     /** States of objects outside the view that may still cast a shadow into it, and the player last. */
     private val unseen = ArrayList<EntityRenderState>()
+    private val hiddenBlocks = ArrayList<BlockEntityRenderState>()
     private val storage = SubmitNodeStorage()
     /** Set while the game's hand code runs early, to collect the hand for the pack. */
     private var hand: Recorder? = null
@@ -102,7 +105,30 @@ object WorldEffects {
         if (!shown || !casts("entity")) unseen += mc.levelRenderer.entityRenderDispatcher().extractEntity(player, partial)
     }
 
-    fun extracting() = unseen.clear()
+    /** Read only compiled meshes during level extraction. Global renderers are handled by the game. */
+    fun unseenBlocks(camera: Vec3, partial: Float, visible: List<BlockEntityRenderState>) {
+        if (!casts("block")) return
+        val renderer = Minecraft.getInstance().levelRenderer
+        val area = renderer.viewArea() ?: return
+        val seen = visible.mapTo(HashSet()) { it.blockPos }
+        val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
+        for (section in area.sections) {
+            val blocks = section.getSectionMesh().renderableBlockEntities
+            for (block in blocks) {
+                val pos = block.blockPos
+                if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || !seen.add(pos)) continue
+                val state = renderer.blockEntityRenderDispatcher()
+                    .tryExtractRenderState<_, BlockEntityRenderState>(block, partial, null, false) ?: continue
+                hiddenBlocks += state
+                if (hiddenBlocks.size >= MAX_UNSEEN) return
+            }
+        }
+    }
+
+    fun extracting() {
+        unseen.clear()
+        hiddenBlocks.clear()
+    }
 
     fun submitting(state: EntityRenderState) = Features.entity(state.entityType,
         state is AvatarRenderState && state.id == Minecraft.getInstance().player?.id)
@@ -113,7 +139,7 @@ object WorldEffects {
         frame = null
         handTaken = false
         Features.begin(chain?.source?.takeIf { running })
-        if (!running) return unseen.clear()
+        if (!running) return extracting()
         try {
             val state = renderer.gameRenderState().levelRenderState
             draws.sorted = renderer.useImprovedTransparency()
@@ -131,8 +157,8 @@ object WorldEffects {
                     handTaken = true
                 }
             }
-            if (unseen.isNotEmpty()) draws.unseen = shadows(state.cameraRenderState)
-        } catch (e: Exception) { fail(e) } finally { unseen.clear() }
+            if (unseen.isNotEmpty() || hiddenBlocks.isNotEmpty()) draws.unseen = shadows(state.cameraRenderState)
+        } catch (e: Exception) { fail(e) } finally { extracting() }
     }
 
     private fun shadows(camera: CameraRenderState): List<FeatureDraw> {
@@ -140,6 +166,13 @@ object WorldEffects {
         val poses = PoseStack()
         for (state in unseen) renderer.entityRenderDispatcher().submit(state, camera, state.x - camera.pos.x, state.y - camera.pos.y,
             state.z - camera.pos.z, poses, storage)
+        for (state in hiddenBlocks) {
+            val pos = state.blockPos
+            poses.pushPose()
+            poses.translate(pos.x - camera.pos.x, pos.y - camera.pos.y, pos.z - camera.pos.z)
+            renderer.blockEntityRenderDispatcher().submit(state, poses, storage, camera)
+            poses.popPose()
+        }
         val recorder = Recorder.idle { true }
         (renderer as LevelAccess).livermoriumFeatures().prepareFrame(storage).use {
             it.executeSolid(recorder)

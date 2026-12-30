@@ -880,6 +880,15 @@ object WorldSmoke {
         yield(after(2500))
         select("Sunlight")
         shoot("lit")
+        command("setblock 3 202 0 chest")
+        yield(after(1500))
+        shoot("chest-shadow")
+        val chest = shots.getValue("chest-shadow")
+        val lit = shots.getValue("lit")
+        val shadow = lit.indices.count { (lit[it] shr 8 and 255) - (chest[it] shr 8 and 255) > 24 }
+        println("WORLD chest behind camera shades $shadow pixels")
+        check(shadow > 100) { "A chest behind the camera casts no shadow" }
+        command("setblock 3 202 0 air")
         command("summon ghast 6.5 203 0.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
         command("tick unfreeze")
         yield(after(1500))

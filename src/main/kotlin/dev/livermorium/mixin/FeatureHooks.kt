@@ -83,6 +83,10 @@ abstract class ExtractHooks {
     private fun begin(camera: Camera, frustum: Frustum, delta: DeltaTracker, output: LevelRenderState, ci: CallbackInfo) =
         WorldEffects.extracting()
 
+    @Inject(method = ["extractVisibleBlockEntities"], at = [At("RETURN")])
+    private fun blocks(camera: Camera, partial: Float, output: LevelRenderState, ci: CallbackInfo) =
+        WorldEffects.unseenBlocks(camera.position(), partial, output.blockEntityRenderStates)
+
     @WrapOperation(method = ["extractVisibleEntities"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/extract/LevelExtractor;isEntityVisible(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDDFJ)Z")])
     private fun hidden(extractor: LevelExtractor, entity: Entity, frustum: Frustum, x: Double, y: Double, z: Double, partial: Float,
