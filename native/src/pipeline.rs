@@ -3,6 +3,7 @@
 //! Other geometry stays with the game and is reported.
 use crate::glsl::{self, Geometry, Kind};
 use crate::ids::{self, Block};
+use crate::images::{Image, Images, Volume};
 use crate::preprocess::{self, Mode};
 use crate::shaderpack::{Sources, clip};
 use crate::uniforms::Layout;
@@ -49,6 +50,8 @@ pub struct Pass {
     pub vertex: String,
     pub fragment: String,
     pub samplers: Vec<(String, u32)>,
+    /// The pack's own storage images this program writes or loads.
+    pub images: Vec<(String, u32)>,
     /// Color buffers written, in attachment order. Empty means the game's color target.
     pub targets: Vec<u8>,
     /// Color buffers that need a mip chain before this pass.
@@ -62,7 +65,9 @@ pub struct Pass {
 
 #[derive(Clone)]
 pub struct Buffer {
-    pub extent: [usize; 2],
+    /// Fixed size, or zeros and a scale of the screen.
+    pub extent: [u32; 2],
+    pub scale: [f32; 2],
     pub format: String,
     pub clear: bool,
 }
@@ -71,7 +76,7 @@ pub struct Texture {
     pub resource: String,
     pub prefix: String,
     pub path: String,
-    pub volume: Option<crate::compute::Volume>,
+    pub volume: Option<Volume>,
 }
 
 pub struct Shadow {
@@ -166,6 +171,7 @@ pub struct Plan {
     pub buffers: BTreeMap<u8, Buffer>,
     /// Sampler resource, optional pass-name prefix and image path inside the shaders folder.
     pub textures: Vec<Texture>,
+    pub images: Vec<Image>,
     pub noise: u32,
     pub sun_rotation: f32,
     pub layout: Layout,
@@ -371,6 +377,20 @@ fn buffer_constant(name: &str, suffix: &str) -> Option<u8> {
     }
 }
 
+/// Size of buffers without a "size.buffer" property.
+const SCREEN: ([u32; 2], [f32; 2]) = ([0, 0], [1.0, 1.0]);
+
+/// Whole numbers are texels. Numbers with a decimal point are parts of the screen.
+fn buffer_size(value: &str) -> Option<([u32; 2], [f32; 2])> {
+    let (x, y) = value.split_once(' ')?;
+    if value.contains('.') {
+        let part = |s: &str| s.parse::<f32>().ok().filter(|v| *v > 0.0 && *v <= 2.0);
+        return Some(([0, 0], [part(x)?, part(y)?]));
+    }
+    let texels = |s: &str| s.parse::<u32>().ok().filter(|v| (1..=8192).contains(v));
+    Some(([texels(x)?, texels(y)?], [1.0, 1.0]))
+}
+
 /// Order of a fullscreen program: prepare, deferred, composite, final.
 fn rank(stem: &str) -> Option<u32> {
     if stem == "final" {
@@ -502,33 +522,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         Ok(true)
     };
 
-    let volume = crate::compute::Volume::parse(&props)?;
-    let mut raw = Vec::new();
-    for (key, spec) in &props {
-        let Some((prefix, sampler)) = key.strip_prefix("texture.").and_then(|s| s.split_once('.'))
-        else {
-            continue;
-        };
-        if spec.split_whitespace().nth(1) != Some("TEXTURE_3D") {
-            continue;
-        }
-        if !matches!(prefix, "prepare" | "deferred" | "composite" | "gbuffers")
-            || !(glsl::color_index(sampler).is_some()
-                || matches!(sampler, "depthtex0" | "depthtex1" | "depthtex2"))
-        {
-            return Err("Unsupported volume binding".into());
-        }
-        if raw.len() >= 4 {
-            return Err("Too many raw volumes".into());
-        }
-        let data = crate::compute::Volume::raw(sampler, spec)?;
-        raw.push(Texture {
-            resource: sampler.to_string(),
-            prefix: prefix.to_string(),
-            path: spec.split_whitespace().next().unwrap().into(),
-            volume: Some(data),
-        });
-    }
+    let declared = Images::parse(&props, files)?;
     let mut ranked = BTreeMap::new();
     let mut geometry = BTreeSet::new();
     let mut shadow_program = false;
@@ -595,60 +589,29 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     };
     let mut build = |stem: &str, kind: Kind, layout: &mut Layout| -> Result<Pass> {
         let kernel = stem.strip_suffix(".csh");
-        let mut fragment = if let Some(base) = kernel {
+        let scope = declared.scope(stem);
+        let fragment = if let Some(base) = kernel {
             let mut output =
                 stage(&format!("{dir}{base}.csh"))?.ok_or("Missing compute program")?;
-            if volume.is_none() {
-                for texture in raw.iter().filter(|t| stem.starts_with(&t.prefix)) {
-                    if let Some(v) = &texture.volume {
-                        output.code = v.sample(&output.code)?;
-                    }
+            let mut pass = crate::dispatch::compile(stem, &output.code, layout, &props, &scope)?;
+            for (name, value) in std::mem::take(&mut output.constants) {
+                let Some(index) = buffer_constant(&name, "MipmapEnabled") else {
+                    constants.insert(name, value);
+                    continue;
+                };
+                let sampled = |(s, _): &(String, u32)| glsl::color_index(s) == Some(index);
+                if value == "true"
+                    && pass.samplers.iter().any(sampled)
+                    && !pass.mipmaps.contains(&index)
+                {
+                    pass.mipmaps.push(index);
                 }
-                let mut pass = crate::dispatch::compile(stem, &output.code, layout, &props)?;
-                for (name, value) in output.constants {
-                    let Some(index) = buffer_constant(&name, "MipmapEnabled") else {
-                        constants.insert(name, value);
-                        continue;
-                    };
-                    let sampled = |(s, _): &(String, u32)| glsl::color_index(s) == Some(index);
-                    if value == "true"
-                        && pass.samplers.iter().any(sampled)
-                        && !pass.mipmaps.contains(&index)
-                    {
-                        pass.mipmaps.push(index);
-                    }
-                }
-                return Ok(pass);
             }
-            let (code, index) = crate::compute::lower(&output.code, volume.as_ref())?;
-            output.code = code;
-            output.targets = Some(vec![index]);
-            output
+            return Ok(pass);
         } else {
             stage(&format!("{dir}{stem}.fsh"))?.ok_or("Missing fragment stage")?
         };
-        let vertex = if kernel.is_some() {
-            None
-        } else {
-            stage(&format!("{dir}{stem}.vsh"))?
-        };
-        if let Some(v) = &volume {
-            if fragment.code.contains("colortex31")
-                || vertex
-                    .as_ref()
-                    .is_some_and(|s| s.code.contains("colortex31"))
-            {
-                return Err("Volume reserves colortex31".into());
-            }
-            fragment.code = v.sample(&fragment.code)?;
-        }
-        for texture in &raw {
-            if stem.starts_with(&texture.prefix)
-                && let Some(v) = &texture.volume
-            {
-                fragment.code = v.sample(&fragment.code)?;
-            }
-        }
+        let vertex = stage(&format!("{dir}{stem}.vsh"))?;
         let mut mipmaps = Vec::new();
         for (name, value) in vertex
             .iter()
@@ -682,7 +645,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             separate_ao: property("separateAo") == Some("true"),
             alpha_test,
         };
-        let linked = glsl::link(&code, &fragment.code, kind, shape, layout)?;
+        let linked = glsl::link(&code, &fragment.code, kind, shape, layout, &scope)?;
         let mut targets = Vec::new();
         if kind.shadow() {
             // Shadow maps have two color images. Outputs meant for others are dropped.
@@ -751,6 +714,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             vertex: linked.vertex,
             fragment: linked.fragment,
             samplers: linked.samplers,
+            images: linked.images,
             targets,
             mipmaps,
             flips,
@@ -902,7 +866,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     };
     let mut casts = Vec::new();
     // Without a shadow program the map stays empty, which reads as fully lit.
-    if samples("shadow") && shadow_program {
+    // Packs also use it to record blocks in their own images.
+    if (samples("shadow") || samples("image.")) && shadow_program {
         shadow_pass =
             Some(build("shadow", Kind::Shadow, &mut layout).map_err(|e| format!("shadow: {e}"))?);
         let everyone = on("shadowEntities", true);
@@ -969,7 +934,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             (
                 index,
                 Buffer {
-                    extent: [0, 0],
+                    extent: SCREEN.0,
+                    scale: SCREEN.1,
                     format: "RGBA8_UNORM".into(),
                     clear: true,
                 },
@@ -987,6 +953,21 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             buffer_constant(name, "Clear").and_then(|index| buffers.get_mut(&index))
         {
             buffer.clear = value != "false";
+        }
+    }
+    for (key, value) in &props {
+        let Some(index) = key
+            .strip_prefix("size.buffer.")
+            .and_then(|name| buffer_constant(name, ""))
+        else {
+            continue;
+        };
+        let size = buffer_size(value).ok_or_else(|| format!("Invalid {key} {}", clip(value)))?;
+        if index == 0 && size != SCREEN {
+            return Err("colortex0 must match the screen".into());
+        }
+        if let Some(buffer) = buffers.get_mut(&index) {
+            (buffer.extent, buffer.scale) = size;
         }
     }
     let mut storage_formats = BTreeMap::new();
@@ -1028,32 +1009,55 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             }
         }
     }
-    let mut textures = raw;
-    if let Some(volume) = volume {
-        let [x, y, z] = volume.size;
-        if !passes
-            .iter()
-            .any(|p| p.name.ends_with(".csh") && p.targets == [31])
-            || passes
-                .iter()
-                .chain(&terrain)
-                .chain(&water)
-                .chain(&sky_basic)
-                .chain(&sky_textured)
-                .chain(features.iter().map(|f| &f.pass))
-                .any(|p| {
-                    p.mipmaps.contains(&31)
-                        || ((p.flips.contains(&31) || p.targets.contains(&31))
-                            && !(p.name.ends_with(".csh") && p.targets == [31] && p.flips == [31]))
-                })
+    let mut everything: Vec<&Pass> = passes
+        .iter()
+        .chain(&terrain)
+        .chain(&water)
+        .chain(&sky_basic)
+        .chain(&sky_textured)
+        .chain(features.iter().map(|f| &f.pass))
+        .collect();
+    for pass in &everything {
+        let mut sizes = pass.targets.iter().map(|t| {
+            let b = &buffers[t];
+            (b.extent, b.scale)
+        });
+        let Some(first) = sizes.next() else {
+            continue;
+        };
+        // Compute programs choose their own area. Other programs draw into all targets at once.
+        if pass.dispatch.is_none()
+            && (sizes.any(|s| s != first)
+                || !passes.iter().any(|p| std::ptr::eq(p, *pass)) && first != SCREEN)
         {
-            return Err("Volume needs a dedicated compute writer".into());
+            return Err(format!("{}: targets differ in size", pass.name));
         }
-        let b = buffers.get_mut(&31).ok_or("No volume buffer")?;
-        b.extent = [x, y * z];
-        b.format = volume.format;
-        b.clear = true;
     }
+    everything.extend(shadow.iter().map(|s| &s.pass).chain(&caster));
+    let named = |resource: &str| {
+        everything.iter().any(|p| {
+            let mut all = p.samplers.iter().chain(&p.images);
+            all.any(|(name, _)| name == resource)
+        })
+    };
+    let Images {
+        mut images,
+        volumes,
+        ..
+    } = declared;
+    images.retain(|image| named(&image.resource()));
+    Images::check_budget(images.iter())?;
+    let mut textures: Vec<_> = volumes
+        .into_iter()
+        .enumerate()
+        .map(|(index, volume)| Texture {
+            resource: format!("volume{index}"),
+            prefix: String::new(),
+            path: volume.path.clone(),
+            volume: Some(volume),
+        })
+        .filter(|texture| named(&texture.resource))
+        .collect();
     for (key, value) in &props {
         let Some(name) = key.strip_prefix("texture.") else {
             continue;
@@ -1070,9 +1074,6 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             continue;
         }
         let index = buffer_constant(sampler, "");
-        if index == Some(31) && buffers.get(&31).is_some_and(|b| b.extent != [0, 0]) {
-            return Err("Volume and custom texture share colortex31".into());
-        }
         let resource = match index {
             Some(index) => format!("colortex{index}"),
             None if sampler == "noisetex" => "noisetex".into(),
@@ -1158,6 +1159,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .collect();
     passes.retain(|p| {
         p.dispatch.is_some()
+            || !p.images.is_empty()
             || p.targets.is_empty()
             || p.flips != p.targets
             || p.targets
@@ -1183,6 +1185,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         passes,
         buffers,
         textures,
+        images,
         noise: number("noiseTextureResolution", 256.0, 16.0, 1024.0) as u32,
         sun_rotation: number("sunPathRotation", 0.0, -90.0, 90.0),
         layout,
@@ -1581,7 +1584,11 @@ mod tests {
         );
         assert_eq!(made.passes[4].mipmaps, [0]);
         assert!(made.passes[4].flips.is_empty());
-        assert!(made.passes[4].fragment.contains("sampleVolume_colortex5"));
+        assert!(
+            made.passes[4]
+                .fragment
+                .contains("uniform sampler3D colortex5")
+        );
         assert_eq!(made.buffers[&1].format, "RGBA16_FLOAT");
         assert!(!made.buffers[&1].clear);
     }
@@ -1607,6 +1614,46 @@ mod tests {
             names(&files, world, &[]),
             ["composite", "composite1.csh", "final"]
         );
+    }
+
+    #[test]
+    fn reads_buffer_sizes() {
+        assert_eq!(buffer_size("0.5 1.0"), Some(([0, 0], [0.5, 1.0])));
+        assert_eq!(buffer_size("192 108"), Some(([192, 108], [1.0, 1.0])));
+        for bad in [
+            "", "192", "0 8", "9000 8", "0.0 1.0", "3.0 1.0", "NaN. 1.0", "-1 5",
+        ] {
+            assert_eq!(buffer_size(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn plans_shadows_that_only_fill_an_image() {
+        let read = "uniform sampler3D light; void main(){ gl_FragColor = texelFetch(light, ivec3(0), 0); }";
+        let mut files = sources(&[
+            (
+                "shaders.properties",
+                "image.voxels = light rgba rgba8 unsigned_byte true false 8 8 8",
+            ),
+            (
+                "shadow.vsh",
+                "writeonly uniform image3D voxels; void main(){ gl_Position = ftransform(); imageStore(voxels, ivec3(0), gl_Color); }",
+            ),
+            ("shadow.fsh", "void main(){ gl_FragData[0] = vec4(1.0); }"),
+            ("final.fsh", read),
+        ]);
+        let planned = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        assert_eq!(planned.images.len(), 1);
+        assert_eq!(
+            planned.shadow.unwrap().pass.images,
+            [("image.voxels".into(), 40)]
+        );
+        files.insert(
+            "final.fsh".into(),
+            "void main(){ gl_FragColor = vec4(1.0); }".into(),
+        );
+        let unread = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        assert!(unread.shadow.is_none() && unread.images.is_empty());
     }
 
     #[test]

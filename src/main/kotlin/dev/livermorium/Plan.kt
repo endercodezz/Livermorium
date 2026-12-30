@@ -18,6 +18,7 @@ internal const val TERRAIN_BINDING = 1
 internal const val BLOCK_BINDING = 2
 
 // Filled by Gson from the native planner. Property names are the wire format.
+/** A resource and where a program expects it. */
 internal class SamplerPlan(val name: String, val binding: Int)
 /** A storage buffer of the pack, bound at 48 + [slot]. */
 internal class StoragePlan(val slot: Int, val bytes: Int)
@@ -25,16 +26,23 @@ internal class StoragePlan(val slot: Int, val bytes: Int)
 internal class DispatchPlan(val local: IntArray, val groups: IntArray, val scale: FloatArray, val buffers: List<StoragePlan>)
 /** With a [dispatch], [fragment] holds a compute program and [targets] the images it writes in place. */
 internal class PassPlan(val dispatch: DispatchPlan?, val name: String, val vertex: String, val fragment: String, val samplers: List<SamplerPlan>,
-    val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>,
+    val images: List<SamplerPlan>, val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>,
     val blend: List<String>)
 internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float)
 /** One program and the kinds of [Use] it draws. */
 internal class FeaturePlan(val uses: List<String>, val pass: PassPlan)
 internal class BlockPlan(val id: Int, val name: String, val states: List<String>)
 internal class ItemPlan(val id: Int, val name: String)
-internal class BufferPlan(val index: Int, val format: String, val width: Int, val height: Int, val clear: Boolean)
+internal class BufferPlan(val index: Int, val format: String, val width: Int, val height: Int, val scale: FloatArray,
+    val clear: Boolean) {
+    /** Fixed size, or a part of the screen. */
+    fun width(screen: Int) = if (width > 0) width else maxOf(1, (screen * scale[0]).toInt())
+    fun height(screen: Int) = if (height > 0) height else maxOf(1, (screen * scale[1]).toInt())
+}
+/** A storage image of the pack. [depth] is zero for a 2D image. */
+internal class ImagePlan(val name: String, val width: Int, val height: Int, val depth: Int, val format: String, val clear: Boolean)
 internal class TexturePlan(val resource: String, val prefix: String, val path: String,
-    val width: Int, val height: Int, val format: String) {
+    val width: Int, val height: Int, val depth: Int, val format: String, val clamp: Boolean, val blur: Boolean) {
     fun decode(bytes: ByteArray): ByteArray {
         if (format.isEmpty()) return image(bytes)
         val stride = when (format) {
@@ -44,7 +52,7 @@ internal class TexturePlan(val resource: String, val prefix: String, val path: S
             "RGBA16_FLOAT" -> 8
             else -> error("Unknown volume format")
         }
-        val count = width * height
+        val count = width * height * depth
         require(bytes.size == count * stride) { "Wrong byte count for $path" }
         if (stride != 6) return bytes
         // RenderPearl uses RGBA for an RGB half-float texture. Fill alpha with 1.0.
@@ -60,10 +68,11 @@ internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val 
     val skyBasic: PassPlan?, val skyTextured: PassPlan?, val features: List<FeaturePlan>, val caster: PassPlan?,
     val casts: List<String>, val entities: List<ItemPlan>, val hidden: List<String>,
     val blocks: List<BlockPlan>, val items: List<ItemPlan>?, val passes: List<PassPlan>,
-    val buffers: List<BufferPlan>, val textures: List<TexturePlan>, val noise: Int, val sunRotation: Float,
+    val buffers: List<BufferPlan>, val textures: List<TexturePlan>, val images: List<ImagePlan>, val noise: Int, val sunRotation: Float,
     val notes: List<String>)
 
-internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: ByteArray)
+/** Validated SPIR-V. Compute programs also need [shared] bytes of workgroup memory. */
+internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: ByteArray, val shared: Int = 0)
 
 /** A plan with validated SPIR-V. Owns the native uniform layout until [close]. */
 internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?,
@@ -101,15 +110,15 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?,
 
 private fun stage(pass: PassPlan, terrain: Boolean): Stage {
     var fragment = 1L shl UNIFORM_BINDING
-    pass.samplers.forEach { fragment = fragment or (1L shl it.binding) }
+    (pass.samplers + pass.images).forEach { fragment = fragment or (1L shl it.binding) }
     pass.dispatch?.let { d ->
         for (i in pass.targets.indices) fragment = fragment or (1L shl (32 + i))
         for (ssbo in d.buffers) fragment = fragment or (1L shl (48 + ssbo.slot))
         val code = compileShader(pass.name, shaderc_compute_shader, pass.fragment)
         val limits = d.local + d.buffers.flatMap { listOf(48 + it.slot, it.bytes) }
         val verdict = Native.validateCompute(code, fragment, limits)
-        check(verdict == "valid") { "${pass.name}: ${verdict.removePrefix("Error: ")}" }
-        return Stage(pass, byteArrayOf(), code)
+        check(verdict.startsWith("valid ")) { "${pass.name}: ${verdict.removePrefix("Error: ")}" }
+        return Stage(pass, byteArrayOf(), code, verdict.removePrefix("valid ").toInt())
     }
     // A sampler may appear in either stage, terrain data only in vertex stages that decode it.
     val vertex = if (terrain) fragment or (1L shl TERRAIN_BINDING) or (1L shl BLOCK_BINDING) else fragment

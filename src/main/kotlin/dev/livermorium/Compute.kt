@@ -62,6 +62,7 @@ internal class Kernel(device: GpuDevice, private val stage: Stage) : AutoCloseab
     private val types = buildMap {
         put(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
         for (s in plan.samplers) put(s.binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+        for (i in plan.images) put(i.binding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
         for (i in plan.targets.indices) put(32 + i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
         for (b in dispatch.buffers) put(48 + b.slot, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
     }
@@ -79,7 +80,9 @@ internal class Kernel(device: GpuDevice, private val stage: Stage) : AutoCloseab
                 val limits = props.limits()
                 require(dispatch.local.indices.all { dispatch.local[it] <= limits.maxComputeWorkGroupSize(it) } &&
                     dispatch.local.reduce(Int::times) <= limits.maxComputeWorkGroupInvocations()) { "${plan.name}: workgroup too large for this GPU" }
-                require(plan.targets.size <= limits.maxPerStageDescriptorStorageImages() &&
+                require(stage.shared <= limits.maxComputeSharedMemorySize()) {
+                    "${plan.name}: needs ${stage.shared} bytes of shared memory, this GPU has ${limits.maxComputeSharedMemorySize()}" }
+                require(plan.targets.size + plan.images.size <= limits.maxPerStageDescriptorStorageImages() &&
                     dispatch.buffers.size <= limits.maxPerStageDescriptorStorageBuffers()) { "${plan.name}: too many images or buffers for this GPU" }
                 val bounded = (backend as RayDeviceAccess).livermoriumFeatures().contains(Compute.robustness)
                 require(bounded || dispatch.buffers.isEmpty()) { "${plan.name}: storage buffers need VK_EXT_pipeline_robustness" }
@@ -120,7 +123,7 @@ internal class Kernel(device: GpuDevice, private val stage: Stage) : AutoCloseab
     }
 
     fun run(width: Int, height: Int, uniform: GpuBuffer, size: Long, buffers: Map<Int, GpuBuffer>,
-            target: (Int) -> GpuTextureView, sample: (String) -> Pair<GpuTextureView, GpuSampler>) {
+            target: (Int) -> GpuTextureView, store: (String) -> GpuTextureView, sample: (String) -> Pair<GpuTextureView, GpuSampler>) {
         val groups = if (dispatch.groups[0] != 0) dispatch.groups else intArrayOf(
             ceil(width * dispatch.scale[0].toDouble() / dispatch.local[0]).toInt(),
             ceil(height * dispatch.scale[1].toDouble() / dispatch.local[1]).toInt(), 1)
@@ -151,7 +154,8 @@ internal class Kernel(device: GpuDevice, private val stage: Stage) : AutoCloseab
                         .range(if (slot == 0) size else buffer.size()))
                 } else {
                     val info = VkDescriptorImageInfo.calloc(1, stack).imageLayout(VK_IMAGE_LAYOUT_GENERAL)
-                    val view = if (slot >= 32) target(plan.targets[slot - 32]) else {
+                    val view = if (slot >= 40) store(plan.images.first { it.binding == slot }.name)
+                        else if (slot >= 32) target(plan.targets[slot - 32]) else {
                         val (image, sampler) = sample(plan.samplers.first { it.binding == slot }.name)
                         info.sampler((sampler as VulkanGpuSampler).vkSampler())
                         image

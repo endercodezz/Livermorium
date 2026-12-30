@@ -4,8 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 /// Matrix, Shader, SampledBuffer, ImageQuery and DerivativeControl.
 const CAPABILITIES: [u32; 5] = [0, 1, 46, 50, 51];
 
-/// Every Vulkan device offers at least this much workgroup memory.
-const SHARED_BYTES: u64 = 16384;
+/// StorageImageExtendedFormats and StorageImageWriteWithoutFormat, for programs with storage images.
+const IMAGE_CAPABILITIES: [u32; 2] = [49, 56];
+
+/// More workgroup memory than common GPUs offer. The client compares the exact size with its device.
+const SHARED_BYTES: u64 = 65536;
 
 /// What the planner promised about a compute program: its workgroup and the bytes behind each storage binding.
 pub struct Kernel {
@@ -123,16 +126,24 @@ impl Memory {
 
 /// Check structure, capabilities and resources. "bindings" is a mask of allowed bindings in set 0.
 pub fn validate(bytes: &[u8], bindings: u64) -> Result<(), String> {
-    check(bytes, bindings, None)
+    check(bytes, bindings, None).map(|_| ())
 }
 
 /// Like [validate], for one compute entry point that may write images and storage buffers.
-pub fn compute(bytes: &[u8], bindings: u64, kernel: &Kernel) -> Result<(), String> {
+/// Returns the bytes of workgroup memory it needs.
+pub fn compute(bytes: &[u8], bindings: u64, kernel: &Kernel) -> Result<u64, String> {
     check(bytes, bindings, Some(kernel))
 }
 
-fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<(), String> {
+fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, String> {
     let local = kernel.map(|k| k.local);
+    // Raster programs only get the bindings of the pack's own images, see images.rs.
+    let slots = if local.is_some() {
+        0xffff << 32
+    } else {
+        0xff << 40
+    };
+    let images = bindings & slots != 0;
     let mut memory = Memory::default();
     let mut sizes = 0;
     let (chunks, rest) = bytes.as_chunks::<4>();
@@ -156,6 +167,7 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<(), Str
             memory.read(instruction, kernel)?;
         }
         match opcode {
+            17 if images && IMAGE_CAPABILITIES.contains(&operand(1)?) => (),
             17 if !CAPABILITIES.contains(&operand(1)?) => {
                 return Err(format!("Forbidden shader capability {}", operand(1)?));
             }
@@ -190,6 +202,7 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<(), Str
             59 if !matches!(operand(3)?, 0 | 1 | 2 | 3 | 6 | 7 | 9) => {
                 return Err("Forbidden storage class".into());
             }
+            99 if images => (),
             // Image writes, atomics and barriers.
             99 | 224 | 225 | 227..=242 if local.is_none() => {
                 return Err("Forbidden shader operation".into());
@@ -204,7 +217,7 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<(), Str
     if entries != 1 {
         return Err("Expected one shader entry point".into());
     }
-    Ok(())
+    Ok(memory.shared)
 }
 
 #[cfg(test)]
@@ -235,6 +248,10 @@ mod tests {
             let error = validate(&module(&[&[17, 1], entry, bad]), 1 << 3).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
+        // Writing images takes a declared storage image.
+        let write = module(&[&[17, 1], &[17, 56], entry, &[99, 1, 2, 3]]);
+        assert!(validate(&write, 1 << 40).is_ok());
+        assert!(validate(&write, 1 << 3).is_err());
         assert!(validate(&module(&[&[17, 1]]), 0).is_err());
         let mut truncated = module(&[entry]);
         truncated.extend(0x0004_0011u32.to_le_bytes());
@@ -273,11 +290,11 @@ mod tests {
             compute(&code, 1 << 48, &kernel)
         };
         let none: &[u32] = &[224, 1, 2, 3];
-        assert_eq!(run(63, 4096, 256, none), Ok(()));
+        assert_eq!(run(63, 4096, 256, none), Ok(16384));
         for (result, reason) in [
             (run(64, 1, 256, none), "needs 260 bytes"),
             (run(u32::MAX, 1, 256, none), "Storage block"),
-            (run(1, 4097, 256, none), "Shared memory"),
+            (run(1, 16385, 256, none), "Shared memory"),
             (run(1, 1, 256, &[16, 1, 17, 8, 8, 1]), "local size"),
             (run(1, 1, 256, &[16, 1, 17, 9, 8, 1]), "workgroup"),
             (run(1, 1, 256, &[59, 14, 22, 12]), "Undeclared storage"),
