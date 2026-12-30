@@ -481,6 +481,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         ("MC_RENDER_QUALITY", "1.0"),
         ("MC_SHADOW_QUALITY", "1.0"),
         ("MC_HAND_DEPTH", "0.125"),
+        // Packs ask for custom images and other extensions of the format by this name.
+        ("IS_IRIS", ""),
     ];
     let mut macros: Vec<(&str, &str)> = base.to_vec();
     macros.extend(

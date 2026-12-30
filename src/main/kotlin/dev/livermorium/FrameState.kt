@@ -4,6 +4,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.TextureAtlas
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
+import net.minecraft.world.entity.HumanoidArm
+import net.minecraft.world.entity.LightningBolt
 import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemStack
@@ -30,6 +32,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     private var started = System.nanoTime()
     private var last = started
     private var frame = 0
+    private var bolt: Vec3? = null
+    private var boltTick = -1L
     private var fresh = true
 
     fun forget() { fresh = true }
@@ -196,6 +200,16 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         // Subtract in world coordinates before narrowing to floats, even near the world border.
         val eyes = mc.cameraEntity?.getEyePosition(camera.cameraEntityPartialTicks) ?: pos
         put("relativeEyePosition", (pos.x - eyes.x).toFloat(), (pos.y - eyes.y).toFloat(), (pos.z - eyes.z).toFloat())
+        put("eyePosition", eyes.x.toFloat(), eyes.y.toFloat(), eyes.z.toFloat())
+        put("isRightHanded", if (mc.options.mainHand().get() == HumanoidArm.RIGHT) 1f else 0f)
+        // Bolts appear on ticks, so frames in between reuse the last one found.
+        if (level != null && level.gameTime != boltTick) {
+            boltTick = level.gameTime
+            bolt = level.entitiesForRendering().firstOrNull { it is LightningBolt }?.position()
+        }
+        val strike = bolt.takeIf { level != null }
+        if (strike == null) put("lightningBoltPosition", 0f, 0f, 0f, 0f)
+        else put("lightningBoltPosition", (strike.x - pos.x).toFloat(), (strike.y - pos.y).toFloat(), (strike.z - pos.z).toFloat(), 1f)
         // Packs use distance per frame and divide by frameTime themselves when needed.
         put("velocity", if (jump) 0f else sqrt(distanceSquared).toFloat())
         put("sunPosition", view(direction(sky.sunAngle)))

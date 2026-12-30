@@ -43,6 +43,10 @@ pub const SCHEMA: &[(&str, &str)] = &[
     ("cameraPosition", "vec3"),
     ("previousCameraPosition", "vec3"),
     ("relativeEyePosition", "vec3"),
+    ("eyePosition", "vec3"),
+    ("isRightHanded", "bool"),
+    // Relative to the camera. The last value is one while a bolt exists.
+    ("lightningBoltPosition", "vec4"),
     ("velocity", "float"),
     ("sunPosition", "vec3"),
     ("moonPosition", "vec3"),
