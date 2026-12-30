@@ -7,8 +7,15 @@ plugins {
 
 group = "dev.livermorium"
 version = "0.2.0"
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven("https://api.modrinth.com/maven") }
+        filter { includeModule("maven.modrinth", "sodium") }
+    }
+}
 dependencies {
+    compileOnly("maven.modrinth:sodium:Q5eO2uNw") // 0.9.4 for 26.4.x, never packaged
     testImplementation("junit:junit:4.13.2")
     minecraft("com.mojang:minecraft:" + providers.gradleProperty("minecraftVersion").getOrElse("26.4.1"))
     implementation("net.fabricmc:fabric-loader:0.20.1")

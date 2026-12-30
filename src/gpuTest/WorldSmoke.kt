@@ -510,6 +510,7 @@ object WorldSmoke {
             check(luminance("$mode-depth", 0.5, 200.0, 2.5) > luminance("$mode-depth", 0.5, 200.0, 20.0) + 10) { "Depth is flat" }
             select("Sunlight")
             check(WorldEffects.casters > 0 == WorldEffects.shadows)
+            if (label.endsWith("-sodium")) check(WorldEffects.shadows) { "Sodium shadow path inactive" }
             shoot("$mode-sunlight")
             fun ratio(x: Double, z: Double) = luminance("$mode-sunlight", x, 200.0, z) / luminance("$mode-vanilla", x, 200.0, z)
             val dark = ratio(0.5, 6.5)
@@ -672,6 +673,10 @@ object WorldSmoke {
             for (fancy in listOf(true, false)) {
                 mc.options.improvedTransparency().set(fancy)
                 healthy("improved transparency $fancy")
+                if (label.endsWith("-sodium")) {
+                    println("WORLD Sodium sections=${WorldEffects.sodiumSections} casters=${WorldEffects.casters}")
+                    check(WorldEffects.sodiumSections > 0 && WorldEffects.casters > 0)
+                }
                 shoot("${pack.fileName.toString().removeSuffix(".zip")}-$fancy")
             }
         }

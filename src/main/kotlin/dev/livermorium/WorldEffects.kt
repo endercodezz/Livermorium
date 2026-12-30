@@ -67,6 +67,7 @@ object WorldEffects {
         private set
     val gpuMs get() = chain?.takeIf { running }?.gpuMs ?: 0f
     internal fun passTimes() = chain?.takeIf { running && Client.timing }?.passTimes().orEmpty()
+    val sodiumSections get() = chain?.sodiumSections ?: 0
     val casters get() = chain?.casters ?: 0
 
     /** Projection of the level being drawn, including view bobbing and nausea. */
@@ -291,9 +292,10 @@ object WorldEffects {
             ready = true
             shadows = plan.plan.shadow == null || Casters.available
             notes = plan.notes + listOfNotNull("shadows with this terrain renderer".takeIf { !shadows },
-                "pack terrain with this terrain renderer".takeIf { plan.terrain != null && !Casters.available })
+                "pack terrain with this terrain renderer".takeIf { plan.terrain != null && !Casters.available },
+                "block IDs and chunk fade with Sodium".takeIf { SodiumSupport.enabled && plan.terrain != null })
             status = "Active: " + (if (plan.names.size <= 4) plan.names.joinToString(" > ") else "${plan.names.size} passes") +
-                (if (shadows) "" else " | no shadows") + if (plan.notes.isEmpty()) "" else " | partial support"
+                (if (shadows) "" else " | no shadows") + if (notes.isEmpty()) "" else " | partial support"
             progress = ui("active", if (plan.names.size <= 4) plan.names.joinToString(" > ") else ui("passes", plan.names.size))
             if (!shadows) progress.append(" | ").append(ui("no_shadows"))
             if (notes.isNotEmpty()) progress.append(" | ").append(ui("partial"))

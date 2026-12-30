@@ -1,10 +1,10 @@
 package dev.livermorium
 
 import com.mojang.blaze3d.systems.RenderSystem
-import com.mojang.renderpearl.api.pipeline.IndexType
 import com.mojang.renderpearl.api.buffers.GpuBuffer
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice
 import com.mojang.renderpearl.api.commands.RenderPass
+import com.mojang.renderpearl.api.pipeline.IndexType
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo
@@ -20,14 +20,19 @@ import kotlin.math.abs
  * Terrain inside the light's view, including sections the camera does not see.
  * Buffers are borrowed from the game for the current frame only.
  */
-internal class Casters private constructor(private val sections: GpuBufferSlice, private val index: GpuBuffer,
-    private val type: IndexType, private val groups: List<Group>, val count: Int) {
-    class Group(val faces: GpuBufferSlice, val commands: GpuBufferSlice, val count: Int)
+internal class Casters(private val sections: GpuBufferSlice,
+    private val groups: List<Group>, val count: Int) {
+    class Group(val faces: GpuBufferSlice, val commands: GpuBufferSlice, val count: Int, val sorted: GpuBuffer? = null)
 
     fun draw(pass: RenderPass) {
+        // Later batches can grow the sequential buffer before this pass starts.
+        val shared = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
         pass.setVertexBuffer(0, sections)
-        pass.setIndexBuffer(index, type)
-        groups.forEach { draw(pass, it) }
+        for (group in groups) {
+            if (group.sorted == null) pass.setIndexBuffer(shared.buffer, shared.type())
+            else pass.setIndexBuffer(group.sorted, IndexType.INT)
+            draw(pass, group)
+        }
     }
 
     companion object {
@@ -58,11 +63,11 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
         /** Terrain offsets count texels of the game's RGBA32_UINT face buffer. */
         private const val TEXEL = 16L
 
-        /** Sodium and similar mods keep terrain in their own buffers and leave the game's empty. */
-        val available get() = Minecraft.getInstance().levelRenderer.isChunkRenderingUsingMultiDrawIndirect
+        val available get() = Minecraft.getInstance().levelRenderer.isChunkRenderingUsingMultiDrawIndirect || SodiumSupport.enabled
 
         /** Must run outside a render pass, after the game has prepared its own chunk draws. */
         fun collect(layers: List<ChunkSectionLayer>, view: Matrix4fc, distance: Float, block: IntArray, offset: FloatArray): Casters? {
+            if (SodiumSupport.enabled) return SodiumTerrain.shadow(layers, view, distance, block, offset)
             val renderer = Minecraft.getInstance().levelRenderer
             val area = renderer.viewArea() ?: return null
             val dispatcher = renderer.sectionRenderDispatcher() ?: return null
@@ -98,8 +103,8 @@ internal class Casters private constructor(private val sections: GpuBufferSlice,
             val data = RenderSystem.getDynamicUniforms()
             val commands = data.writeChunkSectionCommands(draws.values.toList())
             val indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
-            val buffer = indices.getBuffer(largest)
-            return Casters(data.writeChunkSectionsInstanced(infos), buffer, indices.type(),
+            indices.getBuffer(largest)
+            return Casters(data.writeChunkSectionsInstanced(infos),
                 draws.entries.mapIndexed { i, (faces, list) -> Group(faces.slice(), commands[i], list.size) }, infos.size)
         }
     }
