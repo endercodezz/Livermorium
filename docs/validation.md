@@ -258,7 +258,49 @@ The `speed` test hovers over a forest with hills and water, seed 42, 1920x1080, 
 
 The pack rows are not a like-for-like race, because Livermorium skipped `gbuffers` programs and drew a plainer image. Rounds of one setup differ by up to 8%. RAM depends on JVM heap growth.
 
-Longer render distances, moving cameras and chunk loading were not measured.
+For longer distances, moving cameras and chunk loading with effects off, see the client workloads below.
+
+## Client workloads at 16 and 32 chunks
+
+Windows 11 IoT Enterprise LTSC, Ryzen 7 5700X, RTX 5070 Ti, NVIDIA 617.42, Vulkan, JDK 25.0.5.1, Minecraft 26.4.1 and Loader 0.20.1. The Sodium column includes Sodium 0.9.4 and Fabric API 0.170.1. Each configuration uses one run in a fresh seed 42 world. These measurements do not establish results on a weak PC.
+
+Run `scripts/compare.ps1 -World bench` in the README environment. To measure the section budget separately, use `runClient -PgpuTest -PworldTest=bench -PrunSuffix=budget -PchunkBudget`. All runs use 1920×1080 with VSync and effects off, the game's unlimited setting and a hidden window. Each sample lasts five seconds. The crowd is 192 frozen cows at distance setting 8. The wall is then added without moving the camera. The remaining samples run with ticks enabled. At each distance we teleport to (1500.5, 130, 1500.5), measure loading immediately, wait 20 seconds, measure the view and move south in spectator mode by four blocks every 100 ms. The second load expands the previous area. Both clients reached 1,057 and 3,725 loaded chunks for the stationary views.
+
+Each cell gives the median and p99 frame interval in ms. CPU and GPU columns give the corresponding render times for the base run. CSVs in each test directory pair the CPU wall time from just before the GUI update through command recording with Vulkan timestamps around that same work. Intervals also include ticks, waiting and presentation. CPU and GPU work can overlap. Timestamps can include queue idle time.
+
+| Scene | Base | Base CPU | Base GPU | Sodium | Section budget |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| crowd | 1.248 / 3.180 | 1.112 / 2.675 | 0.241 / 0.399 | 0.868 / 1.700 | 1.090 / 2.592 |
+| wall | 1.116 / 2.411 | 1.008 / 2.190 | 0.223 / 0.376 | 0.777 / 1.162 | 1.007 / 1.588 |
+| load-16 | 0.447 / 3.979 | 0.257 / 1.091 | 0.119 / 3.007 | 0.443 / 3.344 | 0.424 / 2.534 |
+| view-16 | 0.526 / 1.219 | 0.352 / 0.733 | 0.335 / 0.521 | 0.440 / 0.878 | 0.497 / 1.117 |
+| flight-16 | 0.587 / 2.450 | 0.441 / 1.633 | 0.245 / 0.582 | 0.490 / 2.154 | 0.548 / 2.501 |
+| load-32 | 1.078 / 5.590 | 0.906 / 3.571 | 0.589 / 2.402 | 0.710 / 5.102 | 0.865 / 8.174 |
+| view-32 | 1.016 / 2.820 | 0.861 / 2.477 | 0.718 / 0.972 | 0.800 / 1.421 | 0.960 / 1.952 |
+| flight-32 | 1.888 / 10.067 | 1.656 / 7.660 | 0.581 / 1.476 | 0.841 / 5.417 | 1.531 / 8.634 |
+
+The base flight at 32 chunks spends considerably longer recording frames on the CPU than executing them on the GPU. The eight-section budget lowered flight p99 in that run but increased the initial load p99 from 5.590 to 8.174 ms. At 16 chunks the change in flight p99 went the other way. Keep this experiment off by default. World generation, server updates and worker completion order introduce noise. The run gives no evidence that a replacement Rust terrain renderer would beat Sodium.
+
+### Object visibility and animation
+
+[EntityCulling](https://github.com/tr7zw/EntityCulling) already checks visibility asynchronously. [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) batches immediate rendering, including particles and block entities. The switches in the README skip overlapping work when these mods are present. Only Sodium was tested here.
+
+The `walls` test uses the same crowd with 17 chests. It compares frozen frames with the HUD hidden, first with the optimization off and then on. The test removes a three-block-wide strip from a stone wall to check partial visibility. With Sunlight active, the same test counted 223 casters and no wall skips. The `poses` test moves the camera ten blocks back and adds 63 chests. It checks that both animal and lid poses were reused. The two samples share a JVM and the enabled sample comes second, so the small pose difference needs more runs to separate it from warm-up.
+
+| Scene | Median interval off / on (ms) | p99 off / on (ms) | Maximum RGB difference |
+| --- | ---: | ---: | ---: |
+| Open | 1.148 / 1.203 | 1.967 / 1.810 | 0 |
+| Solid wall | 1.131 / 0.396 | 1.527 / 0.578 | 0 |
+| Opening | 1.133 / 0.892 | 1.598 / 1.511 | 0 |
+| Identical poses | 1.063 / 1.026 | 1.734 / 1.447 | 0 |
+
+### Sodium comparison
+
+The paired `life` runs completed three resizes, three resource reloads, a round trip through the Nether and shutdown with Sunlight active. The tests requested all three switches and checked that they were disabled with Sodium. Minimize and fullscreen were skipped in the hidden client.
+
+The `image` runs passed the identity, depth and Sunlight checks with classic and improved transparency. The shadow sample divided by the same pixel without Sunlight was 0.602 on the base renderer and 1.051 with Sodium, where the caster count was zero. This confirms the existing fallback. Sodium 0.9.4 replaces the vanilla section draws with region allocations and compact vertices. Livermorium reads the vanilla indirect draw groups and packed face buffer, including the block state word written during vanilla section compilation. Treating the two layouts as interchangeable would give invalid offsets and block IDs. Pack terrain and terrain shadows with Sodium remain unsupported.
+
+The paired `batches` test counted one call to `PreparedRenderType.draw` in a frame with two block entity submissions (one chest and one sign) and one with 26 submissions (13 of each). That counter covers the prepared render type path only. The test clears ambient particles, adds 512 flames in front and 512 behind the camera and advances the particle engine once. The largest submitted quad group held 512 particles in both clients. Minecraft 26.4.1 already tests particle centers against the frustum in `QuadParticleGroup` and groups the survivors by layer. These checks exercise the existing game renderer. They do not measure other block entity types or custom particles.
 
 ## Not verified
 

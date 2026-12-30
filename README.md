@@ -22,6 +22,14 @@ Press **F8** in game to switch the current effect off and on. It stays loaded, s
 
 Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain, entities and the player).
 
+### Experimental client optimizations
+
+Each switch is a JVM argument. All three default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
+
+- `-Dlivermorium.walls=true` skips cows, pigs, sheep, chickens, ordinary and trapped chests and signs when a nearby solid wall covers their padded bounds. This uses a copy of the compiled section's solid mask, up to 512 bytes of bits per section. It skips the optimization with Sunlight and ZIP packs so objects can still cast shadows, and with EntityCulling, MoreCulling or VulkanMod. Custom models that extend far outside their bounds may be hidden incorrectly.
+- `-Dlivermorium.poses=true` reuses consecutive identical chest lid poses and poses of cows and pigs at least 16 blocks away within a model batch. It leaves motion and game ticks alone. ImmediatelyFast, Entity Model Features, MoreCulling and EntityCulling also disable this switch.
+- `-Dlivermorium.chunkBudget=true` allows eight new distant section snapshots per frame. Sections within two chunks of the camera, edits by the player and rebuilds keep their usual priority. Distant terrain may appear later. This gave mixed results during loading. VulkanMod, Bobby, C2ME and Nvidium also disable it.
+
 ## Shader packs
 
 While a world is open, saving or replacing the selected ZIP reloads it automatically once the file settles. If a broken ZIP disables the effect, save a corrected copy at the same path to try again.
@@ -96,6 +104,12 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
+
+### Paired world tests
+
+With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all three optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. The script also accepts `speed` with the packs listed above.
+
+For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 
