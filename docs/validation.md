@@ -298,6 +298,37 @@ In the repeat the timed client deferred zero copies during the 16-chunk load and
 
 For the repeated 32-chunk load, subtract consecutive `start_ns` values in `load-32.csv`. The maximum fell from 82.175 to 65.116 ms, but intervals over 1/60 s increased from 11 to 14 and those over 50 ms from one to two. The longest timed interval included only 1.4 ms of measured CPU rendering and 0.2 ms of GPU work. These samples do not isolate the remaining delay. The budget stays off by default. The benchmark logs interval counts, the longest interval and the corresponding render times under `WORLD stalls`.
 
+### Frame stall comparison
+
+Use the same Windows PC, versions, seed, route and settings as the timed section test. Run each variant in a fresh directory without other mods. Start with `runClient -PgpuTest -PworldTest=bench -PchunkBudget -PstallProfile -PrunSuffix=phasebase`. Change the suffix for each run. Add `-PpacketBudget` for pacing and `-PtestZgc` for ZGC. The latter passes `-XX:+UseZGC` to the test client only. The default here was G1. The section budget stayed on throughout.
+
+The packet experiment applies only to the local benchmark client. It leaves every packet in order. When at least 2 ms have elapsed since the first full chunk in a queue drain, the client can stop before the next full chunk. With `-PpacketBudget` it drains normally after two consecutive yields. With `-PpacketBudget=timed` it stops yielding once 50 ms have elapsed since the first yield. Neither policy can interrupt a running handler. Other updates behind the chunks can arrive later. Both policies stay out of the shipped JAR.
+
+For each CSV row except the last, subtract its `start_ns` from the next one. The test checks that the result equals CPU render time plus these wall times, in nanoseconds.
+
+- `submit` includes the closing timestamp and command submission. Submission can wait for prior work. `present` measures the surface call separately.
+- `between` covers the remaining frame tail, limiter and loop work before packet processing. `chunks` covers full chunk handlers inside the packet drain. `packets` covers the rest of that drain up to the task queue.
+- `tasks` measures the task drain. `updates` includes ticks, sound and input up to render entry. `setup` includes test polling and surface acquisition before the next CPU sample.
+
+The `chunk_count` and `max_chunk_ns` columns count full chunk handlers and report the longest one per interval. They are available starting with the G1 repeat. The final row has no following start, so its interval columns are blank.
+
+GPU time overlaps the CPU phases. With `-PstallProfile`, JFR adds `gc_ns` for JVM pauses and `wait_ns` for render-thread parks, monitor waits, lock contention and sleeps of at least 1 ms. The test clips events to each interval. These times can overlap each other and the phases. Native waits may be invisible to JFR. The profiler adds overhead, so compare like runs.
+
+Each row covers one five-second load at 32 chunks. The last two columns count intervals longer than 1/60 s and the subset that overlapped a GC pause. A pause can explain only part of an interval.
+
+| Test | p99 (ms) | Max (ms) | Peak chunk handling per interval (ms) | Slow | With GC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| G1 | 4.805 | 95.471 | 25.523 | 13 | 6 |
+| G1 with pacing | 5.620 | 101.723 | 97.607 | 16 | 7 |
+| ZGC | 3.944 | 81.496 | 65.128 | 4 | 0 |
+| ZGC with pacing | 5.233 | 38.909 | 26.256 | 6 | 1 |
+| G1 with pacing, repeat | 4.822 | 34.246 | 24.670 | 10 | 5 |
+| G1 with timed pacing | 5.117 | 53.594 | 24.149 | 13 | 7 |
+
+In the G1 repeat, the two intervals before the peak handled 15 and 18 chunks in 2.071 and 2.024 ms. The next interval handled 187 in 24.670 ms with no GC overlap. Its longest individual handler took 0.308 ms. The two-yield limit shifted the remaining work into one drain. Timed pacing yielded 39 times during loading but still handled 171 chunks in 24.149 ms in one interval. Its longest handler there took 0.363 ms.
+
+Other stalls have different causes. In the G1 run without pacing, 39.86 ms of a 42.79 ms interval went to submission with no measured GC overlap. On the 32-chunk flight, six of seven slow G1 intervals overlapped GC. ZGC without pacing had one slow flight interval and no such overlap. These are short samples with variable worker completion and chunk delivery. The runs reached 3,725 chunks in the stationary 32-chunk view. Neither pacing policy consistently improved load p99. Keep them in the benchmark and measure submission waits separately before changing the renderer.
+
 ### Object visibility and animation
 
 [EntityCulling](https://github.com/tr7zw/EntityCulling) already checks visibility asynchronously. [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) batches immediate rendering, including particles and block entities. The switches in the README skip overlapping work when these mods are present. Only Sodium was tested here.

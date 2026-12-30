@@ -111,6 +111,8 @@ With PowerShell and the build environment above, put compatible local Fabric API
 
 For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 
+Add `-PstallProfile` to a bench run to correlate frame phases with JFR pauses and waits. The [frame stall comparison](docs/validation.md#frame-stall-comparison) also tests ZGC and a limit on chunk packet processing. These experiments run only in test clients.
+
 See [architecture](docs/architecture.md), [validation](docs/validation.md), and [roadmap](ROADMAP.md). To help, read [contributing](CONTRIBUTING.md).
 
 ## License

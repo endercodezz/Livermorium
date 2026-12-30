@@ -23,6 +23,8 @@ dependencies {
 }
 kotlin { jvmToolchain(25) }
 val gpuTest = providers.gradleProperty("gpuTest").isPresent
+val worldTest = providers.gradleProperty("worldTest").orNull
+val packetBudget = gpuTest && worldTest == "bench" && providers.gradleProperty("packetBudget").isPresent
 if (gpuTest) {
     kotlin.sourceSets.main { kotlin.srcDir("src/gpuTest") }
     tasks.jar { doFirst { error("GPU tests are only for runClient") } }
@@ -67,9 +69,11 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
-    val probes = if (providers.gradleProperty("worldTest").orNull == "batches")
+    val probes = if (worldTest == "batches")
         ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
-    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"$probes" else ""
+    val pacing = if (packetBudget)
+        ", \"QueuedPacketAccess\", \"PacketHooks\"" else ""
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\", \"ChunkProbe\"$probes$pacing" else ""
     inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }
@@ -88,7 +92,6 @@ val examplePack = tasks.register<Zip>("examplePack") {
     destinationDirectory.set(layout.buildDirectory.dir("packs"))
 }
 tasks.assemble { dependsOn(examplePack) }
-val worldTest = providers.gradleProperty("worldTest").orNull
 // Each world test uses its own directory, so independent parts can run side by side.
 val runFolder = when {
     !gpuTest -> ".tmp/run"
@@ -122,6 +125,13 @@ loom {
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true", "-Dlivermorium.chunkBudget=true")
         }
+        if (packetBudget) {
+            val mode = providers.gradleProperty("packetBudget").get().ifEmpty { "two" }
+            require(mode in listOf("two", "timed"))
+            jvmArguments.add("-Dlv.packetBudget=$mode")
+        }
+        if (gpuTest && providers.gradleProperty("testZgc").isPresent) jvmArguments.add("-XX:+UseZGC")
+        if (gpuTest && providers.gradleProperty("stallProfile").isPresent) jvmArguments.add("-Dlv.stallProfile=true")
         if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
         if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
         if (gpuTest && worldTest == "walls") jvmArguments.add("-Dlivermorium.walls=true")
