@@ -112,7 +112,8 @@ object WorldEffects {
     /** The pack has already drawn the hand of this frame. */
     val handDone get() = running && handTaken && hand == null
 
-    private fun casts(what: String) = running && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
+    // Extraction precedes the comparison frame selection. Keep potential casters for either half.
+    private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
 
     /** Offered each entity the game leaves out of the main image, while it reads the world for the next frame. */
     fun unseen(entity: Entity, partial: Float, x: Double, y: Double, z: Double) {

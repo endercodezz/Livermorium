@@ -70,7 +70,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             g.centeredText(font, font.plainSubstrByWidth(text, width - 12), width / 2, height / 2 + offset, color)
         }
         line(-112, "LIVERMORIUM   /   0.2.0", 0xff77e8ce.toInt())
-        line(-99, info.backendName() + "  /  " + info.name())
+        line(-99, info.backendName() + "  /  " + info.name() + "  /  " + info.driverInfo())
         val backend = (RenderSystem.getDevice() as? DeviceAccess)?.livermoriumBackend()
         val rt = (backend as? VulkanDevice)?.let(RaySupport::check) ?: RaySupport.State.UNKNOWN
         line(-75, ui("limits", info.limits().maxTextureSize(), ui("ray.$rt")).string)
