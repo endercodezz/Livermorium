@@ -69,7 +69,7 @@ val notices = tasks.register("nativeNotices") {
 tasks.processResources {
     val probes = if (providers.gradleProperty("worldTest").orNull == "batches")
         ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
-    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\"$probes" else ""
+    val testMixins = if (gpuTest) ", \"TestHook\", \"HiddenWindow\", \"FreeMouse\", \"ChunkProbe\"$probes" else ""
     inputs.property("testMixins", testMixins)
     if (gpuTest) filesMatching("livermorium.mixins.json") {
         filter { line -> line.replace("\"WorldHooks\"", "\"WorldHooks\"$testMixins") }
@@ -122,6 +122,7 @@ loom {
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true", "-Dlivermorium.chunkBudget=true")
         }
+        if (gpuTest && providers.gradleProperty("stallProfile").isPresent) jvmArguments.add("-Dlv.stallProfile=true")
         if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
         if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
         if (gpuTest && worldTest == "walls") jvmArguments.add("-Dlivermorium.walls=true")

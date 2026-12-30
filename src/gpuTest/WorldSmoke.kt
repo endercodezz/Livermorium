@@ -731,11 +731,11 @@ object WorldSmoke {
 
     private suspend fun SequenceScope<() -> Boolean>.sample(name: String, fly: Boolean = false) {
         val chunks = mc.level!!.chunkSource.loadedChunksCount
-        val start = System.nanoTime()
         var step = 0
         val copies = Optimizations.distantCopies
         val deferred = Optimizations.deferredCopies
         FrameSamples.start()
+        val start = System.nanoTime()
         yield {
             val elapsed = (System.nanoTime() - start) / 1_000_000
             if (fly && elapsed / 100 > step) {

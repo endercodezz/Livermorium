@@ -6,7 +6,28 @@ import java.util.Locale
 
 /** Render-thread only. Pair each submission with its own timestamps, outside the frame limiter. */
 internal object FrameSamples {
-    private class Frame(val start: Long, var cpu: Long = 0, var gpu: Long = 0)
+    private class Frame(val start: Long, var cpu: Long = 0, var gpu: Long = 0) {
+        val phases = LongArray(Phase.entries.size)
+    }
+    enum class Phase { SUBMIT, PRESENT, BETWEEN, PACKETS, CHUNKS, TASKS, UPDATES, SETUP }
+
+    private var phase = Phase.SUBMIT
+    private var since = 0L
+    private var events: FramePauses? = null
+
+    fun chunk(begin: Boolean) {
+        if (phase == Phase.PACKETS && begin) mark(Phase.CHUNKS)
+        else if (phase == Phase.CHUNKS && !begin) mark(Phase.PACKETS)
+    }
+
+    fun mark(next: Phase) {
+        if (!recording || frames.isEmpty()) return
+        val now = System.nanoTime()
+        frames.last().phases[phase.ordinal] += now - since
+        since = now
+        phase = next
+    }
+
     private val frames = ArrayList<Frame>()
     private val device get() = RenderSystem.getDevice()
     private var pool: com.mojang.renderpearl.api.commands.GpuQueryPool? = null
@@ -14,6 +35,7 @@ internal object FrameSamples {
     private var recording = false
 
     fun start() {
+        events = if (java.lang.Boolean.getBoolean("lv.stallProfile")) FramePauses() else null
         frames.clear()
         read = 0
         pool = device.createTimestampQueryPool(64)
@@ -24,13 +46,17 @@ internal object FrameSamples {
         if (!recording) return
         check(frames.size - read < 32) { "GPU more than 31 frames behind" }
         device.createCommandEncoder().writeTimestamp(pool!!, 2 * (frames.size % 32))
-        frames.add(Frame(System.nanoTime()))
+        val now = System.nanoTime()
+        if (frames.isNotEmpty()) frames.last().phases[phase.ordinal] += now - since
+        frames.add(Frame(now))
     }
 
     fun end() {
         if (!recording) return
         val frame = frames.last()
-        frame.cpu = System.nanoTime() - frame.start
+        since = System.nanoTime()
+        phase = Phase.SUBMIT
+        frame.cpu = since - frame.start
         device.createCommandEncoder().writeTimestamp(pool!!, 2 * (frames.lastIndex % 32) + 1)
     }
 
@@ -50,10 +76,35 @@ internal object FrameSamples {
         check(read == frames.size && read > 60)
         pool!!.close()
         pool = null
+        val pauses = events?.finish()
+        events = null
+        var slowWithGc = 0
+        var slowWithWait = 0
         Path.of("$name.csv").toFile().bufferedWriter().use { out ->
-            out.appendLine("start_ns,cpu_render_ns,gpu_ns")
-            frames.forEach { out.appendLine("${it.start},${it.cpu},${it.gpu}") }
+            val columns = Phase.entries.joinToString(",") { "${it.name.lowercase()}_ns" }
+            out.appendLine("start_ns,cpu_render_ns,gpu_ns,$columns" + if (pauses == null) "" else ",gc_ns,wait_ns")
+            frames.forEachIndexed { index, frame ->
+                out.append("${frame.start},${frame.cpu},${frame.gpu},")
+                val next = frames.getOrNull(index + 1)
+                if (next == null) {
+                    // There is no following render start to close the last interval.
+                    out.appendLine(",".repeat(Phase.entries.size - 1 + if (pauses == null) 0 else 2))
+                } else {
+                    check(frame.cpu + frame.phases.sum() == next.start - frame.start)
+                    out.append(frame.phases.joinToString(","))
+                    if (pauses != null) {
+                        val overlap = pauses(frame.start, next.start)
+                        if (next.start - frame.start > 1_000_000_000L / 60) {
+                            if (overlap.gc > 0) slowWithGc++
+                            if (overlap.wait > 0) slowWithWait++
+                        }
+                        out.append(",${overlap.gc},${overlap.wait}")
+                    }
+                    out.appendLine()
+                }
+            }
         }
+        if (pauses != null) println("WORLD overlap $name over16.67ms withGC=$slowWithGc withWait=$slowWithWait")
         fun stats(values: List<Long>): String {
             val sorted = values.sorted()
             check(sorted.first() > 0)
@@ -64,9 +115,10 @@ internal object FrameSamples {
         val intervals = frames.zipWithNext { a, b -> b.start - a.start }
         val longest = intervals.indices.maxBy { intervals[it] }
         fun ms(ns: Long) = "%.3f".format(Locale.ROOT, ns / 1e6)
+        val breakdown = Phase.entries.joinToString(" ") { "${it.name.lowercase()}=${ms(frames[longest].phases[it.ordinal])}" }
         println("WORLD stalls $name over16.67/33.33/50ms=" +
             listOf(60, 30, 20).joinToString("/") { hz -> intervals.count { it > 1_000_000_000L / hz }.toString() } +
-            " max=${ms(intervals[longest])} cpu=${ms(frames[longest].cpu)} gpu=${ms(frames[longest].gpu)}")
+            " max=${ms(intervals[longest])} cpu=${ms(frames[longest].cpu)} gpu=${ms(frames[longest].gpu)} $breakdown")
         println("WORLD bench $name n=$read p50/95/99 ms interval=${stats(intervals)} " +
             "cpu=${stats(frames.map { it.cpu })} gpu=${stats(frames.map { it.gpu })}")
     }
