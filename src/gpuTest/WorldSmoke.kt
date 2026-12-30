@@ -205,7 +205,7 @@ object WorldSmoke {
     private fun steps(): Sequence<() -> Boolean> = sequence {
         scene()
         when (part) {
-            "bench" -> bench()
+            "bench", "walls" -> bench()
             "image" -> image()
             "life" -> life()
             "items" -> items()
@@ -714,6 +714,30 @@ object WorldSmoke {
         yield { mc.level!!.entitiesForRendering().count { it.type == net.minecraft.world.entity.EntityTypes.COW } >= 192 }
         yield(after(3000))
         check(mc.window.width == 1920 && mc.window.height == 1080)
+        if (part == "walls") {
+            check(Walls.supported)
+            mc.gui.hud.toggle()
+            command("fill -8 200 11 8 200 11 chest")
+            yield(after(1500))
+            for (scene in listOf("open", "solid", "hole")) {
+                if (scene == "solid") command("fill -16 200 7 16 210 7 stone")
+                if (scene == "hole") command("fill -1 201 7 1 207 7 air")
+                yield(after(1500))
+                for (active in listOf(false, true)) {
+                    Walls.enabled = active
+                    Walls.mobs = 0
+                    Walls.blocks = 0
+                    yield(after(500))
+                    shoot("$scene-$active")
+                    sample("$scene-$active")
+                    println("WORLD culled $scene $active mobs=${Walls.mobs} blocks=${Walls.blocks}")
+                    if (active && scene == "solid") check(Walls.mobs > 0 && Walls.blocks > 0)
+                    if (!active || scene == "open") check(Walls.mobs == 0 && Walls.blocks == 0)
+                }
+                check(compare("$scene-false", "$scene-true").first <= 1)
+            }
+            return
+        }
         sample("crowd")
         command("fill -16 200 7 16 210 7 stone")
         yield(after(2000))
