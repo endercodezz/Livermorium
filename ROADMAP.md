@@ -23,7 +23,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] S: Support raw 2D and 3D textures. See [custom images](docs/architecture.md#custom-images).
 - [x] M: Show the option screens that packs define.
 
-## 0.2.0 — In development, unreleased
+## 0.2.0 — Checklist complete, unreleased
 
 - [x] Add pack options and a Sunlight effect.
 - [x] Render shadow casters from world geometry, including sections outside the view. Run pack-defined shadow programs. Light opaque geometry before translucent objects. Own temporal buffers and reset them on camera jumps.
@@ -99,27 +99,31 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references, Vulkan integration steps and acceptance tests.
 
 - Profile representative worlds before choosing bottlenecks. The tasks are in [0.4.0](#040--faster-game).
-- Upscaling, frame generation and ray-traced lighting are planned in [0.5.0](#050--nvidia-rtx).
+- FSR 1 and the built-in RTX effect already run in the client. See the remaining work on temporal upscaling, frame generation and lighting in [0.5.0](#050--nvidia-rtx).
 - [x] Request optional Vulkan ray queries, report support and enablement, and verify hit and miss results on a translated test triangle. See [the probe results](docs/validation.md#vulkan-ray-query).
 - [x] Show device features, test BLAS and TLAS allocations, temporary memory and GPU build times in the Vulkan diagnostic screen.
+- [x] Build a BLAS per terrain section and a TLAS per frame in Rust. [World tests](docs/validation.md#ray-traced-effect) cover slab and full-block shadows, block removal and memory use with 512 sections.
+
+Remaining checks for the [terrain ray scene](docs/architecture.md#ray-traced-effect) and the standalone Vulkan probe:
+
 - [ ] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds.
 - [ ] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
 - [ ] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
 - [ ] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask.
-- [ ] M: Schedule section geometry builds in Rust. Reject stale rebuilds and budget acceleration structure memory, updates and retirement.
+- [ ] M: Stress rapid section edits under memory pressure. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion.
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
-## Better image on any card
+## 0.3.0 — Better image on any card
 
-Built-in options that need neither RTX nor a shader pack. They are not tied to a release. Take code only from the original projects, never from mods that reuse it, and check the license of each file before adding it.
+Built-in options that need neither RTX nor a shader pack. Take code only from the original projects, never from mods that reuse it, and check the license of each file before adding it.
 
 - [ ] M: Ambient occlusion with [XeGTAO](https://github.com/GameTechDev/XeGTAO) (MIT). Darken corners using depth only, before translucent objects. Keep it off while a pack is active, because packs often have their own and corners would darken twice.
-- [ ] M: Antialiasing with [SMAA](https://github.com/iryoku/smaa), for cards without DLSS. Run it before the HUD, so text stays sharp.
-- [ ] S: Sharpening with RCAS from AMD's [FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), with a strength slider. It is off by default and also useful after upscaling.
+- [ ] M: Add [SMAA](https://github.com/iryoku/smaa) to smooth jagged edges at native resolution. Run it before the HUD, so text stays sharp.
+- [ ] S: Reuse the [FSR 1 sharpening pass](docs/validation.md#fsr-1-review) for standalone RCAS at native resolution. Leave standalone sharpening off by default. Add a strength slider and apply RCAS only once when upscaling.
 - [ ] S: Find out if HDR output is possible. Check which surface formats the game's Vulkan and Direct3D 12 outputs accept, and how the HUD and screenshots behave. Plan the feature only if this works.
 
-Done when each option has comparison screenshots and its GPU time in [validation](docs/validation.md).
+Record screenshots and GPU timings with each effect on and off in [validation](docs/validation.md). For HDR, record which output paths were tested and whether they can support HDR. Shipping HDR is outside this milestone.
 
 ## 0.4.0 — Faster game
 
@@ -187,10 +191,10 @@ Very heavy packs at a comfortable frame rate. This is a main direction for the m
 - [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
 - [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 
-Ray-traced light. The first steps are in [performance and hardware](#performance-and-hardware):
+Ray-traced light builds on the [terrain ray scene](#performance-and-hardware). The [pig shadow test](docs/validation.md#ray-traced-effect) covers the entity shadow map. Only terrain currently participates in ray queries.
 
 - [x] L: Sun shadows, ambient occlusion and reflections, in the built-in RTX effect. See [the checks](docs/validation.md#ray-traced-effect).
-- [ ] M: Put mobs and players into the ray scene.
+- [ ] M: Add mob and player geometry to the ray scene. Check shadows and reflections as entities move and leave the scene.
 - [x] L: Colored light from torches and other lamps near the camera.
 - [ ] L: Many more lamps with RTXDI.
 - [x] M: One bounce of light with a history of past frames.
