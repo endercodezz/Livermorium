@@ -211,6 +211,24 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         listOf("lv/upscale", "lv/sharpen").forEach { passes[it]?.used = false }
     }
 
+    private val sharp = HashMap<Int, GpuSampler>()
+
+    /** The same terrain sampler with the mipmap bias that upscaling needs. */
+    fun sharpen(sampler: GpuSampler): GpuSampler {
+        val fsr = utilities.fsr ?: return sampler
+        return sharp.getOrPut(sampler.maxAnisotropy) {
+            biased(fsr.lodBias) {
+                own(device.createSampler(sampler.addressModeU, sampler.addressModeV, sampler.minFilter, sampler.magFilter,
+                    sampler.maxAnisotropy, sampler.maxLod))
+            }
+        }
+    }
+
+    private inline fun <T> biased(bias: Float, create: () -> T): T {
+        Volumes.lodBias = bias
+        return try { create() } finally { Volumes.lodBias = 0f }
+    }
+
     private lateinit var depthPipeline: CompiledRenderPipeline
     private var mergePipeline: CompiledRenderPipeline? = null
     private var backdropPipeline: CompiledRenderPipeline? = null
@@ -246,6 +264,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.of(0.0)))
     private val terrainSampler = own(device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
         FilterMode.NEAREST, FilterMode.NEAREST, 1, OptionalDouble.empty()))
+    private val sharpPack by lazy(LazyThreadSafetyMode.NONE) { biased(utilities.fsr?.lodBias ?: 0f) {
+        own(device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE, FilterMode.NEAREST, FilterMode.NEAREST, 1,
+            OptionalDouble.empty()))
+    } }
     private val flat = own(Image(device, "lv-flat", GpuFormat.RGBA8_UNORM, 1, 1))
     private val blocks = if (source.shadow == null && source.terrain == null) null else own(device.createBuffer(
         { "Livermorium blocks" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, source.blockIds.size * 4L))
@@ -753,7 +775,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 name == "noisetex" -> pass.setUniform(name, noise.view, repeat)
                 name == "atlas" && (stage.sky || stage.feature) -> atlas.let { pass.setUniform(name, it?.first ?: white.view, it?.second ?: nearest) }
                 name == "atlas" -> pass.setUniform(name, Minecraft.getInstance().textureManager
-                    .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), if (stage.camera) terrainSampler else nearest)
+                    .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(),
+                    if (!stage.camera) nearest else if (WorldEffects.worldTarget != null) sharpPack else terrainSampler)
                 name == "lightmap" -> pass.setUniform(name, Minecraft.getInstance().gameRenderer.levelLightmap(), linear)
                 name == "normals" -> pass.setUniform(name, flat.view, nearest)
                 name == "watermask" -> pass.setUniform(name, waterMask ?: black.view, nearest)

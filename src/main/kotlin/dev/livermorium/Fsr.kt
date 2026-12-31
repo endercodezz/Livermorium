@@ -1,9 +1,12 @@
 package dev.livermorium
 
 import org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader
+import kotlin.math.log2
 
 /** AMD FSR 1, full precision. Both passes run after pack composition and before the native HUD. */
 internal class Fsr(val ratio: Double) {
+    /** Keeps distant textures sharp. Half of what AMD recommends, because the full value makes pixel art noisy. */
+    val lodBias = -0.5f * log2(ratio).toFloat()
     val easu get() = Shaders.easu
     val rcas get() = Shaders.rcas
 

@@ -1,5 +1,6 @@
 package dev.livermorium.mixin
 
+import org.spongepowered.asm.mixin.injection.ModifyVariable
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation
@@ -251,6 +252,9 @@ abstract class TerrainHooks {
         @Suppress("CAST_NEVER_SUCCEEDS")
         if (WorldEffects.takes(this as ChunkSectionsToRender, layers, mask)) ci.cancel()
     }
+
+    @ModifyVariable(method = ["renderLayers"], at = [At("HEAD")], argsOnly = true)
+    private fun sharpen(sampler: GpuSampler): GpuSampler = WorldEffects.terrainSampler(sampler)
 }
 
 /** Remembers which block a section compiler thread is working on. */
