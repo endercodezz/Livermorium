@@ -1,5 +1,6 @@
 {
   "required": true,
+  "plugin": "dev.livermorium.SodiumMixinGate",
   "package": "dev.livermorium.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": ["RayFeatureHooks", "RayDeviceAccess", "LanguageHooks", "ControlsHooks", "ZoomHooks", "ZoomMouse", "MonitorHooks", "MenuKeyboard", "MenuMouse", "DeviceAccess", "StorageUsage", "VolumeTexture", "VolumeView", "VolumeSampler", "GeometryReflection", "ImageValidator", "ImageLayout", "ImageDescriptors", "ImagePool", "ComputeAccess", "ClientHooks", "LimitHooks", "WorldHooks", "LevelAccess", "LevelHooks", "SkyAccess", "SkyHooks", "SodiumArenaHooks", "SodiumModelHooks", "TerrainAccess", "TerrainHooks", "SectionHooks", "FaceHooks",
