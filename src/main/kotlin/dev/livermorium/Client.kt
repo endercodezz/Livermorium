@@ -61,6 +61,7 @@ object Client {
     private var active = false
     private var ready = false
     private var toggleHeld = false
+    private var monitorHeld = false
     private var width = -1
     private var height = -1
     private var last = 0L
@@ -68,15 +69,16 @@ object Client {
     private var count = 0
     private val invalidate = java.util.concurrent.atomic.AtomicBoolean(true)
     private var scan: CompletableFuture<Component>? = null
-    var timing = false
-        private set
+    private var saved = false
+    /** The overlay shows pass times, so it measures them too. */
+    val timing get() = saved || GpuMonitor.shown
     var stats = "Timing off"
         private set
     var result: Component = ui("idle")
         private set
 
     fun start() {
-        timing = runCatching { Files.readString(config).trim() == "timing=true" }.getOrDefault(false)
+        saved = runCatching { Files.readString(config).trim() == "timing=true" }.getOrDefault(false)
         ready = runCatching { Native.load(loader.gameDir.resolve(".tmp/livermorium")) }
             .onFailure { log.error("Native engine unavailable", it) }.isSuccess
         if (ready) Preferences.restore()
@@ -88,11 +90,11 @@ object Client {
     fun isReady() = ready
 
     fun toggle() {
-        val next = !timing
+        val next = !saved
         runCatching {
             Files.createDirectories(config.parent)
             Files.writeString(config, "timing=$next\n")
-            timing = next
+            saved = next
             invalidate.set(true)
         }.onFailure { result = ui("save_error") }
     }
@@ -125,6 +127,10 @@ object Client {
         if (mc.level != null) frames++
         val gameplay = mc.isWindowActive && mc.gui.overlay() == null && mc.gui.screen() == null
         if (Controls.settings.consumeClick() && gameplay) mc.gui.setScreen(Settings(null))
+        val monitor = Controls.monitor.consumeClick() && !monitorHeld
+        while (Controls.monitor.consumeClick()) { /* coalesce buffered repeats */ }
+        monitorHeld = Controls.monitor.isDown
+        if (monitor && gameplay && ready && mc.level != null) GpuMonitor.toggle()
         // Ignore keyboard repeat, but keep quick presses released between frames.
         val toggle = Controls.toggle.consumeClick() && !toggleHeld
         while (Controls.toggle.consumeClick()) { /* coalesce buffered repeats */ }

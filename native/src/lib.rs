@@ -1,6 +1,7 @@
 mod core;
 mod dispatch;
 mod glsl;
+mod gpu;
 mod ids;
 mod images;
 mod passes;
@@ -16,7 +17,7 @@ mod vulkan;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JFloatArray, JIntArray, JLongArray, JObject, JObjectArray, JString},
-    sys::{jboolean, jbyteArray, jstring},
+    sys::{jboolean, jbyteArray, jlongArray, jstring},
 };
 use std::{
     collections::HashMap,
@@ -159,6 +160,24 @@ extern "system" fn Java_dev_livermorium_Native_validate(
         let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
         spirv::validate(&bytes, bindings as u64).map(|()| "valid".into())
     })
+}
+
+/// An empty array means that the driver has nothing to say about this GPU.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_gpu(
+    mut env: JNIEnv,
+    _: JObject,
+    name: JString,
+) -> jlongArray {
+    let mut read = || -> Option<jlongArray> {
+        let name: String = env.get_string(&name).ok()?.into();
+        let values = catch_unwind(|| gpu::read(&name)).ok()?;
+        let values = values.as_ref().map_or(&[][..], |v| &v[..]);
+        let array = env.new_long_array(values.len() as i32).ok()?;
+        env.set_long_array_region(&array, 0, values).ok()?;
+        Some(array.into_raw())
+    };
+    read().unwrap_or(std::ptr::null_mut())
 }
 
 /// Live ray scenes by id. The client opens one per effect and closes it once the GPU is done.

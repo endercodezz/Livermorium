@@ -2,7 +2,7 @@
   "required": true,
   "package": "dev.livermorium.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["RayFeatureHooks", "RayDeviceAccess", "LanguageHooks", "ControlsHooks", "MenuKeyboard", "MenuMouse", "DeviceAccess", "StorageUsage", "VolumeTexture", "VolumeView", "VolumeSampler", "GeometryReflection", "ImageValidator", "ImageLayout", "ImageDescriptors", "ImagePool", "ComputeAccess", "ClientHooks", "LimitHooks", "WorldHooks", "LevelAccess", "LevelHooks", "SkyAccess", "SkyHooks", "SodiumArenaHooks", "SodiumModelHooks", "TerrainAccess", "TerrainHooks", "SectionHooks", "FaceHooks",
+  "client": ["RayFeatureHooks", "RayDeviceAccess", "LanguageHooks", "ControlsHooks", "ZoomHooks", "ZoomMouse", "MonitorHooks", "MenuKeyboard", "MenuMouse", "DeviceAccess", "StorageUsage", "VolumeTexture", "VolumeView", "VolumeSampler", "GeometryReflection", "ImageValidator", "ImageLayout", "ImageDescriptors", "ImagePool", "ComputeAccess", "ClientHooks", "LimitHooks", "WorldHooks", "LevelAccess", "LevelHooks", "SkyAccess", "SkyHooks", "SodiumArenaHooks", "SodiumModelHooks", "TerrainAccess", "TerrainHooks", "SectionHooks", "FaceHooks",
     "PoseHooks", "EntityHooks", "BlockEntityAccess", "BlockEntityHooks", "ModelHooks", "ItemModelHooks", "ItemStateHooks",
     "ItemHooks", "BlockModelHooks", "CustomHooks",
     "BatchHooks", "GroupHooks", "DrawHooks", "PipelineHooks", "NormalHooks", "HandAccess", "HandHooks", "ExtractHooks",

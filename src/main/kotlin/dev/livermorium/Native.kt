@@ -47,5 +47,7 @@ object Native {
     external fun sceneClose(id: Long)
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
+    /** Load in percent, used and total bytes, degrees, milliwatts and megahertz from the NVIDIA driver, -1 where unknown. Empty for other GPUs. */
+    external fun gpu(name: String): LongArray
     external fun stop()
 }
