@@ -1,5 +1,5 @@
 # Run from the repository root with the build environment described in README.
-param([ValidateSet("bench", "image", "life", "batches", "speed", "terrain", "features")][string[]]$World = @("image", "life", "batches", "bench"))
+param([ValidateSet("bench", "image", "life", "batches", "speed", "terrain", "features", "materials", "fade")][string[]]$World = @("image", "life", "batches", "bench"))
 $ErrorActionPreference = "Stop"
 $wrapper = if ($IsLinux) { "bash" } else { ".\gradlew.bat" }
 foreach ($test in $World) {
