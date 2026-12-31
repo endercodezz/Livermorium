@@ -23,7 +23,7 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] S: Support raw 2D and 3D textures. See [custom images](docs/architecture.md#custom-images).
 - [x] M: Show the option screens that packs define.
 
-## 0.2.0 — In development, unreleased
+## 0.2.0 — Checklist complete, unreleased
 
 - [x] Add pack options and a Sunlight effect.
 - [x] Render shadow casters from world geometry, including sections outside the view. Run pack-defined shadow programs. Light opaque geometry before translucent objects. Own temporal buffers and reset them on camera jumps.
@@ -110,16 +110,16 @@ See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
-## Better image on any card
+## 0.3.0 — Better image on any card
 
-Built-in options that need neither RTX nor a shader pack. They are not tied to a release. Take code only from the original projects, never from mods that reuse it, and check the license of each file before adding it.
+Built-in options that need neither RTX nor a shader pack. Take code only from the original projects, never from mods that reuse it, and check the license of each file before adding it.
 
 - [ ] M: Ambient occlusion with [XeGTAO](https://github.com/GameTechDev/XeGTAO) (MIT). Darken corners using depth only, before translucent objects. Keep it off while a pack is active, because packs often have their own and corners would darken twice.
-- [ ] M: Antialiasing with [SMAA](https://github.com/iryoku/smaa), for cards without DLSS. Run it before the HUD, so text stays sharp.
-- [ ] S: Sharpening with RCAS from AMD's [FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), with a strength slider. It is off by default and also useful after upscaling.
+- [ ] M: Add [SMAA](https://github.com/iryoku/smaa) to smooth jagged edges at native resolution. Run it before the HUD, so text stays sharp.
+- [ ] S: Reuse the [FSR 1 sharpening pass](docs/validation.md#fsr-1-review) for standalone RCAS at native resolution. Leave standalone sharpening off by default. Add a strength slider and apply RCAS only once when upscaling.
 - [ ] S: Find out if HDR output is possible. Check which surface formats the game's Vulkan and Direct3D 12 outputs accept, and how the HUD and screenshots behave. Plan the feature only if this works.
 
-Done when each option has comparison screenshots and its GPU time in [validation](docs/validation.md).
+Record screenshots and GPU timings with each effect on and off in [validation](docs/validation.md). For HDR, record which output paths were tested and whether they can support HDR. Shipping HDR is outside this milestone.
 
 ## 0.4.0 — Faster game
 
