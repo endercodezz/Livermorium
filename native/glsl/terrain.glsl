@@ -28,21 +28,25 @@ LvTerrain lvTerrain() {
     if (lvStart.y < 0) {
         // Arenas may start a 20-byte vertex on any word boundary.
         int base = lvStart.x + (gl_VertexIndex & ~3) * 5;
+        uint tag = 0u;
         for (int i = 0; i < 4; i++) {
             int at = base + i * 5;
             uvec3 shifts = uvec3(0, 10, 20);
-            uvec3 hi = (uvec3(texelFetch(lvFaces, at).r) >> shifts) & 1023u;
-            uvec3 lo = (uvec3(texelFetch(lvFaces, at + 1).r) >> shifts) & 1023u;
+            uint highWord = texelFetch(lvFaces, at).r;
+            uint lowWord = texelFetch(lvFaces, at + 1).r;
+            tag |= ((highWord >> 30) | ((lowWord >> 30) << 2)) << (4 * i);
+            uvec3 hi = (uvec3(highWord) >> shifts) & 1023u;
+            uvec3 lo = (uvec3(lowWord) >> shifts) & 1023u;
             data[i].xyz = vec3(hi * 1024u + lo) / 32768.0 - 8.0;
             uint uv = texelFetch(lvFaces, at + 3).r;
             data[i].w = float(uv & 32767u) / 32768.0;
             v[i] = float((uv >> 16) & 32767u) / 32768.0;
         }
-        // Occlusion is baked into RGB. Sodium stores no block state.
+        // Occlusion is baked into RGB. Untagged geometry decodes to an unknown state.
         tint = unpackUnorm4x8(texelFetch(lvFaces, base + corner * 5 + 2).r).rgb;
         shade = 1.0;
         light = texelFetch(lvFaces, base + corner * 5 + 4).r;
-        state = -1;
+        state = int(tag) - 1;
         origin = vec3(0);
     } else {
         int start = lvStart.x + (gl_VertexIndex >> 2) * 2;

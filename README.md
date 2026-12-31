@@ -6,7 +6,7 @@ Without a shader pack, Minecraft draws the world itself. Livermorium adds a shad
 
 ## Install and use
 
-Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Sodium 0.9.4 for 26.4.x supports shadows and pack terrain on Vulkan devices with multi-draw indirect and nonzero first instance. Pack terrain with Sodium lacks block IDs and chunk fade. Other Sodium versions and installations with Iris, Nvidium or VulkanMod do not use this integration. Other mods are untested. Effects need the game's Vulkan backend.
+Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Sodium 0.9.4 for 26.4.x supports shadows and pack terrain on Vulkan devices with multi-draw indirect and nonzero first instance. Pack terrain with Sodium supports block and fluid IDs and section fade. State indices above 65534 appear as unknown. Other Sodium versions and installations with Iris, Nvidium or VulkanMod do not use this integration. Other mods are untested. Effects need the game's Vulkan backend.
 
 Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change all four keys (F9, F8, F7 and C) under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
 
@@ -123,6 +123,7 @@ bash gradlew --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=pa
 
 The first checks the Vulkan probe and pixel values. The second repeats it with the ray request disabled. The world tests compare frames with vanilla, exercise window and reload events, check held item IDs, camera motion and End flashes, and run the packs in `.tmp/packs/`. The `items` test deliberately writes a broken ZIP to check recovery, so expect one pack error. Screenshots go to `.tmp/shots/`. Add `-PshowWindow` to the `life` test to include minimize and fullscreen.
 
+- `-PworldTest=materials` swaps the block IDs of white concrete and red glass while water keeps its own ID. Run `./scripts/compare.ps1 -World materials,fade` for both terrain paths.
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.

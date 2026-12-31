@@ -142,7 +142,7 @@ Measure first:
 Work together with Sodium:
 
 - [x] M: Show shadows and pack terrain with Sodium 0.9.4. See [the GPU checks](docs/validation.md#sodium-terrain-and-shadows).
-- [ ] M: Supply block IDs and section fade to packs with Sodium.
+- [x] M: Supply block IDs and section fade to packs with Sodium 0.9.4. See [material and coverage checks](docs/validation.md#sodium-material-ids-and-fade).
 - [x] S: Run the world tests with Sodium in every comparison, so its updates do not break this unnoticed.
 
 Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast already do:

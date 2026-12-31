@@ -86,7 +86,7 @@ The `features` test uses a temporary pack that paints each object by its id. A p
 
 The extended `features` test on the same system checked a held map, breaking overlay, lightning and a beacon beam. Improved transparency kept the pack colors on the translucent slime, beam, overlay, lightning, clouds and rain. That mode ran without validation layers. With classic transparency and Khronos synchronization validation, a chest in a separate section behind the camera shaded 8,948 pixels. The test verifies that the chest is absent from the game's visible block entity list. The `terrain` test passed resize, reload, dimension changes, both transparency settings and shutdown with BSL and Complementary Reimagined.
 
-The `features` test also ran with Sodium 0.9.4 for 26.4 on the same system, without validation layers. Put the Sodium JAR in `.tmp/gpu-run-features-sodium/mods/` and add `-PrunSuffix=sodium` to the command. The pig, slime and chest kept their pack colors. The chest behind the camera shaded 13,788 pixels with Sunlight. The test still expects the warning about missing terrain block IDs and chunk fade.
+The `features` test also ran with Sodium 0.9.4 for 26.4 on the same system, without validation layers. Put the Sodium JAR in `.tmp/gpu-run-features-sodium/mods/` and add `-PrunSuffix=sodium` to the command. The pig, slime and chest kept their pack colors. The chest behind the camera shaded 13,788 pixels with Sunlight. That run predated [Sodium material IDs and fade](#sodium-material-ids-and-fade).
 
 The `cast` test loads each local pack in a scene with entities, a chest, stained glass, water and a held item. It takes four shots: by day, with a low sun, in third person and in rain. With BSL and Complementary Reimagined they are compared with Iris in the same way as [the fixed scene](#image). Each cell is the mean difference and the share of pixels above 16.
 
@@ -354,11 +354,29 @@ The earlier `image` runs measured a shadow ratio of 0.602 on the base renderer a
 
 The paired `batches` test counted one call to `PreparedRenderType.draw` in a frame with two block entity submissions (one chest and one sign) and one with 26 submissions (13 of each). That counter covers the prepared render type path only. The test clears ambient particles, adds 512 flames in front and 512 behind the camera and advances the particle engine once. The largest submitted quad group held 512 particles in both clients. Minecraft 26.4.1 already tests particle centers against the frustum in `QuadParticleGroup` and groups the survivors by layer. These checks exercise the existing game renderer. They do not measure other block entity types or custom particles.
 
+## Sodium material IDs and fade
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, render distance 8, texture filtering off. Compare `-PworldTest=materials` and `-PworldTest=fade` with `-PrunSuffix=base` and `-PrunSuffix=sodium`. The base directories contained no mods. The Sodium runs used only Sodium 0.9.4+mc26.4 in each test's mods directory.
+
+| Test | Base | Sodium |
+| --- | --- | --- |
+| Concrete, red glass, water (RGB hex) | FF0000, 00F900, 0000F9 | FF0000, 00F900, 0000F9 |
+| Same scene after swapping two pack IDs | 00FF00, FA0000, 0000FA | 00FF00, FA0000, 0000FA |
+| Wall coverage in pixels, first visible / 300 ms later / fully visible | 352 / 4486 / 11716 | 375 / 4519 / 11716 |
+
+The material test rewrites the temporary pack while the world stays loaded. The two translucent samples allow a difference of up to 11 per channel. The wall uses a one-second fade. Early coverage depends on upload timing, so the test checks increasing coverage. These runs measure correctness, not throughput.
+
+Both Sodium tests passed again with the [Khronos synchronization checks](#vulkan-ray-query). The loader confirmed the device layer in both runs. Wall coverage was 1008 / 5134 / 11716. No validation errors or synchronization hazards were reported. The compact state index limit of 65534 was not exercised with a heavily modded registry.
+
+The Sodium `features` test initially showed a black sword. After tagging packed item draws, the shader reported 34,986 blue pixels for the sword and 3,032 magenta pixels for dropped stone. The test passed with classic and improved transparency.
+
+With Sodium, `terrain` repeated both resizes, resource reload, the Nether round trip, both transparency modes and shutdown with the local BSL and Complementary Reimagined packs. Both submitted 40 camera sections and 651 shadow sections. Ground luminance without a torch, with one in the main hand and with one in the off hand was 18.5 / 27.8 / 28.2 for BSL and 13.6 / 27.0 / 27.0 for Complementary. Pack programs without geometry still report partial support.
+
 ## Sodium terrain and shadows
 
 Same Windows PC, Vulkan driver, game, loader and Sodium configuration as the client workloads. Use `scripts/compare.ps1 -World image,terrain` with the local packs described above. At 854×480 the Sodium Sunlight test measured 0.602 at the off-screen caster shadow and 1.050 on the lit ground relative to the vanilla frame, with both classic and improved transparency. Pausing restored 1.000 at the shadow sample and resuming restored 0.602.
 
-With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized to 1100×620 and back, reloaded resources, visited the Nether, returned to the Overworld and shut down. Each pack submitted 40 camera section draws and 657 solid shadow section draws in both transparency modes in this run. Counts vary with loading. Ground luminance without a torch, then with one in the main hand and off hand, was 18.5 / 27.9 / 29.4 for BSL and 13.6 / 27.0 / 27.1 for Complementary. This checks that the pack draws geometry and responds to light. Block-specific materials and chunk fade remain unverified and unsupported on this path.
+With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized to 1100×620 and back, reloaded resources, visited the Nether, returned to the Overworld and shut down. Each pack submitted 40 camera section draws and 657 solid shadow section draws in both transparency modes in this run. Counts vary with loading. Ground luminance without a torch, then with one in the main hand and off hand, was 18.5 / 27.9 / 29.4 for BSL and 13.6 / 27.0 / 27.1 for Complementary. This checks that the pack draws geometry and responds to light. That build lacked block-specific materials and section fade. See [the later checks](#sodium-material-ids-and-fade).
 
 ## Not verified
 

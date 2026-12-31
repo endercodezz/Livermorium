@@ -240,6 +240,7 @@ object WorldSmoke {
             "packs" -> packs()
             "terrain" -> terrain()
             "fade" -> fade()
+            "materials" -> materials()
             "sky" -> sky()
             "features" -> features()
             "cast" -> cast()
@@ -290,6 +291,56 @@ object WorldSmoke {
         yield(after(500))
         println("WORLD particles front=512 back=512 largestBatch=$largestBatch")
         check(largestBatch == 512)
+    }
+
+    /** Pack changes must remap existing meshes, including fluid and translucent faces. */
+    private suspend fun SequenceScope<() -> Boolean>.materials() {
+        mc.options.improvedTransparency().set(false)
+        command("tick unfreeze")
+        command("tp @s 0.5 200 0.5 0 10")
+        yield(after(1600))
+        command("tick freeze")
+        val pack = Files.createTempFile(Path.of("."), "materials-", ".zip")
+        try {
+            for (swap in listOf(false, true)) {
+                ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                    fun file(name: String, code: String) {
+                        zip.putNextEntry(ZipEntry("shaders/$name"))
+                        zip.write(code.toByteArray())
+                    }
+                    val floor = if (swap) 72 else 71
+                    val glass = if (swap) 71 else 72
+                    file("block.properties", "block.$floor=white_concrete\nblock.$glass=red_stained_glass\nblock.73=water")
+                    for (name in listOf("gbuffers_terrain", "gbuffers_water")) {
+                        file("$name.vsh", "#version 120\nattribute vec4 mc_Entity; varying float id; " +
+                            "void main(){ id=mc_Entity.x; gl_Position=ftransform(); }")
+                        file("$name.fsh", "#version 120\nvarying float id; void main(){ " +
+                            "gl_FragColor=vec4(abs(id-71.)<0.1?1.:0.,abs(id-72.)<0.1?1.:0.,abs(id-73.)<0.1?1.:0.,1.); }")
+                    }
+                    file("final.fsh", "#version 120\nuniform sampler2D colortex0; varying vec2 texcoord; " +
+                        "void main(){gl_FragColor=texture2D(colortex0,texcoord);}")
+                }
+                select("zip:" + pack.toAbsolutePath().normalize())
+                val name = if (swap) "swapped" else "first"
+                shoot(name)
+                val pixels = shots.getValue(name)
+                fun rgb(x: Double, y: Double, z: Double) = pixels[index(x, y, z)] and 0xffffff
+                val floor = rgb(0.5, 200.0, 5.0)
+                val glass = rgb(-4.5, 201.0, 6.0)
+                val water = rgb(5.5, 199.9, 6.0)
+                println("WORLD materials $name floor=%06x glass=%06x water=%06x".format(floor, glass, water))
+                // Translucent draws can attenuate the primary color slightly.
+                fun matches(rgb: Int, expected: Int) = listOf(0, 8, 16).all {
+                    abs((rgb shr it and 255) - (expected shr it and 255)) < 12
+                }
+                check(matches(floor, if (swap) 0x00ff00 else 0xff0000))
+                check(matches(glass, if (swap) 0xff0000 else 0x00ff00))
+                check(matches(water, 0x0000ff))
+            }
+        } finally {
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
     }
 
     /** Count visible pixels on a new wall outside the 32-block transition zone. */
@@ -1814,8 +1865,7 @@ object WorldSmoke {
             command("summon item 1.5 201 4.5 {Item:{id:\"minecraft:stone\",count:1},NoGravity:1b,PickupDelay:32767s}")
             select("zip:" + pack.toAbsolutePath().normalize())
             shoot("colors")
-            val expected = if (label.endsWith("-sodium")) listOf("block IDs and chunk fade with Sodium") else emptyList()
-            check(WorldEffects.notes == expected) { WorldEffects.notes }
+            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
             fun expect(name: String, x: Double, y: Double, z: Double, color: Int) {
                 val found = shots.getValue("colors")[index(x, y, z)] and 0xffffff
                 println("WORLD $name %06x".format(found))
