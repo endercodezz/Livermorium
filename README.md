@@ -44,12 +44,13 @@ Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole 
 
 ### Experimental client optimizations
 
-Each switch is a JVM argument. All four default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
+Each switch is a JVM argument. All five default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
 
 - `-Dlivermorium.walls=true` skips cows, pigs, sheep, chickens, ordinary and trapped chests and signs when a nearby solid wall covers their padded bounds. This uses a copy of the compiled section's solid mask, up to 512 bytes of bits per section. Sunlight keeps hidden objects in its shadow pass. ZIP packs, RTX, Sodium, EntityCulling, MoreCulling and VulkanMod disable this optimization. Custom models that extend far outside their bounds may be hidden incorrectly.
 - `-Dlivermorium.poses=true` reuses consecutive identical chest lid poses and poses of cows and pigs at least 16 blocks away within a model batch. At 48 blocks or farther, adult cows and pigs can also reuse [leg rotations](docs/validation.md#distant-walk-cycles) for up to a quarter tick. A large change in stride forces an earlier update. This can slightly change visible foot positions. Head movement, world position and game ticks are unchanged. ImmediatelyFast, Entity Model Features, MoreCulling and EntityCulling also disable this switch.
 - `-Dlivermorium.chunkBudget=true` limits new distant section snapshots to a 0.5 ms window per extraction, allowing at least two when ready and at most 32. A single copy can overrun the window. Sections within two chunks of the camera, edits by the player and rebuilds keep their usual priority. Distant terrain may appear later. The [timing tests](docs/validation.md#timed-section-budget) still show occasional long frames. VulkanMod, Bobby, C2ME and Nvidium also disable it.
 - `-Dlivermorium.localChunks=true` limits how many ready chunks the integrated server sends to the local player in one batch. It prioritizes nearby chunks and uses recent client processing times. It can delay distant terrain and does not apply to remote players or servers. It has the same mod exclusions as `chunkBudget` and works independently. [Benchmark results](docs/validation.md#local-chunk-delivery) show smaller bursts and mixed frame times.
+- `-Dlivermorium.sectionGrid=true` builds the terrain grid around the camera and updates only the columns that leave the view on one-section moves. It uses the same mod exclusions as `chunkBudget`. See [rebuild and image checks](docs/validation.md#section-grid-rebuilds).
 
 ## Shader packs
 
@@ -141,9 +142,15 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
 
+### Collecting a benchmark on another PC
+
+From a clean checkout in the build environment above, use PowerShell 7 and run `./scripts/weak-pc.ps1`. It starts with a fresh base client. Subsequent clients add the timed section budget, local chunk delivery and section grid updates cumulatively. Use `-GridOnly` for just the last two settings in reverse order. Use `-Repeat` to repeat the chosen set in reverse. Add `-Sodium` for a separate control with a compatible `.tmp/meta/sodium.jar` and optional `.tmp/meta/fabric-api.jar`. Keep the PC on the same power profile throughout.
+
+Review the local `.tmp/weak-*.zip` before sharing. It contains the commit, Windows hardware details when available, benchmark counters and numeric CSVs. Include the GPU memory size and power mode separately, plus CPU, RAM, OS, GPU and driver if automatic detection failed. Raw logs, game files and caches stay local. A failed run stops without publishing or uploading results.
+
 ### Paired world tests
 
-With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all four optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. Use `./scripts/compare.ps1 -World features` to compare pack objects and shadows with a temporary test pack. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
+With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all five optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. Use `./scripts/compare.ps1 -World features` to compare pack objects and shadows with a temporary test pack. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
 
 For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 

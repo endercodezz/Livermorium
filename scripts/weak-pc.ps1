@@ -9,13 +9,19 @@ $wrapper = if ($IsLinux) { "bash" } else { ".\gradlew.bat" }
 $revision = git rev-parse HEAD
 if ($LASTEXITCODE) { throw "Cannot identify the tested commit" }
 "revision=$revision", "minecraft=26.4.1" | Set-Content "$out/system.txt"
-if ($env:OS -eq "Windows_NT") {
-    Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors |
-        ConvertTo-Json | Add-Content "$out/system.txt"
-    Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion |
-        ConvertTo-Json | Add-Content "$out/system.txt"
-    Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,TotalVisibleMemorySize |
-        ConvertTo-Json | Add-Content "$out/system.txt"
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    try {
+        Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors |
+            ConvertTo-Json | Add-Content "$out/system.txt"
+        Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion |
+            ConvertTo-Json | Add-Content "$out/system.txt"
+        Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,TotalVisibleMemorySize |
+            ConvertTo-Json | Add-Content "$out/system.txt"
+    } catch {
+        Write-Warning "Hardware inventory unavailable. Supply CPU, GPU, driver, RAM and OS separately."
+    }
+} else {
+    Write-Warning "Include CPU, GPU, driver, RAM and OS with the report."
 }
 $variants = if ($GridOnly) { @("grid", "local") } else { @("base", "budget", "local", "grid") }
 if ($Sodium) {
