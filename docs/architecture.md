@@ -171,7 +171,8 @@ With Performance and vanilla terrain, sections centered more than 48 blocks away
 
 - Terrain does not move, so its motion follows from depth and two cameras. `Reprojection` subtracts world positions and combines the matrices in doubles, then hands the shader one matrix. View bobbing and nausea are part of it. A still camera gives exactly zero. The sky only follows rotation.
 - The game draws terrain and objects in one pass. While the image is on, the objects move to a second pass and the depth between the two is kept. A pixel is terrain when that depth is still in front at the end. A pack that draws terrain itself gets a copy before and after its own terrain program instead.
-- Mobs, block entities and everything else get the camera's motion with blue at zero, because they may have moved on their own. The game draws water, glass, particles and its hand later, so those pixels describe what is behind them. Water and glass drawn by a pack count as unknown.
+- The game builds the vertices of mobs, block entities and items on the CPU every frame. `ObjectMotion` copies their positions right before the upload and matches them with the last frame by entity id or block position, model and order. A second draw covers the same surfaces with current and last positions, so walking, turning heads and arms are included. It keeps only the surface that is in front in the depth image. At most 1,048,576 vertices are kept per frame.
+- Objects that just appeared or changed their vertex count, falling blocks, pistons, leashes, flames and text get the camera's motion with blue at zero. The game draws water, glass, particles and its hand later, so those pixels describe what is behind them. Water and glass drawn by a pack count as unknown.
 - After a resize, reload, dimension change, pause or a jump over 32 blocks, the first image is all zero and `motionValid` is false.
 
 ## XeGTAO

@@ -695,14 +695,27 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×48
 
 Improved transparency and a pack with its own terrain program gave the same order, with and without Sodium. The remaining difference comes from filtering and newly exposed pixels. Every other frame was exactly zero.
 
-- A pig counted as unknown and the ground beside it as known.
 - The first frame after a jump of 40 blocks, a resize, an effect reload and a turn while paused had no history and zero motion. The next one had both.
 - The image followed a resize to 1100×620, a resource reload and FSR 1 Quality. The client shut down with it active.
 - With Identity, the lower half of the picture was identical with the motion image on and off.
 - The pass took 0.016 ms at 1100×620 in one reading, without the depth copy.
 - A run with `-PrunSuffix=val` and the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. It skips improved transparency, which fails validation in the game itself.
 
-Not checked: view bobbing, nausea, AMD, Intel, Linux and packs other than the small test pack. No upscaler reads the image yet.
+The figures predate [object motion](#object-motion), which adds more known pixels to the comparison. Not checked: view bobbing, nausea, AMD, Intel, Linux and packs other than the small test pack. No upscaler reads the image yet.
+
+## Object motion
+
+Same system and command as [Terrain motion](#terrain-motion), which now also has an armor stand with a chestplate and a sword, and a chest. All of them, and more than 99.9% of the picture, had known motion with Identity. A still scene gave exactly zero.
+
+The test then moves a pig by 0.19 blocks and turns it by 4° while the camera stays still. Over the pig, the mean difference from the last frame out of 255 was:
+
+| Setup | Correct | None | X flipped | Y flipped | Both flipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Identity | 3.16 | 21.44 | 17.91 | 24.25 | 25.20 |
+| Identity with Sodium 0.9.4 | 3.10 | 21.48 | 17.92 | 24.24 | 25.23 |
+| Pack with its own terrain | 3.13 | 21.25 | 16.28 | 24.63 | 24.84 |
+
+The pass took 0.012 ms in one reading with this small scene. The test also passed on Minecraft 26.4 and under the [Khronos synchronization checks](#vulkan-ray-query) without errors. The CPU cost with crowds was not measured, and walking animations were not compared separately.
 
 ## XeGTAO
 
