@@ -14,6 +14,8 @@ internal object Optimizations {
     // Client-thread counters count attempts, including retries in later frames.
     var distantCopies = 0L
     var deferredCopies = 0L
-    val chunkBudget = java.lang.Boolean.getBoolean("livermorium.chunkBudget") &&
-        listOf("sodium", "vulkanmod", "bobby", "c2me", "nvidium").none(FabricLoader.getInstance()::isModLoaded)
+    private val vanillaChunks = listOf("sodium", "vulkanmod", "bobby", "c2me", "nvidium")
+        .none(FabricLoader.getInstance()::isModLoaded)
+    val localChunks = java.lang.Boolean.getBoolean("livermorium.localChunks") && vanillaChunks
+    val chunkBudget = java.lang.Boolean.getBoolean("livermorium.chunkBudget") && vanillaChunks
 }
