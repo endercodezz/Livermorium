@@ -195,6 +195,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val reprojection = Reprojection()
     /** Motion in render pixels, then one where it is known. See motion.frag. */
     private var motion: Image? = null
+    private lateinit var objectPipeline: CompiledRenderPipeline
+    /** Current and last position of every known vertex. */
+    private var objectVertices: GpuBuffer? = null
+    val tracksObjects get() = utilities.motion != null
     private var terrainDepth: Image? = null
     /** Only for packs that draw terrain, which comes after the objects left to the game. */
     private var earlierDepth: Image? = null
@@ -511,6 +515,15 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             if (!::motionPipeline.isInitialized) {
                 motionPipeline = own(utility("motion", it.motion, GpuFormat.RGBA16_FLOAT, samplers = listOf("source", "terrain", "before"),
                     constants = 80))
+                return 3
+            }
+            if (!::objectPipeline.isInitialized) {
+                objectPipeline = own(pipeline("object motion", it.objectVertex, it.objectFragment) { shaders ->
+                    CreateInfo("livermorium/object motion", shaders, listOf(CreateInfo.VertexBuffer(0, VertexHistory.STRIDE, 0)),
+                        listOf(CreateInfo.AttribBinding(0, 0, 0, GpuFormat.RGB32_FLOAT), CreateInfo.AttribBinding(0, 1, 12, GpuFormat.RGB32_FLOAT)),
+                        listOf(CreateInfo.Uniform("source", 0, 0, UniformType.COMBINED_IMAGE_SAMPLER, null)), 128, null, PolygonMode.FILL, false,
+                        listOf(ColorTargetState(Optional.empty(), ColorTargetState.WRITE_ALL)), PrimitiveTopology.TRIANGLES, motionLayout.subpass(0))
+                })
                 return 2
             }
             if (!::motionView.isInitialized) {
@@ -1265,6 +1278,44 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (depth != null) device.createCommandEncoder().copyTextureToTexture(main.depthTexture!!, depth.texture, 0, 0, 0, 0, 0, width, height)
     }
 
+    private val motionLayout by lazy(LazyThreadSafetyMode.NONE) { RenderPassLayout.simple("Livermorium motion", GpuFormat.RGBA16_FLOAT, 1) }
+
+    /** Overwrites the camera's motion where an object seen in both frames is in front. */
+    private fun moveObjects(main: RenderTarget, target: Image) {
+        if (!reprojection.valid) return
+        val pairs = ObjectMotion.pairs() ?: return
+        try {
+            timed("lv/object motion") {
+                val size = pairs.remaining().toLong()
+                val buffer = objectVertices?.takeIf { it.size() >= size } ?: run {
+                    objectVertices?.close()
+                    objectVertices = null
+                    device.createBuffer({ "Livermorium object motion" }, GpuBuffer.USAGE_VERTEX or GpuBuffer.USAGE_COPY_DST,
+                        maxOf(65536L, size + size / 2)).also { objectVertices = it }
+                }
+                val count = (size / VertexHistory.STRIDE).toInt() / 4 * 6
+                device.createCommandEncoder().writeToBuffer(buffer.slice(0, size), pairs)
+                val shared = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS)
+                val indices = shared.getBuffer(count)
+                MemoryStack.stackPush().use { stack ->
+                    val constants = stack.malloc(128)
+                    reprojection.now.get(0, constants)
+                    reprojection.before.get(64, constants)
+                    val descriptor = RenderPassDescriptor.builder({ "Livermorium object motion" }, motionLayout)
+                    descriptor.withAttachment(target.view)
+                    device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
+                        pass.setPipeline(objectPipeline)
+                        pass.setUniform("source", main.depthTextureView!!, nearest)
+                        pass.pushConstants(constants)
+                        pass.setVertexBuffer(0, buffer.slice(0, size))
+                        pass.setIndexBuffer(indices, shared.type())
+                        pass.drawIndexed(count, 1, 0, 0, 0)
+                    }
+                }
+            }
+        } finally { MemoryUtil.memFree(pairs) }
+    }
+
     private fun move(main: RenderTarget, target: Image) = timed("lv/motion") {
         if (!reprojection.valid) {
             device.createCommandEncoder().clearColorTexture(target.texture, Vector4f(0f))
@@ -1274,7 +1325,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             val constants = stack.calloc(80)
             reprojection.previous.get(0, constants)
             constants.putFloat(64, reprojection.infinity)
-            fullscreen("motion", motionPipeline, RenderPassLayout.simple("Livermorium motion", GpuFormat.RGBA16_FLOAT, 1), listOf(target.view)) {
+            fullscreen("motion", motionPipeline, motionLayout, listOf(target.view)) {
                 it.setUniform("source", main.depthTextureView!!, nearest)
                 it.setUniform("terrain", terrainDepth!!.view, nearest)
                 it.setUniform("before", (if (chunks != null) earlierDepth!! else black).view, nearest)
@@ -1323,7 +1374,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
-            motion?.let { move(main, it) }
+            motion?.let {
+                move(main, it)
+                moveObjects(main, it)
+            }
             // Only Identity and Sunlight use this path. The game draws translucent surfaces afterwards.
             occlusion?.let { ao ->
                 timed("lv/gtao horizon") {
@@ -1409,6 +1463,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     override fun close() {
         releaseTargets()
+        objectVertices?.close()
+        objectVertices = null
         phases.forEach { it.close() }
         passes.values.forEach { it.close() }
         pipelines.values.forEach { it.close() }

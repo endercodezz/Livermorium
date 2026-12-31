@@ -21,7 +21,7 @@ void main() {
         motion = vec4(0.0);
         return;
     }
-    // Everything else gets the camera's motion too, but may have moved on its own.
+    // Everything else gets the camera's motion too. Known objects replace it later, see object.vert.
     bool known = sky || (ground == d && ground != textureLod(before, uv, 0.0).r);
     // One division keeps the small difference of two nearly equal positions exact.
     vec2 offset = (there.xy - here * there.w) / there.w;

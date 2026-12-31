@@ -1370,6 +1370,11 @@ object WorldSmoke {
         val longest get() = colors.indices.maxOf { maxOf(abs(x(it)), abs(y(it))) }
         val share get() = colors.indices.count(::known).toDouble() / colors.size
         fun green(i: Int) = colors[i] shr 8 and 255
+        /** Where anything moves, for failure messages. */
+        fun motionSummary() = colors.indices.filter { x(it) != 0f || y(it) != 0f }.let { m ->
+            if (m.isEmpty()) "nothing" else "$longest over ${m.size} pixels, x=${m.minOf { it % width }}..${m.maxOf { it % width }} " +
+                "y=${m.minOf { it / width }}..${m.maxOf { it / width }} of ${width}x$height"
+        }
     }
 
     /** Copies the last rendered frame. The world target must have the size of the window. */
@@ -1430,6 +1435,8 @@ object WorldSmoke {
         packScene()
         command("gamemode spectator @s")
         command("summon pig 1.5 200 5.5 {NoAI:1b,Silent:1b,Rotation:[90f,0f]}")
+        command("summon armor_stand -1.5 200 5.5 {ShowArms:1b,Rotation:[180f,0f],equipment:{mainhand:{id:\"diamond_sword\"},chest:{id:\"iron_chestplate\"}}}")
+        command("setblock 3 200 6 chest[facing=north]")
         command("tick unfreeze")
         yield(after(1000))
         command("tick freeze")
@@ -1443,7 +1450,7 @@ object WorldSmoke {
         Motion.enabled = true
 
         /** Every frame is still except the one that shows [change], and that one maps back onto its predecessor. */
-        suspend fun SequenceScope<() -> Boolean>.follow(name: String, change: () -> Unit): MotionFrame {
+        suspend fun SequenceScope<() -> Boolean>.follow(name: String, mob: Boolean = false, change: () -> Unit): MotionFrame {
             val frames = motionFrames(7, change)
             val moving = frames.indices.filter { frames[it].longest > 0f }
             check(moving.size == 1 && moving[0] > 0) { "$name moved in frames $moving" }
@@ -1458,7 +1465,7 @@ object WorldSmoke {
                     val px = x + now.x(i)
                     val py = y + now.y(i)
                     // Compare all variants over the same pixels.
-                    if (!now.known(i) || px < 1 || py < 1 || px >= now.width - 2 || py >= now.height - 2) continue
+                    if (!now.known(i) || mob && now.x(i) == 0f && now.y(i) == 0f || px < 1 || py < 1 || px >= now.width - 2 || py >= now.height - 2) continue
                     val qx = (x + sx * now.x(i)).coerceIn(0f, now.width - 2f)
                     val qy = (y + sy * now.y(i)).coerceIn(0f, now.height - 2f)
                     val fx = qx - qx.toInt()
@@ -1469,7 +1476,7 @@ object WorldSmoke {
                     sum += abs(old - now.green(i))
                     count++
                 }
-                check(count > now.colors.size / 4) { "$name compared only $count pixels" }
+                check(if (mob) count in now.colors.size / 400..now.colors.size / 20 else count > now.colors.size / 4) { "$name compared only $count pixels" }
                 return sum / count
             }
             val right = error(1, 1)
@@ -1487,19 +1494,36 @@ object WorldSmoke {
             select(source)
             yield(after(500))
             shoot("$name-world")
-            val still = motionFrames(3).onEach { check(it.valid && it.longest == 0f) { "$name moves while still" } }.last()
+            val still = motionFrames(3).onEach { check(it.valid && it.longest == 0f) { "$name moves while still: ${it.motionSummary()}" } }.last()
             // A pig is no terrain. The ground beside it is.
             fun known(x: Double, y: Double, z: Double): Boolean {
                 val i = index(x, y, z)
                 return still.known((still.height - 1 - i / shotWidth) * shotWidth + i % shotWidth)
             }
-            check(!known(1.5, 200.5, 5.5)) { "$name: the pig counts as terrain" }
+            // Mobs, their items and chests were in the last frame too.
+            for ((what, x, y, z) in listOf(listOf("pig", 1.5, 200.5, 5.5), listOf("armor stand", -1.5, 201.1, 5.5), listOf("chest", 3.5, 200.4, 6.1)))
+                check(known(x as Double, y as Double, z as Double)) { "$name: the $what has no motion" }
             check(known(-0.5, 200.0, 5.5) && known(0.5, 200.0, 4.0)) { "$name: the ground has no motion" }
             println("WORLD motion $name known=${still.share}")
-            check(still.share in 0.8..0.999)
+            // Water and glass drawn by a pack stay unknown.
+            check(still.share > if (name == "pack") 0.8 else 0.999)
             follow("$name pan") { look(0.5, 200.0, 0.5, 1.5f, 12f) }
             follow("$name tilt") { look(0.5, 200.0, 0.5, 1.5f, 13.5f) }
             follow("$name move") { look(0.7, 200.25, 0.8, 0.5f, 12.5f) }
+            // Only the pig moves and turns, not one of the wild ones below. The camera and everything else stay still.
+            val pig = mc.level!!.entitiesForRendering().filter { it is net.minecraft.world.entity.animal.pig.Pig }
+                .minBy { it.distanceToSqr(1.5, 200.0, 5.5) } as net.minecraft.world.entity.LivingEntity
+            fun pig(x: Double, y: Double, yaw: Float) {
+                pig.snapTo(x, y, 5.5, yaw, 0f)
+                pig.yBodyRot = yaw
+                pig.yBodyRotO = yaw
+                pig.yHeadRot = yaw
+                pig.yHeadRotO = yaw
+            }
+            val moved = follow("$name mob move", mob = true) { pig(1.35, 200.12, 94f) }
+            check(moved.share > if (name == "pack") 0.8 else 0.999)
+            pig(1.5, 200.0, 90f)
+            yield(after(100))
             // Far enough to be a cut.
             val cut = motionFrames(7) { look(0.5, 240.0, 0.5, 0f, 40f) }
             check(cut.count { !it.valid } == 1 && cut.all { it.longest == 0f }) { "$name: a camera cut kept its history" }
@@ -1572,8 +1596,8 @@ object WorldSmoke {
         yield { true }
         freshMotion("pause")
         follow("sunlight pan") { look(0.5, 200.0, 0.5, 21.5f, 12f) }
-        println("WORLD motion passes ${WorldEffects.passTimes().filter { it.first == "lv/motion" }}")
-        check(WorldEffects.passTimes().any { it.first == "lv/motion" })
+        println("WORLD motion passes ${WorldEffects.passTimes().filter { "motion" in it.first }}")
+        check(WorldEffects.passTimes().count { it.first == "lv/motion" || it.first == "lv/object motion" } == 2)
         Preferences.save("@fsr", "quality")
         select("Sunlight")
         motionFrames(2).forEach { check(it.valid && it.width < 1100 && it.longest == 0f && it.share > 0.8) }
@@ -1589,7 +1613,7 @@ object WorldSmoke {
         Motion.view = false
         Motion.enabled = false
         select("Sunlight")
-        check(WorldEffects.motionTexture == null && WorldEffects.passTimes().none { it.first == "lv/motion" })
+        check(WorldEffects.motionTexture == null && WorldEffects.passTimes().none { "motion" in it.first })
         // Leave with the image alive, so shutdown releases it.
         Motion.enabled = true
         select("Sunlight")

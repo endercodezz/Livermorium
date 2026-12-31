@@ -31,6 +31,8 @@ import java.util.function.Supplier
 /** A pose the game copied while it submitted an object, with the tag of that object. */
 interface Tagged {
     var livermoriumTag: Int
+    /** Who it belongs to for [ObjectMotion]. */
+    var livermoriumOwner: Any?
 }
 
 interface RenderedItem {
