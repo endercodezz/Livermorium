@@ -4,9 +4,6 @@
 /* RENDERTARGETS: 0 */
 in vec2 texcoord;
 uniform sampler2D colortex0, colortex2, colortex3, colortex7, colortex11, depthtex0;
-uniform sampler2DShadow shadowtex0;
-const int shadowMapResolution = 2048;
-const float shadowDistance = 96.0;
 layout(location = 0) out vec4 result;
 
 vec3 background(vec3 dir) {
@@ -47,25 +44,12 @@ void main() {
     vec3 sun = worldDirection(shadowLightPosition), dir = normalize(world);
     vec4 traced = texelFetch(colortex7, ivec2(gl_FragCoord.xy), 0);
 
-    // The shadow map only holds entities.
-    vec4 position = shadowProjection * (shadowModelView * vec4(world + n * 0.12, 1.0));
-    vec3 p = position.xyz * 0.5 + 0.5;
-    float visible = 0.0;
-    float turn = dither(gl_FragCoord.xy) * 2.0 * PI;
-    for (int i = 0; i < 6; i++) {
-        float a = turn + float(i) * 2.399963;
-        visible += shadow2D(shadowtex0, vec3(p.xy + vec2(cos(a), sin(a)) * sqrt(float(i) + 0.5) * 0.00045, p.z - 0.0003)).x;
-    }
-    visible /= 6.0;
-    float border = max(abs(p.x - 0.5), abs(p.y - 0.5));
-    visible = min(mix(visible, 1.0, smoothstep(0.42, 0.5, border)), traced.a);
-
     float facing = max(dot(bent, sun), 0.0) * smoothstep(0.0, 0.08, dot(n, sun));
     float through = pow(saturate1(dot(dir, sun)), 6.0);
     if (id == 2) facing = 0.6 + 1.6 * through;
     if (id == 3) facing = facing * 0.75 + 0.18 + 0.7 * through;
     // Relief also turns away from the open side of the surface.
-    vec3 light = traced.rgb * (0.72 + 0.28 * dot(bent, n)) + sunLight() * facing * visible;
+    vec3 light = traced.rgb * (0.72 + 0.28 * dot(bent, n)) + sunLight() * facing * traced.a;
     light += nightVision * 0.4 + 0.0012;
     // The hand is close and flat. Full sun would make it the brightest thing on the screen.
     if (depth < 0.56) light *= 0.65;
