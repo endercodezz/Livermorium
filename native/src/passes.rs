@@ -43,25 +43,25 @@ fn builtin(name: &str, mode: &str) -> Option<Sources> {
                 "deferred.fsh",
                 format!(
                     "{prefix}{}",
-                    include_str!("../../shaderpacks/livermorium/shaders/deferred.fsh")
+                    include_str!("../../shaderpacks/sunlight/shaders/deferred.fsh")
                 ),
             ),
             (
                 "shadow.vsh",
                 format!(
                     "{prefix}{}",
-                    include_str!("../../shaderpacks/livermorium/shaders/shadow.vsh")
+                    include_str!("../../shaderpacks/sunlight/shaders/shadow.vsh")
                 ),
             ),
             (
                 "shadow.fsh",
-                include_str!("../../shaderpacks/livermorium/shaders/shadow.fsh").into(),
+                include_str!("../../shaderpacks/sunlight/shaders/shadow.fsh").into(),
             ),
             (
                 "shaders.properties",
                 format!(
                     "{}{grid}",
-                    include_str!("../../shaderpacks/livermorium/shaders/shaders.properties")
+                    include_str!("../../shaderpacks/sunlight/shaders/shaders.properties")
                 ),
             ),
         ],
