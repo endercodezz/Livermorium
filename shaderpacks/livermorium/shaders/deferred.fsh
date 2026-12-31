@@ -7,6 +7,12 @@ uniform float strength, rainStrength;
 const int shadowMapResolution = 2048;
 const float shadowDistance = 96.0;
 
+#ifdef HARDWARE_RT
+// The client's ray queries write light and ambient openness here before this program runs.
+uniform sampler2D colortex7;
+/* const int colortex7Format = RGBA16F; */
+#endif
+
 // Camera-relative world position.
 vec3 worldAt(vec2 uv) {
     vec4 view = gbufferProjectionInverse * vec4(vec3(uv, texture2D(depthtex0, uv).r) * 2.0 - 1.0, 1.0);
@@ -61,7 +67,16 @@ void main() {
     if (depth < 1.0 && facing > 0.0 && sun.y > 0.02 && blocked(world + normal * 0.02, sun))
         visible = 0.0;
 #endif
+#ifdef HARDWARE_RT
+    // The shadow map only holds entities here. Rays light the terrain at any distance.
+    vec2 rays = texture2D(colortex7, texcoord).rg;
+    visible = min(visible, rays.r);
+#endif
     float light = mix(0.6, 1.05, visible);
     float weight = depth < 1.0 ? strength * smoothstep(0.02, 0.15, sun.y) * (1.0 - rainStrength) : 0.0;
-    gl_FragColor = vec4(base.rgb * mix(1.0, light, weight), base.a);
+    light = mix(1.0, light, weight);
+#ifdef HARDWARE_RT
+    if (depth < 1.0) light *= mix(1.0, mix(0.45, 1.0, rays.g), strength);
+#endif
+    gl_FragColor = vec4(base.rgb * light, base.a);
 }

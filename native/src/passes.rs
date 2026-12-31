@@ -12,8 +12,13 @@ static LAYOUTS: Mutex<Option<(i64, HashMap<i64, Layout>)>> = Mutex::new(None);
 /// Not a pack option. Scales the game's display-referred color on its way into a pack.
 const GAIN: &str = "SCENE_GAIN";
 
-fn builtin(name: &str, rays: bool) -> Option<Sources> {
-    let prefix = if rays { "#define VOXEL_RT\n" } else { "" };
+fn builtin(name: &str, mode: &str) -> Option<Sources> {
+    let rays = mode == "true";
+    let prefix = match mode {
+        "true" => "#define VOXEL_RT\n",
+        "hardware" => "#define HARDWARE_RT\n",
+        _ => "",
+    };
     let grid = if rays {
         "\nimage.sunVoxels = sunGrid red_integer r32ui unsigned_int true false 96 96 96"
     } else {
@@ -97,7 +102,8 @@ pub fn plan(request: &str) -> Result<String, String> {
     let settings: BTreeMap<_, _> = parts.filter_map(|s| s.split_once('=')).collect();
     let files = match source.strip_prefix("zip:") {
         Some(path) => shaderpack::load(path)?,
-        None => builtin(source, settings.get("@rays") == Some(&"true")).ok_or("Unknown effect")?,
+        None => builtin(source, settings.get("@rays").copied().unwrap_or_default())
+            .ok_or("Unknown effect")?,
     };
     let plan = pipeline::plan(&files, dimension, &settings)?;
     let gain = match settings.get(GAIN).and_then(|v| v.parse::<f32>().ok()) {
@@ -293,6 +299,9 @@ mod tests {
             "{traced}"
         );
         assert!(!plan("Sunlight").unwrap().contains("sunVoxels"));
+        let hardware = plan("Sunlight\x1fminecraft:overworld\x1f@rays=hardware").unwrap();
+        assert!(hardware.contains("colortex7") && !hardware.contains("sunVoxels"));
+        assert!(!plan("Sunlight").unwrap().contains("colortex7"));
         assert!(plan("Missing").is_err());
         assert!(uniforms(-1, &[]).is_err());
         assert_eq!(quote("a\"\\\n\u{1}"), "\"a\\\"\\\\\\n\\u0001\"");

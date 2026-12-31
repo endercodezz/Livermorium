@@ -37,15 +37,20 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             rebuildWidgets()
         }.bounds(x, y + 72, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
         val sunlight = WorldEffects.selected == "Sunlight"
-        val enabled = sunlight && WorldEffects.canTrace
-        val rays = Preferences.read("@rays", "false") == "true"
+        val kinds = WorldEffects.rayModes
+        val enabled = sunlight && kinds.size > 1
+        val rays = WorldEffects.rays
         val label = when {
             !sunlight -> ui("rays_select")
             !enabled -> ui("rays_unavailable")
-            else -> ui("rays", Component.translatable(if (rays) "options.on" else "options.off"))
+            else -> ui("rays", when (rays) {
+                "hardware" -> ui("rays_hardware")
+                "true" -> ui("rays_voxel")
+                else -> ui("Off")
+            })
         }
         addRenderableWidget(Button.builder(label) {
-            Preferences.save("@rays", (!rays).toString())
+            Preferences.save("@rays", kinds[(kinds.indexOf(rays) + 1) % kinds.size])
             WorldEffects.reload()
             rebuildWidgets()
         }.bounds(x, y + 96, 220, 20).build()).active = enabled

@@ -88,7 +88,7 @@ void main() {
 }"""
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
-internal class Utilities(val fsr: Fsr? = null) {
+internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -174,7 +174,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val storageBuffers = HashMap<Int, GpuBuffer>()
     private val writable = source.passes.flatMap { stage ->
         if (stage.plan.dispatch != null) stage.plan.targets else stage.plan.images.mapNotNull { colorStore(it.name) }
-    }.toSet()
+    }.toSet() + setOfNotNull(7.takeIf { utilities.rays != null })
     private fun colorStore(name: String) = if (name.startsWith("colorimg")) name.substringBefore('.').drop(8).toInt() else null
     private val pipelines = HashMap<Stage, CompiledRenderPipeline>()
     private val copies = HashMap<Pair<GpuFormat, Boolean>, CompiledRenderPipeline>()
@@ -329,6 +329,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         for (image in plan.images) images[image.name] = own(PackImage(device, "lv-" + image.name, GpuFormat.valueOf(image.format),
             image.width, image.height, image.depth, storage = true, clamp = true, blur = true))
     }
+
+    /** Hardware ray queries for Sunlight. Its deferred program reads the result from colortex7. */
+    private val rays = utilities.rays?.let { own(RayScene(device, it)) }
+    private var jumped = true
+    val raySections get() = rays?.sections ?: 0
+    val rayBytes get() = rays?.bytes ?: 0
 
     private fun clearImages(all: Boolean) {
         val cleared = plan.images.filter { all || it.clear }
@@ -775,7 +781,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     // moving objects and translucent casters still draw against it every frame.
     // A program that also writes images has to see every section each time.
     private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.pass.images.isEmpty() && plan.shadow.distance == 80f &&
-        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled)
+        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled && utilities.rays == null)
         (shadowColors.values + shadowDepth!!).map { image ->
             image to own(Image(device, "lv-distant", image.texture.format, image.width, image.height))
         } else emptyList()
@@ -820,11 +826,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             }
             distantAge++
         }
-        val solid = collect(Casters.opaque, if (cached) false else null)
+        // Rays shade the terrain, so the map only needs what the ray scene lacks.
+        val solid = if (rays != null) null else collect(Casters.opaque, if (cached) false else null)
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
         casters = (solid?.count ?: 0) + if (cached) distantCount else 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (casters == 0) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
+        val objects = if (casters == 0 && rays == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
@@ -1070,6 +1077,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
         resize(main.width, main.height)
         val jump = state.capture(main.width, main.height, strength)
+        jumped = jump
         val block = state.pack(plan.id)
         uniformSize = block.size.toLong()
         val data = MemoryUtil.memAlloc(block.size).put(block).flip()
@@ -1108,6 +1116,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             // After terrain, so hidden parts of an expensive sky are never shaded.
             background?.let { sky(it, main) }
             if (0 in depthInputs) timed("lv/opaque depth") { copyDepth(main, 0) }
+            rays?.let {
+                timed("lv/rays") {
+                    it.trace(state, jumped, depths.getValue(0).view, Minecraft.getInstance().textureManager
+                        .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), nearest, buffers.getValue(7).front.levels[0], width, height)
+                }
+            }
             run(opaquePasses, main)
             objects(objects.before, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)

@@ -1,8 +1,10 @@
 {
   "livermorium.all_options": "Все настройки",
-  "livermorium.rays": "Воксельный RT · %s",
-  "livermorium.rays_select": "Воксельный RT · выберите Sunlight",
-  "livermorium.rays_unavailable": "Воксельный RT · недоступен",
+  "livermorium.rays": "Трассировка · %s",
+  "livermorium.rays_hardware": "RTX (RT-ядра)",
+  "livermorium.rays_voxel": "Воксели",
+  "livermorium.rays_select": "Трассировка · выберите Sunlight",
+  "livermorium.rays_unavailable": "Трассировка · недоступна",
   "livermorium.fsr": "FSR 1 · %s",
   "livermorium.quality": "Качество",
   "livermorium.split": "Игра | Эффект: %s",

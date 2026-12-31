@@ -1,8 +1,10 @@
 {
   "livermorium.all_options": "All options",
-  "livermorium.rays": "Voxel RT · %s",
-  "livermorium.rays_select": "Voxel RT · select Sunlight",
-  "livermorium.rays_unavailable": "Voxel RT · unavailable",
+  "livermorium.rays": "Ray tracing · %s",
+  "livermorium.rays_hardware": "RTX (RT cores)",
+  "livermorium.rays_voxel": "Voxel",
+  "livermorium.rays_select": "Ray tracing · select Sunlight",
+  "livermorium.rays_unavailable": "Ray tracing · unavailable",
   "livermorium.fsr": "FSR 1 · %s",
   "livermorium.quality": "Quality",
   "livermorium.split": "Vanilla | Effect: %s",

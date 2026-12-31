@@ -112,7 +112,15 @@ object WorldEffects {
     /** The pack has already drawn the hand of this frame. */
     val handDone get() = running && handTaken && hand == null
 
+    /** Terrain on RT cores through Vulkan ray queries. */
+    val canTraceHardware get() = RayScene.supported(RenderSystem.getDevice())
+    val raySections get() = chain?.raySections ?: 0
+    val rayBytes get() = chain?.rayBytes ?: 0
     val canTrace get() = Casters.available && Volumes.supportsVoxelRays(RenderSystem.getDevice())
+
+    /** The saved ray mode of Sunlight, or "false" when this GPU or renderer cannot run it. */
+    val rays get() = Preferences.read("@rays", "false").takeIf { it in rayModes } ?: "false"
+    val rayModes get() = listOfNotNull("false", "true".takeIf { canTrace }, "hardware".takeIf { canTraceHardware })
 
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
     private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
@@ -369,8 +377,8 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
-                val request = Preferences.request(selected, dimension) +
-                    if (selected == "Sunlight" && !canTrace) "\u001f@rays=false" else ""
+                val mode = rays
+                val request = Preferences.request(selected, dimension) + if (selected == "Sunlight") "\u001f@rays=$mode" else ""
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
                 watch = file
                 pending = CompletableFuture.supplyAsync {
@@ -380,7 +388,8 @@ object WorldEffects {
                         plan.blockIds
                         plan.itemIds
                         plan.entityIds
-                        plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null)
+                        plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null,
+                            if (request.startsWith("Sunlight\u001f") && mode == "hardware") RayShaders() else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e
