@@ -10,6 +10,8 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 public final class SodiumMixinGate implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String target, String mixin) {
+        // Avoid adding fields and animation callbacks when pose reuse is disabled.
+        if (mixin.startsWith("dev.livermorium.mixin.Stride")) return Optimizations.INSTANCE.getPoses();
         return !target.startsWith("net.caffeinemc.mods.sodium.") || SodiumSupport.INSTANCE.getCompatible();
     }
 

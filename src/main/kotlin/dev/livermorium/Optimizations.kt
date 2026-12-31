@@ -7,6 +7,8 @@ internal object Optimizations {
         listOf("immediatelyfast", "entity_model_features", "moreculling", "sodium", "entityculling")
             .none(FabricLoader.getInstance()::isModLoaded)
     var animals = 0L
+    var strides = 0L
+    var samples = 0L
     var chests = 0L
 
     // Client-thread counters count attempts, including retries in later frames.

@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.Inject
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo
 
 /** Reuse only consecutive identical poses in a single batch. Each instance still supplies its
- * own transform, light, tint and overlay, and moving limbs are never quantized. */
+ * own transform, light, tint and overlay. StrideHooks handles distant leg movement separately. */
 @Mixin(ModelFeatureRenderer::class)
 abstract class AnimationHooks {
     @Unique private var livermoriumModel: Model<*>? = null
