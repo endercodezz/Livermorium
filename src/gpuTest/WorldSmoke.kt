@@ -1642,7 +1642,7 @@ object WorldSmoke {
                 times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
     }
 
-    private suspend fun SequenceScope<() -> Boolean>.sample(name: String, fly: Boolean = false) {
+    private suspend fun SequenceScope<() -> Boolean>.sample(name: String, fly: Boolean = false, stepAnimation: (() -> Unit)? = null) {
         val chunks = mc.level!!.chunkSource.loadedChunksCount
         var step = 0
         val copies = Optimizations.distantCopies
@@ -1651,6 +1651,7 @@ object WorldSmoke {
         FrameSamples.start()
         val start = System.nanoTime()
         yield {
+            stepAnimation?.invoke()
             val elapsed = (System.nanoTime() - start) / 1_000_000
             if (fly && elapsed / 100 > step) {
                 step = (elapsed / 100).toInt().coerceAtMost(50)
@@ -1696,6 +1697,70 @@ object WorldSmoke {
                 check((Optimizations.animals > 0) == active && (Optimizations.chests > 0) == active)
             }
             check(compare("poses-false", "poses-true").first <= 1)
+            command("fill -10 200 5 10 200 7 air")
+            command("summon pig 0 200 8 {NoAI:1b,Silent:1b}")
+            command("tick unfreeze")
+            yield(after(1200))
+            val herd = mc.level!!.entitiesForRendering().filterIsInstance<net.minecraft.world.entity.LivingEntity>()
+                .filter { it.type == net.minecraft.world.entity.EntityTypes.COW || it.type == net.minecraft.world.entity.EntityTypes.PIG }
+                .filter { it.y >= 199 }
+            check(herd.size == 193) { "Herd size ${herd.size}" }
+            // Drive different walk cycles in place once per client tick to keep distances reproducible.
+            var tick = -1L
+            val walk = {
+                val now = mc.level!!.gameTime
+                if (tick != now) {
+                    tick = now
+                    for ((i, animal) in herd.withIndex()) {
+                        val speed = 0.2f + i * 0.001f
+                        animal.walkAnimation.setSpeed(speed)
+                        animal.walkAnimation.update(speed, 1f, 1f)
+                    }
+                }
+            }
+            for (near in listOf(true, false)) {
+                if (!near) {
+                    command("tp @s 0.5 210 -42.5 0 9")
+                    yield(after(2000))
+                }
+                for (active in listOf(false, true)) {
+                    Optimizations.poses = active
+                    Optimizations.strides = 0
+                    Optimizations.samples = 0
+                    val name = "stride-${if (near) "near" else "far"}-$active"
+                    sample(name, stepAnimation = walk)
+                    println("WORLD $name samples=${Optimizations.samples} reused=${Optimizations.strides}")
+                    check((Optimizations.strides > 0) == (active && !near))
+                    check((Optimizations.samples > 0) == (active && !near))
+                }
+            }
+            command("tick freeze")
+            SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+            yield(after(1200))
+            var loaded = false
+            mc.reloadResourcePacks().thenRun { loaded = true }
+            yield { loaded && mc.gui.overlay() == null }
+            yield(after(1500))
+            // A small change should hold the last sample. A jump must refresh it immediately.
+            for ((phase, offset) in listOf("initial" to 0f, "small" to 0.01f, "jump" to 0.4f)) {
+                for ((i, animal) in herd.withIndex()) {
+                    val speed = 0.2f + i * 0.001f + offset
+                    animal.walkAnimation.stop()
+                    animal.walkAnimation.setSpeed(speed)
+                    animal.walkAnimation.update(speed, 1f, 1f)
+                }
+                for (active in listOf(false, true)) {
+                    Optimizations.poses = active
+                    Optimizations.strides = 0
+                    yield(after(300))
+                    shoot("$phase-$active")
+                    check((Optimizations.strides > 0) == active)
+                }
+                val delta = compare("$phase-false", "$phase-true")
+                if (phase == "small") check(delta.second < 0.001) else check(delta.first <= 1)
+            }
+            check(compare("initial-true", "small-true").first <= 1)
+            check(compare("initial-true", "jump-true").second > 0.0)
             return
         }
         if (part == "walls") {
