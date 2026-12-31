@@ -55,14 +55,21 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             override fun updateMessage() { message = ui("sharpness", (value * 100).roundToInt()) }
             override fun applyValue() { pending[upscale] = (value * 100).roundToInt() }
         }).active = WorldEffects.selected != "Off" && !WorldEffects.split
-        val smaa = Preferences.read("@smaa", "false") == "true"
-        val aa = if (upscale) ui("smaa_native") else ui("smaa", Component.translatable(
-            if (smaa) "options.on" else "options.off"))
+        // SMAA needs the native resolution. TAA also runs before FSR 1.
+        val smoothings = listOfNotNull("Off", "smaa".takeIf { !upscale }, "taa".takeIf { WorldEffects.supportsTaa })
+        val smoothing = when {
+            "taa" in smoothings && Preferences.read("@taa", "false") == "true" -> "taa"
+            "smaa" in smoothings && Preferences.read("@smaa", "false") == "true" -> "smaa"
+            else -> "Off"
+        }
+        val aa = if (smoothings.size == 1) ui("antialiasing_native") else ui("antialiasing", ui(smoothing))
         addRenderableWidget(Button.builder(aa) {
-            Preferences.save("@smaa", (!smaa).toString())
+            val next = smoothings[(smoothings.indexOf(smoothing) + 1) % smoothings.size]
+            if (!upscale) Preferences.save("@smaa", (next == "smaa").toString())
+            Preferences.save("@taa", (next == "taa").toString())
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 110, 220, 20).build()).active = !upscale && WorldEffects.selected != "Off" && !WorldEffects.split
+        }.bounds(x, y + 110, 220, 20).build()).active = smoothings.size > 1 && WorldEffects.selected != "Off" && !WorldEffects.split
         val enabledAo = WorldEffects.supportsGtao && Preferences.read("@gtao", "false") == "true"
         val ao = if (WorldEffects.supportsGtao) ui("gtao", Component.translatable(
             if (enabledAo) "options.on" else "options.off")) else ui("gtao_select")
