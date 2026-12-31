@@ -88,7 +88,8 @@ void main() {
 }"""
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
-internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null) {
+internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null,
+    val gtao: XeGtao? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -185,30 +186,86 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private lateinit var rcas: CompiledRenderPipeline
     private var reconstructed: Image? = null
 
-    fun upscale(input: RenderTarget, output: RenderTarget) {
-        val w = output.width
-        val h = output.height
-        if (reconstructed?.width != w || reconstructed?.height != h) {
-            reconstructed?.close()
-            reconstructed = Image(device, "lv-easu", format, w, h)
-        }
-        val intermediate = reconstructed!!.view
-        phases[3].measure {
-            timed("lv/upscale") {
-                blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
-                    input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+    val nativePost get() = ratio == 1.0 && (utilities.fsr != null || utilities.smaa != null)
+    private lateinit var horizonPipeline: CompiledRenderPipeline
+    private lateinit var occlusionPipeline: CompiledRenderPipeline
+    private var occlusion: Image? = null
+    private lateinit var edgePipeline: CompiledRenderPipeline
+    private lateinit var weightPipeline: CompiledRenderPipeline
+    private lateinit var blendPipeline: CompiledRenderPipeline
+    private lateinit var area: Image
+    private lateinit var search: Image
+    private var edges: Image? = null
+    private var weights: Image? = null
+
+    private fun smooth(main: RenderTarget, result: Image, copyBack: Boolean) {
+        val w = main.width
+        val h = main.height
+        val edge = checkNotNull(edges)
+        val weight = checkNotNull(weights)
+        val color = main.colorTextureView!!
+        MemoryStack.stackPush().use { stack ->
+            val metrics = stack.malloc(16).putFloat(1f / w).putFloat(1f / h).putFloat(w.toFloat()).putFloat(h.toFloat()).flip()
+            timed("lv/smaa edges") {
+                fullscreen("edges", edgePipeline, RenderPassLayout.simple("edges", GpuFormat.RG8_UNORM, 1), listOf(edge.view)) {
+                    it.setUniform("source", color, linear)
+                    it.pushConstants(metrics.rewind())
+                }
             }
-            timed("lv/sharpen") {
-                blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
-                    w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+            timed("lv/smaa weights") {
+                fullscreen("weights", weightPipeline, RenderPassLayout.simple("weights", GpuFormat.RGBA8_UNORM, 1), listOf(weight.view)) {
+                    it.setUniform("source", edge.view, linear)
+                    it.setUniform("area", area.view, linear)
+                    it.setUniform("search", search.view, linear)
+                    it.pushConstants(metrics.rewind())
+                }
+            }
+            timed("lv/smaa blend") {
+                fullscreen("blend", blendPipeline, RenderPassLayout.simple("blend", format, 1), listOf(result.view)) {
+                    it.setUniform("source", color, linear)
+                    it.setUniform("weights", weight.view, linear)
+                    it.pushConstants(metrics.rewind())
+                }
+                if (copyBack) device.createCommandEncoder().copyTextureToTexture(
+                    result.texture, main.colorTexture!!, 0, 0, 0, 0, 0, w, h)
             }
         }
     }
 
-    /** The world is drawn at full size, so the last upscaling times no longer count. */
-    fun skipUpscale() {
+    fun resolveWorld(input: RenderTarget, output: RenderTarget) {
+        val fsr = utilities.fsr
+        val w = output.width
+        val h = output.height
+        val sharpen = fsr?.takeIf { it.strength > 0 }
+        if ((utilities.smaa != null || sharpen != null) && (reconstructed?.width != w || reconstructed?.height != h)) {
+            releasePostTargets()
+            reconstructed = Image(device, "lv-post", format, w, h)
+            if (utilities.smaa != null) {
+                edges = Image(device, "lv-edges", GpuFormat.RG8_UNORM, w, h)
+                weights = Image(device, "lv-weights", GpuFormat.RGBA8_UNORM, w, h)
+            }
+        }
+        phases[3].measure {
+            if (utilities.smaa != null) smooth(input, checkNotNull(reconstructed), sharpen == null)
+            if (!nativePost) timed("lv/upscale") {
+                blit("EASU", easu, reconstructed?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, nearest,
+                    input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+            }
+            if (sharpen != null) timed("lv/sharpen") {
+                val source = checkNotNull(reconstructed)
+                // At native size the world is already in the destination. Never sample the active attachment.
+                if (nativePost && utilities.smaa == null) device.createCommandEncoder().copyTextureToTexture(
+                    input.colorTexture!!, source.texture, 0, 0, 0, 0, 0, w, h)
+                blit("RCAS", rcas, output.colorTextureView!!, format, source.view, nearest,
+                    sharpen.stops, 0f, 0f, 0f)
+            }
+        }
+    }
+
+    /** The world bypasses all post-processing passes for this frame. */
+    fun skipPost() {
         phases[3].ms = 0f
-        listOf("lv/upscale", "lv/sharpen").forEach { passes[it]?.used = false }
+        listOf("lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend").forEach { passes[it]?.used = false }
     }
 
     private val sharp = HashMap<Int, GpuSampler>()
@@ -429,10 +486,39 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             featurePipelines[it] = compile(it)
             return batches.size
         }
+        utilities.gtao?.let {
+            if (!::horizonPipeline.isInitialized) {
+                horizonPipeline = own(utility("horizon", it.horizon, GpuFormat.RG8_UNORM))
+                return 2
+            }
+            if (!::occlusionPipeline.isInitialized) {
+                val multiply = BlendFunction(BlendFactor.ZERO, BlendFactor.SRC_COLOR, BlendFactor.ZERO, BlendFactor.ONE)
+                occlusionPipeline = own(utility("occlusion", it.filter, format, ColorTargetState.WRITE_COLOR, blend = multiply))
+                return 1
+            }
+        }
+        utilities.smaa?.let {
+            if (!::edgePipeline.isInitialized) {
+                edgePipeline = own(utility("edges", it.edges, GpuFormat.RG8_UNORM))
+                return 3
+            }
+            if (!::weightPipeline.isInitialized) {
+                area = own(Image(device, "lv-area", GpuFormat.RG8_UNORM, 160, 560))
+                search = own(Image(device, "lv-search", GpuFormat.R8_UNORM, 64, 16))
+                upload(area, it.area)
+                upload(search, it.search)
+                weightPipeline = own(utility("weights", it.weights, GpuFormat.RGBA8_UNORM, samplers = listOf("source", "area", "search")))
+                return 2
+            }
+            if (!::blendPipeline.isInitialized) {
+                blendPipeline = own(utility("blend", it.blend, format, samplers = listOf("source", "weights")))
+                return 1
+            }
+        }
         if (!::depthPipeline.isInitialized) {
             utilities.fsr?.let {
-                easu = own(utility("EASU", it.easu, format))
-                rcas = own(utility("RCAS", it.rcas, format))
+                if (it.ratio > 1.0) easu = own(utility("EASU", it.easu, format))
+                if (it.strength > 0) rcas = own(utility("RCAS", it.rcas, format))
             }
             depthPipeline = utility("depth", utilities.depth, GpuFormat.R32_FLOAT)
             // Integer images belong to compute programs alone and are never copied or drawn.
@@ -562,11 +648,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
 
     private fun utility(name: String, fragment: ByteArray, target: GpuFormat, mask: Int = ColorTargetState.WRITE_ALL,
-        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null) =
+        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null, blend: BlendFunction? = null) =
         pipeline(name, utilities.vertex, fragment) { shaders ->
             CreateInfo("livermorium/$name", shaders, emptyList(), emptyList(),
                 samplers.mapIndexed { i, it -> CreateInfo.Uniform(it, 0, i, UniformType.COMBINED_IMAGE_SAMPLER, null) }, 16, depth,
-                PolygonMode.FILL, false, listOf(ColorTargetState(Optional.empty(), mask)), PrimitiveTopology.TRIANGLES,
+                PolygonMode.FILL, false, listOf(ColorTargetState(Optional.ofNullable(blend), mask)), PrimitiveTopology.TRIANGLES,
                 (if (depth == null) RenderPassLayout.simple("Livermorium $name", target, 1)
                     else RenderPassLayout.simple("Livermorium $name", target, 1, GpuFormat.D32_FLOAT)).subpass(0))
         }
@@ -633,6 +719,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun resize(w: Int, h: Int) {
         if (w == width && h == height) return
         releaseTargets()
+        if (utilities.gtao != null) occlusion = Image(device, "lv-gtao", GpuFormat.RG8_UNORM, w, h)
         depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
             val width = buffer.width(w)
@@ -1172,6 +1259,16 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
+            // Only Identity and Sunlight use this path. The game draws translucent surfaces afterwards.
+            occlusion?.let { ao ->
+                timed("lv/gtao horizon") {
+                    blit("horizon", horizonPipeline, ao.view, GpuFormat.RG8_UNORM, main.depthTextureView!!, nearest,
+                        state.depth[0], state.depth[1], state.tanHalfFov[0], state.tanHalfFov[1])
+                }
+                timed("lv/gtao filter") {
+                    blit("occlusion", occlusionPipeline, main.colorTextureView!!, format, ao.view, nearest, 0f, 0f, 0f, 0f)
+                }
+            }
             if (replaced) timed("lv/snapshot") {
                 device.createCommandEncoder().copyTextureToTexture(main.colorTexture!!, snapshot!!.texture, 0, 0, 0, 0, 0, width, height)
             }
@@ -1213,9 +1310,19 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun releaseTargets() {
+    private fun releasePostTargets() {
+        edges?.close()
+        edges = null
+        weights?.close()
+        weights = null
         reconstructed?.close()
         reconstructed = null
+    }
+
+    private fun releaseTargets() {
+        occlusion?.close()
+        occlusion = null
+        releasePostTargets()
         comparison?.close()
         comparison = null
         previousVanilla = null

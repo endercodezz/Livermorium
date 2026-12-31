@@ -141,9 +141,25 @@ Two stages can exchange 16 vectors on every Vulkan device. Structures and, when 
 
 With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.
 
+## XeGTAO
+
+The GLSL passes adapt Intel's [XeGTAO.hlsli](https://github.com/GameTechDev/XeGTAO/blob/a5b1686c7ea37788eeb3576b5be47f7c03db532c/Source/Rendering/Shaders/XeGTAO.hlsli) under the [MIT license](../src/main/resources/dev/livermorium/xegtao/LICENSE.txt). The preparation worker compiles both shaders once. The render thread uses the existing Vulkan device and the opaque world's reversed-Z depth. Projection scales and depth terms reconstruct view positions and normals.
+
+The horizon pass samples three slices with three steps on each side and a one-block base radius. It uses full-resolution depth directly, static interleaved noise and no temporal history or depth pyramid. It stores visibility and four packed edge weights in one RG8 image. A 3×3 edge-aware filter multiplies RGB in place with fixed-function blending before the game draws translucent surfaces. Alpha and depth stay intact. The effect chain owns the intermediate image and replaces it on resize.
+
+Only Identity and Sunlight can enable this path. External packs and RTX can provide their own occlusion. Geometry outside the screen or hidden behind the front surface is missing from the depth input.
+
+## SMAA 1x
+
+The effect preparation worker compiles the High preset once. The render thread runs luma edge detection into RG8, computes RGBA8 weights and blends the finished world into a separate full-size image. The shader writes zero for rejected edges so stale values cannot survive between frames. RCAS reads that image directly when enabled. Otherwise the blend timing includes a copy back to the game target. Resize releases the three screen-sized images. The two fixed lookup textures live with the effect chain.
+
+The shader and tables come from [iryoku/smaa at 71c806a](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d). The [license](../src/main/resources/dev/livermorium/smaa/LICENSE.txt) ships alongside them. Only trailing whitespace and line endings change in `SMAA.hlsl`. The binary files contain the hexadecimal bytes in order from `Textures/AreaTex.h` (160×560 RG8) and `Textures/SearchTex.h` (64×16 R8).
+
 ## FSR 1
 
 `Fsr.kt` compiles AMD's MIT-licensed `ffx_a.h` and `ffx_fsr1.h` once per game start. Only trailing spaces differ from AMD's files, so keep local changes in `Fsr.kt`. The level renders into a smaller color and depth target owned by WorldEffects. Its sides are rounded down to even numbers, because at odd widths the game's sky disc can show a seam in the middle column. A hook hands that target to the game only for the duration of the level draw, so the 3D HUD and menus use the original one. The chain then runs EASU into its own full-size image and RCAS into the game's target. Both passes work on the finished display-referred image. The sharpening input is kept slightly above zero, because the pass divides by the brightest neighbor. While the world is small, terrain uses a sampler with a mipmap bias of half of log2(1 / ratio). AMD recommends the full value, but that makes pixel art noisy. Resize replaces the small target and the intermediate image. If upscaling fails, the effect turns off and the small image is stretched for that frame.
+
+At native resolution, RCAS reads a copy of the finished world so it never samples its own attachment. Its GPU time includes that copy. With FSR 1, RCAS reads the EASU result directly. Zero strength skips RCAS and the intermediate image in both paths. Each effect remembers separate native and upscaled settings. The slider sends attenuation in stops through the first float of the existing push constants.
 
 ## Voxel shadows in Sunlight
 

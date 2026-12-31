@@ -461,6 +461,58 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
+## HDR output
+
+Both game presentation paths are limited to SDR in the versions checked. Livermorium keeps the game's surface and leaves HDR unavailable. Higher precision inside a shader pack cannot recover highlights after conversion to the 8-bit main target.
+
+On Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, Identity, 854×480 and eight chunks, run the following in the [build environment](../README.md#build).
+
+```powershell
+.\gradlew.bat --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=hdr -PrunSuffix=vulkan
+.\gradlew.bat --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=hdr -PrunSuffix=dxgi
+```
+
+| Output | Live `windowSurface().isDXGI` | Main color | PNG with and without HUD | Changed RGB pixels in central 17×17 |
+| --- | --- | --- | --- | ---: |
+| Vulkan | false | RGBA8_UNORM | 8-bit RGBA | 62 |
+| Direct3D 12 via DXGI | true | RGBA8_UNORM | 8-bit RGBA | 62 |
+
+The two runs use separate test directories. Compare `.tmp/shots/hdr-vulkan-hud.png` with `hdr-vulkan-world.png` and the corresponding `hdr-dxgi-*.png` files. The crosshair is already in the captured image. The probe reads the PNG header and calls the game's screenshot API on the main target. It does not measure monitor luminance, OS tone mapping or the physical signal.
+
+Surface constraints come from inspecting the local 26.4 and 26.4.1 client classes with `javap -c -p`. Only 26.4.1 was run for this check.
+
+- `VulkanGpuSurface.pickSwapchainSurfaceFormat` accepts [Vulkan formats](https://docs.vulkan.org/refpages/latest/refpages/source/VkFormat.html) 37 and 44 (RGBA8 and BGRA8 UNORM) in [color space](https://docs.vulkan.org/refpages/latest/refpages/source/VkColorSpaceKHR.html) 0 (sRGB nonlinear). Swapchain creation also specifies 0.
+- `D3D12GpuSurface.configure` uses [DXGI format](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format) 28 (RGBA8 UNORM) for the swapchain and shared resources, with Vulkan format 37 for the imported images. Neither [Windows HDR output option](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range) is selected.
+- `Minecraft.renderFrame` blits the main color view to the surface. `Screenshot.takeScreenshot` reads the target into a buffer and writes pixels through `NativeImage`. Revisit HDR only when scene precision, surface color space, HUD brightness and screenshot conversion can be handled together.
+
+## XeGTAO
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=gtao -PrunSuffix=val` with the [Khronos synchronization checks](#vulkan-ray-query). The loader confirmed the device layer. Compare `.tmp/shots/gtao-val-ao-false.png`, `gtao-val-ao-true.png` and `gtao-val-control.png` in that order.
+
+With Identity, the mean brightness drop over 25 floor samples was 34.62 out of 255 at 0.12 blocks from the wall and 0.40 at 2.2 blocks. The initial two-frame comparison failed an exact sky match. With the effect off before and after the test, sky channels varied by up to three levels across the top 20 rows. Every intermediate value with XeGTAO on stayed within that pixel's control range.
+
+The horizon pass took 0.0766 ms and filtering with blending took 0.0113 ms in one reading. The client resized to 1100×620, reloaded resources, skipped both passes for Amber even with the setting forced on, and shut down with XeGTAO active in Sunlight. No validation errors or synchronization hazards were reported. The test sets preferences directly. Motion, other GPUs and higher resolutions remain untested.
+
+## SMAA 1x
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=smaa`. Compare `.tmp/shots/smaa-world-false.png` and `smaa-world-true.png` for Identity at 854×480. The High preset took 0.0074 ms for edges, 0.0141 ms for weights and 0.0157 ms for blending including the copy back. These are single GPU readings with RCAS off.
+
+At 1100×620 the black and white diagonal produced 458 intermediate blue-channel values (2–253) in the left third with SMAA and zero without it. See `smaa-diagonal-false.png` and `smaa-diagonal-true.png` in the same directory. The test also exercised 50% RCAS, resize, resource reload and bypassing SMAA with FSR 1 Quality. It sets preferences directly.
+
+A second run with `-PrunSuffix=val` and the [Khronos synchronization checks](#vulkan-ray-query) repeated the diagonal counts and shut down with SMAA active. The loader confirmed the device layer. No validation errors or synchronization hazards were reported.
+
+## Standalone RCAS
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, texture filtering off, no Sodium. Run the GPU client with `-PgpuTest -PworldTest=fsr -PrunSuffix=rcas`. Compare `.tmp/shots/fsr-rcas-rcas-{0,50,100}.png` from the Identity effect.
+
+| Strength | Mean green-channel step on distant grass | RCAS GPU time including the copy |
+| --- | ---: | ---: |
+| 0% | 1.57 | Skipped |
+| 50% | 2.52 | 0.0171 ms |
+| 100% | 6.46 | 0.0171 ms |
+
+Each timing is a single reading. The larger step measures local contrast. At 100% the grass looks grainy. The test confirmed full world resolution without EASU, EASU alone with FSR 1 Performance at zero sharpness, and both passes at the default FSR 1 setting. Resize, resource reload and shutdown passed. The test sets preferences directly and does not exercise the slider.
+
 ## FSR 1 review
 
 Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×480 with texture filtering off.

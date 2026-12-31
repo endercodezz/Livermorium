@@ -107,8 +107,13 @@ if (gpuTest) tasks.named("runClient") {
     val options = file("$runFolder/options.txt")
     doFirst {
         // Test clients stay silent and skip the first-run accessibility screen.
-        val quiet = mapOf("onboardAccessibility" to "false", "narrator" to "0", "soundCategory_master" to "0.0",
+        val quiet = mutableMapOf("onboardAccessibility" to "false", "narrator" to "0", "soundCategory_master" to "0.0",
             "pauseOnLostFocus" to "false")
+        if (worldTest == "hdr") {
+            val output = providers.gradleProperty("runSuffix").orNull
+            require(output == "vulkan" || output == "dxgi") { "Choose -PrunSuffix=vulkan or -PrunSuffix=dxgi" }
+            quiet["preferDXGIPresent"] = (output == "dxgi").toString()
+        }
         val kept = if (options.exists()) options.readLines().filter { it.substringBefore(':') !in quiet } else emptyList()
         options.parentFile.mkdirs()
         options.writeText((kept + quiet.map { (key, value) -> "$key:$value" }).joinToString("\n", postfix = "\n"))

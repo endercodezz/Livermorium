@@ -232,6 +232,9 @@ object WorldSmoke {
             "rtxload" -> rtxLoad()
             "rtxlook" -> rtxLook()
             "fsr" -> fsr()
+            "smaa" -> smaa()
+            "gtao" -> gtao()
+            "hdr" -> hdr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
@@ -1145,10 +1148,171 @@ object WorldSmoke {
         }
     }
 
+    /** Inspect the game's own presentation and screenshot paths without changing the display mode. */
+    private suspend fun SequenceScope<() -> Boolean>.hdr() {
+        select("Identity")
+        val dxgi = mc.windowSurface().isDXGI
+        val target = mc.gameRenderer.mainRenderTarget()
+        println("WORLD HDR dxgi=$dxgi target=${target.colorTexture!!.format} size=${target.width}x${target.height}")
+        check(dxgi == (label == "hdr-dxgi")) { "Requested output unavailable: $label" }
+        val hidden = mc.gui.hud.isHidden
+        try {
+            for (name in listOf("hud", "world")) {
+                if (mc.gui.hud.isHidden != (name == "world")) mc.gui.hud.toggle()
+                yield(after(500))
+                shoot(name)
+                val header = Files.newInputStream(Path.of("../shots/$label-$name.png")).use { it.readNBytes(26) }
+                println("WORLD HDR $name PNG bits=${header[24]} type=${header[25]}")
+            }
+            val hud = shots.getValue("hud")
+            val world = shots.getValue("world")
+            val center = hud.size / shotWidth / 2 * shotWidth + shotWidth / 2
+            val changed = (-8..8).sumOf { y ->
+                (-8..8).count { x ->
+                    val i = center + y * shotWidth + x
+                    ((hud[i] xor world[i]) and 0xffffff) != 0
+                }
+            }
+            println("WORLD HDR crosshair pixels changed=$changed")
+            check(changed > 0)
+        } finally {
+            if (mc.gui.hud.isHidden != hidden) mc.gui.hud.toggle()
+        }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.gtao() {
+        command("tick unfreeze")
+        command("fill -2 200 6 2 202 6 white_concrete")
+        command("tp @s 0.5 200 0.5 0 8")
+        yield(after(2200))
+        command("tick freeze")
+        if (!Client.timing) Client.toggle()
+        select("Identity")
+        // Let the game's sky color settle after entering the world.
+        yield(after(5000))
+        for (enabled in listOf(false, true)) {
+            Preferences.save("@gtao", enabled.toString())
+            select("Identity")
+            shoot("ao-$enabled")
+            val passes = WorldEffects.passTimes()
+            println("WORLD GTAO $enabled $passes")
+            check(passes.count { it.first.startsWith("lv/gtao") } == if (enabled) 2 else 0)
+        }
+        fun darkening(z: Double) = (-12..12).map {
+            val x = 0.5 + it / 10.0
+            luminance("ao-false", x, 200.0, z) - luminance("ao-true", x, 200.0, z)
+        }.average()
+        val corner = darkening(5.88)
+        val open = darkening(3.8)
+        Preferences.save("@gtao", "false")
+        select("Identity")
+        shoot("control")
+        val before = shots.getValue("ao-false")
+        val during = shots.getValue("ao-true")
+        val after = shots.getValue("control")
+        var drift = 0
+        var outside = 0
+        for (i in 0 until shotWidth * 20) for (shift in 0..16 step 8) {
+            val a = before[i] shr shift and 255
+            val b = after[i] shr shift and 255
+            val value = during[i] shr shift and 255
+            drift = maxOf(drift, abs(a - b))
+            outside = maxOf(outside, abs(value - value.coerceIn(minOf(a,b), maxOf(a,b))))
+        }
+        println("WORLD GTAO contact=$corner open=$open skyDrift=$drift skyOutsideRange=$outside")
+        check(corner > open + 5 && open in -1.0..5.0 && outside <= 1)
+        Preferences.save("@gtao", "true")
+        select("Identity")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(500))
+        check(WorldEffects.renderedWidth == 1100 && WorldEffects.passTimes().count { it.first.startsWith("lv/gtao") } == 2)
+        val amber = "zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize()
+        WorldEffects.choose(amber)
+        Preferences.save("@gtao", "true")
+        select(amber)
+        check(!WorldEffects.supportsGtao && WorldEffects.passTimes().none { it.first.startsWith("lv/gtao") })
+        WorldEffects.choose("Sunlight")
+        Preferences.save("@gtao", "true")
+        select("Sunlight")
+        check(WorldEffects.passTimes().count { it.first.startsWith("lv/gtao") } == 2)
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.smaa() {
+        packScene()
+        if (!Client.timing) Client.toggle()
+        select("Identity")
+        Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "0")
+        for (enabled in listOf(false, true)) {
+            Preferences.save("@smaa", enabled.toString())
+            select("Identity")
+            shoot("world-$enabled")
+            val passes = WorldEffects.passTimes()
+            println("WORLD SMAA $enabled $passes")
+            check(passes.count { it.first.startsWith("lv/smaa") } == if (enabled) 3 else 0)
+        }
+        check(groundDifference("world-false", "world-true") > 0.0)
+        Preferences.save("@sharpness", "50")
+        select("Identity")
+        check(WorldEffects.passTimes().any { it.first == "lv/sharpen" })
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(500))
+        check(WorldEffects.renderedWidth == 1100 && WorldEffects.passTimes().count { it.first.startsWith("lv/smaa") } == 3)
+        Preferences.save("@fsr", "quality")
+        select("Identity")
+        check(WorldEffects.passTimes().none { it.first.startsWith("lv/smaa") })
+        Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "0")
+        Preferences.save("@smaa", "false")
+
+        val pack = Files.createTempFile("lv-diagonal", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                zip.putNextEntry(ZipEntry("shaders/final.fsh"))
+                zip.write("""#version 120
+                    void main() {
+                        float edge = step(gl_FragCoord.x * 0.375 + 40.0, gl_FragCoord.y);
+                        gl_FragColor = vec4(vec3(edge), 1.0);
+                    }""".toByteArray())
+            }
+            if (!mc.gui.hud.isHidden) mc.gui.hud.toggle()
+            val source = "zip:" + pack.toAbsolutePath()
+            WorldEffects.choose(source)
+            for (enabled in listOf(false, true)) {
+                Preferences.save("@smaa", enabled.toString())
+                select(source)
+                shoot("diagonal-$enabled")
+                val pixels = shots.getValue("diagonal-$enabled")
+                val mixed = pixels.indices.count { it % shotWidth < shotWidth / 3 && (pixels[it] and 255) in 2..253 }
+                println("WORLD SMAA diagonal $enabled mixed=$mixed")
+                check(if (enabled) mixed in shotWidth / 10..shotWidth else mixed == 0)
+            }
+        } finally {
+            if (mc.gui.hud.isHidden) mc.gui.hud.toggle()
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
+        WorldEffects.choose("Identity")
+        Preferences.save("@smaa", "true")
+        select("Identity")
+        check(WorldEffects.passTimes().count { it.first.startsWith("lv/smaa") } == 3)
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.fsr() {
         packScene()
         if (!Client.timing) Client.toggle()
         select("Sunlight")
+        Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "0")
+        Preferences.save("@fsrSharpness", "75")
         for ((name, ratio) in Fsr.modes) {
             Preferences.save("@fsr", name)
             select("Sunlight")
@@ -1168,6 +1332,27 @@ object WorldSmoke {
             check(difference < 4.0) { "FSR $name is too far from the full-size image: $difference" }
             check(WorldEffects.passTimes().map { it.first }.containsAll(listOf("lv/upscale", "lv/sharpen")))
         }
+        Preferences.save("@fsrSharpness", "0")
+        select("Sunlight")
+        shoot("easu-only")
+        check(WorldEffects.passTimes().any { it.first == "lv/upscale" })
+        check(WorldEffects.passTimes().none { it.first == "lv/sharpen" })
+        Preferences.save("@fsrSharpness", "75")
+        select("Identity")
+        Preferences.save("@fsr", "Off")
+        for (strength in listOf(0, 50, 100)) {
+            Preferences.save("@sharpness", strength.toString())
+            select("Identity")
+            shoot("rcas-$strength")
+            check(WorldEffects.renderedWidth == mc.window.width)
+            val passes = WorldEffects.passTimes()
+            check(passes.none { it.first == "lv/upscale" })
+            check(passes.any { it.first == "lv/sharpen" } == (strength > 0))
+            println("WORLD RCAS $strength detail=${distantDetail("rcas-$strength")} $passes")
+        }
+        check(distantDetail("rcas-100") > distantDetail("rcas-50"))
+        check(distantDetail("rcas-50") > distantDetail("rcas-0"))
+        Preferences.save("@sharpness", "0")
         dots()
         Preferences.save("@fsr", "performance")
         select("Sunlight")
@@ -1179,8 +1364,17 @@ object WorldSmoke {
         yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
         check(WorldEffects.renderedWidth == 550)
         Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "75")
         select("Sunlight")
         check(WorldEffects.renderedWidth == 1100)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 854, 480)
+        yield(after(1400))
+        loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(500))
+        check(WorldEffects.renderedWidth == 854 && WorldEffects.passTimes().any { it.first == "lv/sharpen" })
+        Preferences.save("@sharpness", "0")
     }
 
     /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */

@@ -118,10 +118,10 @@ Remaining checks for the [terrain ray scene](docs/architecture.md#ray-traced-eff
 
 Built-in options that need neither RTX nor a shader pack. Take code only from the original projects, never from mods that reuse it, and check the license of each file before adding it.
 
-- [ ] M: Ambient occlusion with [XeGTAO](https://github.com/GameTechDev/XeGTAO) (MIT). Darken corners using depth only, before translucent objects. Keep it off while a pack is active, because packs often have their own and corners would darken twice.
-- [ ] M: Add [SMAA](https://github.com/iryoku/smaa) to smooth jagged edges at native resolution. Run it before the HUD, so text stays sharp.
-- [ ] S: Reuse the [FSR 1 sharpening pass](docs/validation.md#fsr-1-review) for standalone RCAS at native resolution. Leave standalone sharpening off by default. Add a strength slider and apply RCAS only once when upscaling.
-- [ ] S: Find out if HDR output is possible. Check which surface formats the game's Vulkan and Direct3D 12 outputs accept, and how the HUD and screenshots behave. Plan the feature only if this works.
+- [x] M: Add depth-based [XeGTAO](https://github.com/GameTechDev/XeGTAO) before translucent objects in Identity and Sunlight. Keep it off for ZIP packs and RTX. See [contact shading and GPU timings](docs/validation.md#xegtao).
+- [x] M: Add [SMAA](https://github.com/iryoku/smaa) at native resolution before sharpening and the HUD. See [image and GPU checks](docs/validation.md#smaa-1x).
+- [x] S: Add [standalone RCAS](docs/validation.md#standalone-rcas) at native resolution, off by default. Keep separate strength settings for native resolution and FSR 1 and sharpen only once.
+- [x] S: Check [HDR output feasibility](docs/validation.md#hdr-output). Both game presentation paths use 8-bit SDR. Revisit HDR if the game supports an HDR surface and preserves the scene's dynamic range through presentation.
 
 Record screenshots and GPU timings with each effect on and off in [validation](docs/validation.md). For HDR, record which output paths were tested and whether they can support HDR. Shipping HDR is outside this milestone.
 

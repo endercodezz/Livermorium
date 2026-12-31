@@ -122,6 +122,7 @@ object WorldEffects {
     /** The saved ray mode of Sunlight, or "false" when this GPU or renderer cannot run it. */
     val rays get() = Preferences.read("@rays", "false").takeIf { it in rayModes } ?: "false"
     val rayModes get() = listOfNotNull("false", "true".takeIf { canTrace })
+    val supportsGtao get() = selected == "Identity" || selected == "Sunlight"
     val rayLamps get() = chain?.rayLamps ?: 0
 
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
@@ -298,10 +299,18 @@ object WorldEffects {
         update(output)
         val active = chain
         val ratio = active?.ratio ?: 1.0
-        if (!running || split || consistentDepth || active == null || ratio <= 1.0 || output.width < 4 || output.height < 4) {
+        if (!running || split || consistentDepth || active == null || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
-            active?.skipUpscale()
+            active?.skipPost()
             draw()
+            return
+        }
+        if (ratio == 1.0) {
+            renderedWidth = output.width
+            draw()
+            if (chain === active && active.nativePost) {
+                try { active.resolveWorld(output, output) } catch (e: Exception) { fail(e) }
+            }
             return
         }
         // Even sizes only. With an odd width the seam of the game's sky disc can fall on the middle column.
@@ -323,7 +332,7 @@ object WorldEffects {
         worldTarget = target
         try { draw() } finally { worldTarget = null }
         if (chain === active) {
-            try { active.upscale(target, output); return } catch (e: Exception) { fail(e) }
+            try { active.resolveWorld(target, output); return } catch (e: Exception) { fail(e) }
         }
         target.blitAndBlendToTexture(output.colorTextureView!!)
     }
@@ -382,6 +391,9 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
+                val sharpness = Fsr.strength(ratio > 1.0)
+                val smaa = ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
+                val gtao = supportsGtao && Preferences.read("@gtao", "false") == "true"
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
@@ -395,8 +407,8 @@ object WorldEffects {
                         plan.blockIds
                         plan.itemIds
                         plan.entityIds
-                        plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null,
-                            if (traced) RayShaders() else null)
+                        plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,
+                            if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e
