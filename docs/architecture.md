@@ -60,6 +60,17 @@ Built-in effects and ZIP packs share one path. `native/src/pipeline/` picks the 
 
 Kotlin receives a JSON plan, compiles it with shaderc on worker threads and passes each module to `spirv.rs`. That gate allows a short list of capabilities, one entry point, descriptor set zero and the declared bindings. It forbids image writes, atomics and extensions. RenderPearl then validates and reflects the module. The gate does not bound loops.
 
+On the Kotlin side `WorldEffects` loads the selected effect and `WorldObjects` collects what the game batched. `Chain` owns the GPU objects of one plan and keeps the order of its frame. Its parts are:
+
+| Part | Task |
+| --- | --- |
+| `Canvas` | Samplers, timers, fullscreen passes and pipelines of the renderer itself |
+| `Targets` | Color and depth images at the size of the world |
+| `Resources` | Everything programs read by name |
+| `Programs` | Compiled pipelines of the pack |
+| `WorldDraws`, `ShadowMap` | Terrain, sky and objects as the camera and the light see them |
+| `MotionImage`, `PostProcess`, `Comparison` | Motion, antialiasing, upscaling and the split view |
+
 Each frame makes one JNI call. Kotlin passes one float array in schema order and Rust returns the std140 block, including custom uniforms. Uniforms that are not supplied read zero and are listed in the log.
 
 ## World rendering
