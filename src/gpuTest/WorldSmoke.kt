@@ -233,6 +233,7 @@ object WorldSmoke {
             "rtxlook" -> rtxLook()
             "fsr" -> fsr()
             "smaa" -> smaa()
+            "gtao" -> gtao()
             "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
@@ -1144,6 +1145,67 @@ object WorldSmoke {
             WorldEffects.choose("Off")
             Files.deleteIfExists(pack)
         }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.gtao() {
+        command("tick unfreeze")
+        command("fill -2 200 6 2 202 6 white_concrete")
+        command("tp @s 0.5 200 0.5 0 8")
+        yield(after(2200))
+        command("tick freeze")
+        if (!Client.timing) Client.toggle()
+        select("Identity")
+        // Let the game's sky color settle after entering the world.
+        yield(after(5000))
+        for (enabled in listOf(false, true)) {
+            Preferences.save("@gtao", enabled.toString())
+            select("Identity")
+            shoot("ao-$enabled")
+            val passes = WorldEffects.passTimes()
+            println("WORLD GTAO $enabled $passes")
+            check(passes.count { it.first.startsWith("lv/gtao") } == if (enabled) 2 else 0)
+        }
+        fun darkening(z: Double) = (-12..12).map {
+            val x = 0.5 + it / 10.0
+            luminance("ao-false", x, 200.0, z) - luminance("ao-true", x, 200.0, z)
+        }.average()
+        val corner = darkening(5.88)
+        val open = darkening(3.8)
+        Preferences.save("@gtao", "false")
+        select("Identity")
+        shoot("control")
+        val before = shots.getValue("ao-false")
+        val during = shots.getValue("ao-true")
+        val after = shots.getValue("control")
+        var drift = 0
+        var outside = 0
+        for (i in 0 until shotWidth * 20) for (shift in 0..16 step 8) {
+            val a = before[i] shr shift and 255
+            val b = after[i] shr shift and 255
+            val value = during[i] shr shift and 255
+            drift = maxOf(drift, abs(a - b))
+            outside = maxOf(outside, abs(value - value.coerceIn(minOf(a,b), maxOf(a,b))))
+        }
+        println("WORLD GTAO contact=$corner open=$open skyDrift=$drift skyOutsideRange=$outside")
+        check(corner > open + 5 && open in -1.0..5.0 && outside <= 1)
+        Preferences.save("@gtao", "true")
+        select("Identity")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(500))
+        check(WorldEffects.renderedWidth == 1100 && WorldEffects.passTimes().count { it.first.startsWith("lv/gtao") } == 2)
+        val amber = "zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize()
+        WorldEffects.choose(amber)
+        Preferences.save("@gtao", "true")
+        select(amber)
+        check(!WorldEffects.supportsGtao && WorldEffects.passTimes().none { it.first.startsWith("lv/gtao") })
+        WorldEffects.choose("Sunlight")
+        Preferences.save("@gtao", "true")
+        select("Sunlight")
+        check(WorldEffects.passTimes().count { it.first.startsWith("lv/gtao") } == 2)
     }
 
     private suspend fun SequenceScope<() -> Boolean>.smaa() {
