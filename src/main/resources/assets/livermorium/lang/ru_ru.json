@@ -1,5 +1,7 @@
 {
   "livermorium.all_options": "Все настройки",
+  "livermorium.fsr": "FSR 1 · %s",
+  "livermorium.quality": "Качество",
   "livermorium.split": "Игра | Эффект: %s",
   "livermorium.graphics": "Графика",
   "livermorium.preset": "Режим: %s",

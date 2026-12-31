@@ -227,6 +227,7 @@ object WorldSmoke {
             "compute" -> compute()
             "kernels" -> kernels()
             "lights" -> lights()
+            "fsr" -> fsr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
@@ -857,6 +858,30 @@ object WorldSmoke {
     }
 
     /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */
+    private suspend fun SequenceScope<() -> Boolean>.fsr() {
+        packScene()
+        select("Sunlight")
+        for ((name, ratio) in Fsr.modes) {
+            Preferences.save("@fsr", name)
+            select("Sunlight")
+            val measured = WorldEffects.renderedWidth
+            println("WORLD FSR $name $measured -> ${mc.window.width}")
+            check(measured == (mc.window.width / ratio).toInt())
+            shoot(name)
+            check(shots.getValue(name).toSet().size > 1000)
+        }
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        check(WorldEffects.renderedWidth == 550)
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        check(WorldEffects.renderedWidth == 550)
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+        check(WorldEffects.renderedWidth == 1100)
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.lights(voxels: Boolean = false) {
         val pack = Path.of(if (voxels) "../packs/rethinking-voxels.zip" else "../packs/photon-shader.zip")
         check(Files.exists(pack)) { "Place ${pack.fileName} in .tmp/packs" }

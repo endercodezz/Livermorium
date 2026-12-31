@@ -10,7 +10,7 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
 
     override fun init() {
         val x = width / 2 - 110
-        val y = height / 2 - 42
+        val y = height / 2 - 64
         val quality = Preferences.read("@quality", "custom")
         val choices = listOf("custom", "performance", "balanced", "ultra")
         addRenderableWidget(Button.builder(ui("preset", ui(quality))) {
@@ -29,15 +29,22 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             WorldEffects.split = !WorldEffects.split
             rebuildWidgets()
         }.bounds(x, y + 48, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.paused
+        val mode = Preferences.read("@fsr", "Off").takeIf { it in Fsr.modes } ?: "Off"
+        val modes = Fsr.modes.keys.toList()
+        addRenderableWidget(Button.builder(ui("fsr", ui(mode))) {
+            Preferences.save("@fsr", modes[(modes.indexOf(mode) + 1) % modes.size])
+            WorldEffects.reload()
+            rebuildWidgets()
+        }.bounds(x, y + 72, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(x, y + 96, 220, 20).build())
+            .bounds(x, y + 132, 220, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {
         super.extractRenderState(g)
-        g.centeredText(font, title, width / 2, height / 2 - 76, -1)
+        g.centeredText(font, title, width / 2, height / 2 - 98, -1)
         val time = Client.frameMs
         val text = if (time > 0) ui("interval", "%.2f".format(time)) else ui("no_samples")
-        g.centeredText(font, text, width / 2, height / 2 - 58, 0xff77e8ce.toInt())
+        g.centeredText(font, text, width / 2, height / 2 - 80, 0xff77e8ce.toInt())
     }
 }

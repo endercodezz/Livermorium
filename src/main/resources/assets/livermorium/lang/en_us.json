@@ -1,5 +1,7 @@
 {
   "livermorium.all_options": "All options",
+  "livermorium.fsr": "FSR 1 · %s",
+  "livermorium.quality": "Quality",
   "livermorium.split": "Vanilla | Effect: %s",
   "livermorium.graphics": "Graphics",
   "livermorium.preset": "Preset: %s",

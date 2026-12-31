@@ -273,7 +273,48 @@ object WorldEffects {
 
     fun reload() = dirty.set(true)
 
+    private var small: RenderTarget? = null
+    var worldTarget: RenderTarget? = null
+        private set
+    var renderedWidth = 0
+        private set
+
+    /** Only the level uses this target. Restore the display target before 3D HUD and UI draws. */
+    fun renderWorld(output: RenderTarget, consistentDepth: Boolean, draw: () -> Unit) {
+        update(output)
+        val active = chain
+        val ratio = active?.ratio ?: 1.0
+        if (!running || split || consistentDepth || active == null || ratio <= 1.0 || output.width < 4 || output.height < 4) {
+            renderedWidth = output.width
+            draw()
+            return
+        }
+        val w = (output.width / ratio).toInt()
+        val h = (output.height / ratio).toInt()
+        val target = try {
+            if (small?.width != w || small?.height != h) {
+                small?.destroyBuffers()
+                small = null
+                small = com.mojang.blaze3d.pipeline.MainTarget(w, h)
+            }
+            checkNotNull(small)
+        } catch (e: Exception) {
+            fail(e)
+            draw()
+            return
+        }
+        renderedWidth = target.width
+        worldTarget = target
+        try { draw() } finally { worldTarget = null }
+        if (chain === active) {
+            try { active.upscale(target, output); return } catch (e: Exception) { fail(e) }
+        }
+        target.blitAndBlendToTexture(output.colorTextureView!!)
+    }
+
     fun close() {
+        small?.destroyBuffers()
+        small = null
         watch = null
         release()
     }
@@ -324,6 +365,7 @@ object WorldEffects {
                 progress = ui(if (selected == "Off") "Off" else "preparing")
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
+                val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val request = Preferences.request(selected, dimension)
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
                 watch = file
@@ -334,7 +376,7 @@ object WorldEffects {
                         plan.blockIds
                         plan.itemIds
                         plan.entityIds
-                        plan to Utilities()
+                        plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e
