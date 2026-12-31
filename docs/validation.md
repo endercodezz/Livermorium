@@ -683,6 +683,27 @@ Surface constraints come from inspecting the local 26.4 and 26.4.1 client classe
 - `D3D12GpuSurface.configure` uses [DXGI format](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format) 28 (RGBA8 UNORM) for the swapchain and shared resources, with Vulkan format 37 for the imported images. Neither [Windows HDR output option](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range) is selected.
 - `Minecraft.renderFrame` blits the main color view to the surface. `Screenshot.takeScreenshot` reads the target into a buffer and writes pixels through `NativeImage`. Revisit HDR only when scene precision, surface color space, HUD brightness and screenshot conversion can be handled together.
 
+## Terrain motion
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks. Run `-PgpuTest -PworldTest=motion`, and add `-PrunSuffix=sodium` for Sodium 0.9.4. The test reads back the world and the motion image of consecutive frames around one camera change. It moves the earlier frame along the vectors and reports the mean difference of the green channel out of 255 over known pixels. The other columns use no motion and the same vectors with X, Y or both flipped.
+
+| Identity, no other mods | Correct | None | X flipped | Y flipped | Both flipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Turn by 1.5° | 1.65 | 9.40 | 12.02 | 6.52 | 11.96 |
+| Tilt by 1.5° | 1.62 | 12.27 | 5.73 | 16.29 | 16.12 |
+| Move by 0.44 blocks and turn | 4.82 | 15.47 | 13.09 | 17.72 | 19.33 |
+
+Improved transparency and a pack with its own terrain program gave the same order, with and without Sodium. The remaining difference comes from filtering and newly exposed pixels. Every other frame was exactly zero.
+
+- A pig counted as unknown and the ground beside it as known.
+- A jump of 40 blocks, and a turn while paused, did not reuse the older frame.
+- The image followed a resize to 1100×620, a resource reload and FSR 1 Quality. The client shut down with it active.
+- With Identity, the lower half of the picture was identical with the motion image on and off.
+- The pass took 0.016 ms at 1100×620 in one reading, without the depth copy.
+- A run with `-PrunSuffix=val` and the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. It skips improved transparency, which fails validation in the game itself.
+
+Not checked: view bobbing, nausea, AMD, Intel, Linux and packs other than the small test pack. No upscaler reads the image yet.
+
 ## XeGTAO
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=gtao -PrunSuffix=val` with the [Khronos synchronization checks](#vulkan-ray-query). The loader confirmed the device layer. Compare `.tmp/shots/gtao-val-ao-false.png`, `gtao-val-ao-true.png` and `gtao-val-control.png` in that order.

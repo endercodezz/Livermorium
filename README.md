@@ -131,6 +131,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=materials` swaps the block IDs of white concrete and red glass while water keeps its own ID. Run `./scripts/compare.ps1 -World materials,fade` for both terrain paths.
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
 - `-PworldTest=stalls` loads eight areas in about a minute, alternates the worker priority and splits every submission over 8 ms into its parts. Add `-PstallProfile` for GC overlap and `-PtestZgc` for ZGC. Swap the order with `-PrunSuffix=<name>-swap`.
+- `-PworldTest=motion` moves each frame back along the [motion image](docs/architecture.md#motion-image) and compares it with the one before. To look at the image in a normal client, add the JVM argument `-Dlivermorium.motionView=true` and select an effect such as Identity. Gray is still, colors show direction and black is unknown.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
 - `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
