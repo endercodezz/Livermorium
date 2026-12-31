@@ -99,14 +99,18 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references, Vulkan integration steps and acceptance tests.
 
 - Profile representative worlds before choosing bottlenecks. The tasks are in [0.4.0](#040--faster-game).
-- Upscaling, frame generation and ray-traced lighting are planned in [0.5.0](#050--nvidia-rtx).
+- FSR 1 and the built-in RTX effect already run in the client. See the remaining work on temporal upscaling, frame generation and lighting in [0.5.0](#050--nvidia-rtx).
 - [x] Request optional Vulkan ray queries, report support and enablement, and verify hit and miss results on a translated test triangle. See [the probe results](docs/validation.md#vulkan-ray-query).
 - [x] Show device features, test BLAS and TLAS allocations, temporary memory and GPU build times in the Vulkan diagnostic screen.
+- [x] Build a BLAS per terrain section and a TLAS per frame in Rust. [World tests](docs/validation.md#ray-traced-effect) cover slab and full-block shadows, block removal and memory use with 512 sections.
+
+Remaining checks for the [terrain ray scene](docs/architecture.md#ray-traced-effect) and the standalone Vulkan probe:
+
 - [ ] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds.
 - [ ] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
 - [ ] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
 - [ ] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask.
-- [ ] M: Schedule section geometry builds in Rust. Reject stale rebuilds and budget acceleration structure memory, updates and retirement.
+- [ ] M: Stress rapid section edits under memory pressure. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion.
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
 
@@ -187,10 +191,10 @@ Very heavy packs at a comfortable frame rate. This is a main direction for the m
 - [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
 - [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 
-Ray-traced light. The first steps are in [performance and hardware](#performance-and-hardware):
+Ray-traced light builds on the [terrain ray scene](#performance-and-hardware). The [pig shadow test](docs/validation.md#ray-traced-effect) covers the entity shadow map. Only terrain currently participates in ray queries.
 
 - [x] L: Sun shadows, ambient occlusion and reflections, in the built-in RTX effect. See [the checks](docs/validation.md#ray-traced-effect).
-- [ ] M: Put mobs and players into the ray scene.
+- [ ] M: Add mob and player geometry to the ray scene. Check shadows and reflections as entities move and leave the scene.
 - [x] L: Colored light from torches and other lamps near the camera.
 - [ ] L: Many more lamps with RTXDI.
 - [x] M: One bounce of light with a history of past frames.
