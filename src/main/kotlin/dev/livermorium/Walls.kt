@@ -3,6 +3,7 @@ package dev.livermorium
 import dev.livermorium.mixin.MeshAccess
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh
 import net.minecraft.core.BlockPos
@@ -26,6 +27,8 @@ internal object Walls {
     val supported = java.lang.Boolean.getBoolean("livermorium.walls") &&
         listOf("entityculling", "moreculling", "sodium", "vulkanmod").none(FabricLoader.getInstance()::isModLoaded)
     var enabled = supported
+    var visibleBlocks = false
+    private val sunlight get() = WorldEffects.selected == "Sunlight"
     var mobs = 0
     var blocks = 0
     private val pos = BlockPos.MutableBlockPos()
@@ -38,24 +41,31 @@ internal object Walls {
         }
         if (entity.hasCustomName() || entity.isPassenger || entity.isVehicle || entity.leashData != null ||
             Minecraft.getInstance().shouldEntityAppearGlowing(entity)) return false
-        return hidden(entity.getInterpolatedBoundingBox(partial).inflate(1.0)).also { if (it) mobs++ }
+        if (!hidden(entity.getInterpolatedBoundingBox(partial).inflate(1.0))) return false
+        if (sunlight && !WorldEffects.keepMob(entity, partial)) return false
+        mobs++
+        return true
     }
 
-    fun hidden(block: BlockEntity): Boolean {
-        if (!enabled) return false
+    fun hidden(block: BlockEntity, state: BlockEntityRenderState? = null): Boolean {
+        // Cull before extraction for ordinary frames. Sunlight needs the completed state.
+        if (!visibleBlocks || sunlight != (state != null)) return false
         when (block.type) {
             BlockEntityTypes.CHEST, BlockEntityTypes.TRAPPED_CHEST, BlockEntityTypes.SIGN -> Unit
             else -> return false
         }
-        return hidden(AABB(block.blockPos).inflate(1.0)).also { if (it) blocks++ }
+        if (!hidden(AABB(block.blockPos).inflate(1.0))) return false
+        if (state != null && !WorldEffects.keepBlock(state)) return false
+        blocks++
+        return true
     }
 
     private fun hidden(box: AABB): Boolean {
         val mc = Minecraft.getInstance()
-        // Sunlight and ZIP packs can use these objects as shadow casters.
         if (mc.wireframe) return false
         when (WorldEffects.selected) {
             "Off", "Identity", "Depth", "Monochrome" -> Unit
+            "Sunlight" -> if (!WorldEffects.wallShadows) return false
             else -> return false
         }
         val camera = mc.gameRenderer.mainCamera()

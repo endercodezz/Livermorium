@@ -346,6 +346,21 @@ The `walls` test uses the same crowd with 17 chests. It compares frozen frames w
 | Opening | 1.133 / 0.892 | 1.598 / 1.511 | 0 |
 | Identical poses | 1.063 / 1.026 | 1.734 / 1.447 | 0 |
 
+### Shadows through a wall opening
+
+Run `runClient -PgpuTest -PworldTest=walls -PrunSuffix=shadow` in the README environment without other mods. Repeat with `-PrunSuffix=repeat`. Both runs used Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, view distance 8, VSync off and frozen ticks. Each five-second pair at 1920×1080 uses the same JVM with wall culling off first. The Sunlight scene retains the opening, 192 cows and 17 chests from the previous comparison.
+
+| Sunlight run | Median interval off / on (ms) | p99 off / on (ms) | Median CPU off / on (ms) | Median GPU off / on (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1.879 / 2.091 | 3.728 / 3.668 | 1.718 / 1.905 | 0.576 / 0.573 |
+| 2 | 2.021 / 1.749 | 3.617 / 3.125 | 1.842 / 1.612 | 0.566 / 0.567 |
+
+The second run followed a refactor that moved the block extraction guard into the wall filter. The median changed in opposite directions across runs. There is no consistent Sunlight speedup, so the switch stays off by default.
+
+After resize to 1100×620 and a resource reload, the test clears the crowd and captures the empty floor at time 1500. It then places a chest and a cow in turn behind the wall at (6, 204, 12). Their shadows fall into the opening. The test counts pixels where the green channel drops by more than 24 from the empty floor and checks the corresponding skip counter. Each object must darken over 100 pixels with either setting.
+
+Both runs measured 1,002 darkened pixels for the chest and 1,530 for the cow with either setting. All six pairs per run matched exactly in RGB, including the three scenes with effects off. Both clients shut down normally.
+
 ### Sodium comparison
 
 The paired `life` runs completed three resizes, three resource reloads, a round trip through the Nether and shutdown with Sunlight active. The tests requested all three switches and checked that they were disabled with Sodium. Minimize and fullscreen were skipped in the hidden client.

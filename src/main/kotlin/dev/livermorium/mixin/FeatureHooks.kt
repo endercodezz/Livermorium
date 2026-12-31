@@ -97,7 +97,12 @@ abstract class ExtractHooks {
     // Sodium fills the visible list and cancels the method before vanilla's return hook.
     @WrapMethod(method = ["extractVisibleBlockEntities"])
     private fun blocks(camera: Camera, partial: Float, output: LevelRenderState, original: Operation<Void>) {
-        original.call(camera, partial, output)
+        Walls.visibleBlocks = Walls.enabled
+        try {
+            original.call(camera, partial, output)
+        } finally {
+            Walls.visibleBlocks = false
+        }
         WorldEffects.unseenBlocks(camera.position(), partial, output.blockEntityRenderStates)
     }
 
@@ -126,6 +131,12 @@ abstract class BlockEntityHooks {
     private fun cull(block: BlockEntity, partial: Float, overlay: ModelFeatureRenderer.CrumblingOverlay?, outline: Boolean,
         ci: CallbackInfoReturnable<BlockEntityRenderState>) {
         if (!outline && overlay == null && Walls.hidden(block)) ci.returnValue = null
+    }
+
+    @Inject(method = ["tryExtractRenderState"], at = [At("RETURN")], cancellable = true)
+    private fun shadow(block: BlockEntity, partial: Float, overlay: ModelFeatureRenderer.CrumblingOverlay?, outline: Boolean,
+        ci: CallbackInfoReturnable<BlockEntityRenderState>) {
+        if (!outline && overlay == null && Walls.hidden(block, ci.returnValue ?: return)) ci.returnValue = null
     }
 
     @Inject(method = ["submit"], at = [At("HEAD")])
