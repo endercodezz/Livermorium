@@ -12,9 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 
 const MAX_PASSES: usize = 64;
+/// Images and volumes a pack brings along.
+const MAX_TEXTURES: usize = 32;
 /// Runs after the compute programs with the same number, whose slots end at 26 for "_z".
 const FRAGMENT: u8 = 27;
-/// RenderPearl accepts four color attachments per subpass.
+/// Color buffers one program can write.
 const MAX_ATTACHMENTS: usize = 5;
 /// Values of "renderStage". Only sky programs receive it, but packs name the others too.
 const STAGES: [(&str, &str); 24] = [
@@ -360,16 +362,27 @@ pub fn profiles(files: &Sources) -> Vec<String> {
 }
 
 /// Option values a preset selects. Presets can include others, later entries win.
-fn profile(files: &Sources, name: &str, depth: usize, chosen: &mut BTreeMap<String, String>) {
+/// "budget" bounds the words of all included presets together.
+fn profile(
+    files: &Sources,
+    name: &str,
+    depth: usize,
+    budget: &mut usize,
+    chosen: &mut BTreeMap<String, String>,
+) {
     let text = files.get("shaders.properties").map_or("", String::as_str);
     let key = format!("profile.{name}");
     let Some((_, value)) = properties(text).into_iter().rev().find(|(k, _)| *k == key) else {
         return;
     };
-    for word in value.split_whitespace().take(1024) {
+    for word in value.split_whitespace() {
+        let Some(rest) = budget.checked_sub(1) else {
+            return;
+        };
+        *budget = rest;
         if let Some(parent) = word.strip_prefix("profile.") {
             if depth < 8 {
-                profile(files, parent, depth + 1, chosen);
+                profile(files, parent, depth + 1, budget, chosen);
             }
         } else if let Some((option, value)) = word.split_once(['=', ':']) {
             chosen.insert(option.into(), value.into());
@@ -541,7 +554,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .map(String::as_str)
         .or_else(|| settings.get("PROFILE").copied())
     {
-        profile(files, name, 0, &mut preset);
+        profile(files, name, 0, &mut 1024, &mut preset);
     }
     let mut merged: BTreeMap<&str, &str> = preset
         .iter()
@@ -755,9 +768,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             // Shadow maps have two color images. Outputs meant for others are dropped.
             targets = fragment.targets.unwrap_or_else(|| vec![0, 1]);
             targets.truncate(linked.outputs);
-            let known = targets.iter().take_while(|t| **t < 2).count();
+            let known = (0..targets.len())
+                .take_while(|&i| targets[i] < 2 && !targets[..i].contains(&targets[i]))
+                .count();
             targets.truncate(known);
-            targets.dedup();
             if targets.is_empty() {
                 targets.push(0);
             }
@@ -1217,6 +1231,11 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             continue;
         }
         if value.ends_with(".png") && !value.contains(':') {
+            // Later definitions replace earlier ones, also under another name of the same buffer.
+            textures.retain(|t| t.prefix != prefix || t.resource != resource);
+            if textures.len() == MAX_TEXTURES {
+                return Err("Too many textures".into());
+            }
             textures.push(Texture {
                 resource,
                 prefix: prefix.to_owned(),
@@ -1897,5 +1916,52 @@ mod tests {
         ] {
             assert!(plan(&files, "minecraft:overworld", &BTreeMap::new()).is_err());
         }
+    }
+
+    #[test]
+    fn a_profile_that_includes_itself_many_times_stays_cheap() {
+        let own = format!("profile.A = {}!BLOOM", "profile.A ".repeat(200));
+        let files = sources(&[
+            ("final.fsh", COLOR),
+            ("composite.fsh", COLOR),
+            ("lib/s.glsl", "#define BLOOM\n#ifdef BLOOM\n#endif"),
+            (
+                "shaders.properties",
+                &format!("program.composite.enabled = BLOOM\n{own}"),
+            ),
+        ]);
+        let start = std::time::Instant::now();
+        names(&files, "minecraft:overworld", &[("PROFILE", "A")]);
+        assert!(start.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn a_repeated_texture_property_replaces_the_earlier_one() {
+        let texture =
+            "texture.composite.colortex5 = first.png\ntexture.composite.gaux2 = second.png";
+        let files = sources(&[
+            ("composite.fsh", &COLOR.replace("colortex0", "colortex5")),
+            ("shaders.properties", texture),
+        ]);
+        let plan = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        let paths: Vec<_> = plan.textures.iter().map(|t| t.path.as_str()).collect();
+        assert_eq!(paths, ["second.png"]);
+    }
+
+    #[test]
+    fn a_shadow_map_keeps_outputs_up_to_the_first_repeated_image() {
+        let files = sources(&[
+            (
+                "final.fsh",
+                "varying vec2 texcoord; uniform sampler2D shadowcolor0; void main(){ gl_FragColor = texture2D(shadowcolor0, texcoord); }",
+            ),
+            ("shadow.vsh", "void main(){ gl_Position = ftransform(); }"),
+            (
+                "shadow.fsh",
+                "/* DRAWBUFFERS:010 */ void main(){ gl_FragData[0] = vec4(1); gl_FragData[1] = vec4(1); gl_FragData[2] = vec4(1); }",
+            ),
+        ]);
+        let plan = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        assert_eq!(plan.shadow.unwrap().pass.targets, [0, 1]);
     }
 }
