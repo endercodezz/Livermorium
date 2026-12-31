@@ -147,7 +147,7 @@ Work together with Sodium:
 
 Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast already do:
 
-- [ ] M: Skip mobs and block entities hidden behind walls. They must still cast shadows into view. The wall test covers farm animals and chests. Sunlight and ZIP packs keep the original draws for shadows.
+- [x] M: Skip supported farm animals, chests and signs hidden behind walls. [Sunlight checks](docs/validation.md#shadows-through-a-wall-opening) verify visible shadows from a cow and a chest. This remains opt-in. ZIP packs and RTX keep the original draws.
 - [ ] M: Draw chests, signs and other block entities in batches. The paired test checks existing grouping for chests and signs. Other types remain unverified.
 - [ ] S: Update distant animations less often. Identical poses of distant cows and pigs now share animation work. Moving poses still update each frame.
 - [x] M: Draw particles in batches and skip the ones outside the view. Verified the existing quad particle path with and without Sodium.

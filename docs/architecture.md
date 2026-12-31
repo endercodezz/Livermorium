@@ -90,6 +90,8 @@ Pipelines for every state the game declares are built while the chain loads. Oth
 
 ### Shadows of objects and colored light
 
+With wall culling enabled, Sunlight can move up to 256 hidden farm animals and 256 hidden block entities per frame from the camera list to the shadow pass. Overflow stays in the camera list. The block dispatcher provides the original extracted state, and the subsequent offscreen scan excludes those positions. The camera filter runs only during visible block extraction so it cannot remove objects from the offscreen scan. Split comparison, pause and pending reloads bypass this path. External shaders can change geometry, so ZIP packs keep the original draws.
+
 Entities and block entities in view reuse the recorded draws. Up to 256 entities outside the view are extracted and batched separately each frame, along with the player in first person. Up to 256 additional block entities come from already loaded chunks, including sections that have no compiled mesh. The search starts in the camera chunk and expands one ring at a time so nearby chunks get priority. Extraction skips positions already in the camera list, removed objects and positions outside the shadow range plus a 16-block margin. The dispatcher applies its own distance and renderer checks. The game's round shadow is hidden when the pack draws real ones.
 
 The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
