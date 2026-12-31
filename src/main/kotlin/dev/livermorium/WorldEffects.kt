@@ -106,6 +106,7 @@ object WorldEffects {
     /** States of objects outside the view that may still cast a shadow into it, and the player last. */
     private val unseen = ArrayList<EntityRenderState>()
     private val hiddenBlocks = ArrayList<BlockEntityRenderState>()
+    private var wallMobs = 0
     private val storage = SubmitNodeStorage()
     /** Set while the game's hand code runs early, to collect the hand for the pack. */
     private var hand: Recorder? = null
@@ -128,11 +129,28 @@ object WorldEffects {
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
     private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
 
+    // A wall only proves camera occlusion. Keep the original caster even outside the
+    // offscreen search radius, without consuming the budget for offscreen objects.
+    val wallShadows get() = loaded && !paused && !split && casts("entity") && casts("block")
+
+    fun keepMob(entity: Entity, partial: Float): Boolean {
+        if (wallMobs >= MAX_UNSEEN) return false
+        unseen += Minecraft.getInstance().levelRenderer.entityRenderDispatcher().extractEntity(entity, partial)
+        wallMobs++
+        return true
+    }
+
+    fun keepBlock(state: BlockEntityRenderState): Boolean {
+        if (hiddenBlocks.size >= MAX_UNSEEN) return false
+        hiddenBlocks += state
+        return true
+    }
+
     /** Offered each entity the game leaves out of the main image, while it reads the world for the next frame. */
     fun unseen(entity: Entity, partial: Float, x: Double, y: Double, z: Double) {
         if (!casts("entity") || entity === Minecraft.getInstance().player || !entity.shouldRender(x, y, z)) return
         val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
-        if (entity.distanceToSqr(x, y, z) > reach * reach || unseen.size >= MAX_UNSEEN) return
+        if (entity.distanceToSqr(x, y, z) > reach * reach || unseen.size - wallMobs >= MAX_UNSEEN) return
         unseen += Minecraft.getInstance().levelRenderer.entityRenderDispatcher().extractEntity(entity, partial)
     }
 
@@ -152,6 +170,8 @@ object WorldEffects {
         val chunks = mc.level?.chunkSource ?: return
         val dispatcher = mc.levelRenderer.blockEntityRenderDispatcher()
         val seen = visible.mapTo(HashSet()) { it.blockPos }
+        hiddenBlocks.mapTo(seen) { it.blockPos }
+        val limit = hiddenBlocks.size + MAX_UNSEEN
         val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
         val radius = minOf(mc.options.effectiveRenderDistance, kotlin.math.ceil(reach / 16).toInt())
         val cx = SectionPos.blockToSectionCoord(camera.x)
@@ -163,12 +183,13 @@ object WorldEffects {
                 if (block.isRemoved || !pos.closerToCenterThan(camera, reach) || pos in seen) continue
                 val state = dispatcher.tryExtractRenderState<_, BlockEntityRenderState>(block, partial, null, false) ?: continue
                 hiddenBlocks += state
-                if (hiddenBlocks.size >= MAX_UNSEEN) return
+                if (hiddenBlocks.size >= limit) return
             }
         }
     }
 
     fun extracting() {
+        wallMobs = 0
         unseen.clear()
         hiddenBlocks.clear()
     }
