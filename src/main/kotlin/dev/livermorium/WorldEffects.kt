@@ -194,8 +194,10 @@ object WorldEffects {
         hiddenBlocks.clear()
     }
 
-    fun submitting(state: EntityRenderState) = Features.entity(state.entityType,
-        state is AvatarRenderState && state.id == Minecraft.getInstance().player?.id)
+    fun submitting(state: EntityRenderState) {
+        Features.entity(state.entityType, state is AvatarRenderState && state.id == Minecraft.getInstance().player?.id)
+        ObjectMotion.entity((state as Identified).livermoriumId)
+    }
 
     /** Before the game batches the world: collect the hand and what only the light sees. */
     fun collect(renderer: GameRenderer) {
@@ -222,6 +224,8 @@ object WorldEffects {
             }
             if (unseen.isNotEmpty() || hiddenBlocks.isNotEmpty()) draws.unseen = shadows(state.cameraRenderState)
         } catch (e: Exception) { fail(e) } finally { extracting() }
+        // Only the main world counts, not the hand and shadow casters batched above.
+        if (running && chain!!.tracksObjects) ObjectMotion.begin()
     }
 
     private fun shadows(camera: CameraRenderState): List<FeatureDraw> {
@@ -247,7 +251,10 @@ object WorldEffects {
     fun handPass(original: () -> RenderPass): RenderPass = hand ?: original()
 
     /** The game batched the world. Its draws are read again when the main pass is about to open. */
-    internal fun prepared(frame: FeatureRenderDispatcher.PreparedFrame) { this.frame = frame }
+    internal fun prepared(frame: FeatureRenderDispatcher.PreparedFrame) {
+        this.frame = frame
+        ObjectMotion.end()
+    }
 
     /** Hides from [pass] what the pack draws itself. */
     fun filter(pass: RenderPass, oit: Boolean = false): RenderPass =
@@ -371,6 +378,7 @@ object WorldEffects {
         pending = null
         chain?.close()
         chain = null
+        ObjectMotion.clear()
         ready = false
         prepared?.first?.close()
         prepared = null

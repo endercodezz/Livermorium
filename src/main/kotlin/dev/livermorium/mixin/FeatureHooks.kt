@@ -7,6 +7,12 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation
 import com.mojang.blaze3d.pipeline.PipelineCache
 import com.mojang.blaze3d.pipeline.RenderPipeline
 import com.mojang.blaze3d.vertex.BufferBuilder
+import com.mojang.blaze3d.vertex.ByteBufferBuilder
+import com.mojang.blaze3d.vertex.VertexConsumer
+import com.mojang.blaze3d.vertex.VertexFormat
+import com.mojang.renderpearl.api.buffers.GpuBuffer
+import com.mojang.renderpearl.api.device.GpuDevice
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.renderpearl.api.commands.CommandEncoder
 import com.mojang.renderpearl.api.commands.RenderPass
@@ -14,6 +20,8 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
 import com.mojang.renderpearl.api.pipeline.RenderPassLayout
 import com.mojang.renderpearl.api.textures.GpuTextureView
 import dev.livermorium.Features
+import dev.livermorium.Identified
+import dev.livermorium.ObjectMotion
 import dev.livermorium.RenderedItem
 import dev.livermorium.Tagged
 import dev.livermorium.Walls
@@ -72,8 +80,14 @@ abstract class PoseHooks : Tagged {
         get() = livermoriumObject
         set(value) { livermoriumObject = value }
 
+    @Unique
+    override var livermoriumOwner: Any? = null
+
     @Inject(method = ["copy"], at = [At("RETURN")])
-    private fun copied(ci: CallbackInfoReturnable<PoseStack.Pose>) = Features.copied(ci.returnValue)
+    private fun copied(ci: CallbackInfoReturnable<PoseStack.Pose>) {
+        Features.copied(ci.returnValue)
+        ObjectMotion.copied(ci.returnValue)
+    }
 }
 
 @Mixin(EntityRenderDispatcher::class)
@@ -84,7 +98,25 @@ abstract class EntityHooks {
 
     @Inject(method = ["submit"], at = [At("RETURN")])
     private fun end(state: EntityRenderState, camera: CameraRenderState, x: Double, y: Double, z: Double, poses: PoseStack,
-        output: SubmitNodeCollector, ci: CallbackInfo) = Features.done()
+        output: SubmitNodeCollector, ci: CallbackInfo) {
+        Features.done()
+        ObjectMotion.done()
+    }
+
+    @Inject(method = ["extractEntity"], at = [At("RETURN")])
+    private fun extracted(entity: Entity, partial: Float, ci: CallbackInfoReturnable<EntityRenderState>) {
+        (ci.returnValue as Identified).livermoriumId = entity.id
+    }
+}
+
+@Mixin(EntityRenderState::class)
+abstract class EntityStateHooks : Identified {
+    @Unique
+    private var livermoriumEntity = -1
+
+    override var livermoriumId: Int
+        get() = livermoriumEntity
+        set(value) { livermoriumEntity = value }
 }
 
 /** Entities outside the view can still cast a shadow into it. */
@@ -141,17 +173,26 @@ abstract class BlockEntityHooks {
 
     @Inject(method = ["submit"], at = [At("HEAD")])
     private fun begin(state: BlockEntityRenderState, poses: PoseStack, output: SubmitNodeCollector, camera: CameraRenderState,
-        ci: CallbackInfo) = Features.block((state as BlockEntityAccess).livermoriumBlock())
+        ci: CallbackInfo) {
+        Features.block((state as BlockEntityAccess).livermoriumBlock())
+        ObjectMotion.block(state.blockPos.asLong())
+    }
 
     @Inject(method = ["submit"], at = [At("RETURN")])
     private fun end(state: BlockEntityRenderState, poses: PoseStack, output: SubmitNodeCollector, camera: CameraRenderState,
-        ci: CallbackInfo) = Features.done()
+        ci: CallbackInfo) {
+        Features.done()
+        ObjectMotion.done()
+    }
 }
 
 @Mixin(ModelFeatureRenderer::class)
 abstract class ModelHooks {
     @Inject(method = ["prepareModel"], at = [At("HEAD")])
-    private fun begin(submit: ModelFeatureRenderer.Submit<*>, ci: CallbackInfo) = Features.building(submit.pose())
+    private fun begin(submit: ModelFeatureRenderer.Submit<*>, ci: CallbackInfo) {
+        Features.building(submit.pose())
+        ObjectMotion.building(submit.pose(), submit.model())
+    }
 }
 
 @Mixin(ItemModelResolver::class)
@@ -183,7 +224,10 @@ abstract class ItemStateHooks : RenderedItem {
 @Mixin(ItemFeatureRenderer::class)
 abstract class ItemHooks {
     @Inject(method = ["prepareSubmit"], at = [At("HEAD")])
-    private fun begin(submit: ItemFeatureRenderer.Submit, ci: CallbackInfo) = Features.building(submit.pose())
+    private fun begin(submit: ItemFeatureRenderer.Submit, ci: CallbackInfo) {
+        Features.building(submit.pose())
+        ObjectMotion.building(submit.pose(), submit.quads().firstOrNull())
+    }
 }
 
 @Mixin(BlockModelFeatureRenderer::class)
@@ -192,6 +236,7 @@ abstract class BlockModelHooks {
         "Lnet/minecraft/client/renderer/feature/BlockModelFeatureRenderer\$Submit;renderType()Lnet/minecraft/client/renderer/rendertype/RenderType;")])
     private fun begin(submit: BlockModelFeatureRenderer.Submit, original: Operation<RenderType>): RenderType {
         Features.building(submit.pose())
+        ObjectMotion.building(submit.pose(), submit.modelParts().firstOrNull())
         return original.call(submit)
     }
 }
@@ -202,6 +247,7 @@ abstract class CustomHooks {
         "Lnet/minecraft/client/renderer/feature/CustomFeatureRenderer\$Submit;renderType()Lnet/minecraft/client/renderer/rendertype/RenderType;")])
     private fun begin(submit: CustomFeatureRenderer.Submit, original: Operation<RenderType>): RenderType {
         Features.building(submit.pose())
+        ObjectMotion.building(submit.pose(), submit.customGeometryRenderer().javaClass)
         return original.call(submit)
     }
 }
@@ -209,10 +255,42 @@ abstract class CustomHooks {
 @Mixin(RenderTypeFeatureRenderer::class)
 abstract class BatchHooks {
     @Inject(method = ["prepareGroup"], at = [At("HEAD")])
-    private fun begin(context: FeatureFrameContext, submits: List<*>, ordered: Boolean, ci: CallbackInfo) = Features.building(null)
+    private fun begin(context: FeatureFrameContext, submits: List<*>, ordered: Boolean, ci: CallbackInfo) = reset()
 
     @Inject(method = ["prepareGroup"], at = [At("RETURN")])
-    private fun end(context: FeatureFrameContext, submits: List<*>, ordered: Boolean, ci: CallbackInfo) = Features.building(null)
+    private fun end(context: FeatureFrameContext, submits: List<*>, ordered: Boolean, ci: CallbackInfo) = reset()
+
+    @Unique
+    private fun reset() {
+        Features.building(null)
+        ObjectMotion.building(null, null)
+    }
+}
+
+@Mixin(StagedVertexBuffer.Draw::class)
+interface StagedDrawAccess {
+    @Accessor("format") fun livermoriumFormat(): VertexFormat
+    @Accessor("primitiveTopology") fun livermoriumTopology(): PrimitiveTopology
+    @Accessor("vertexBufferSlices") fun livermoriumSlices(): List<ByteBufferBuilder.Result>
+    @Accessor("vertexCount") fun livermoriumCount(): Int
+}
+
+@Mixin(BufferBuilder::class)
+interface BuilderAccess {
+    @Accessor("vertices") fun livermoriumVertices(): Int
+}
+
+/** Every object's vertices pass through one staging buffer before they reach the GPU. */
+@Mixin(StagedVertexBuffer::class)
+abstract class StagingHooks {
+    @Inject(method = ["getVertexBuilder"], at = [At("RETURN")])
+    private fun append(draw: StagedVertexBuffer.Draw, ci: CallbackInfoReturnable<VertexConsumer>) = ObjectMotion.appending(draw) {
+        (draw as Any as StagedDrawAccess).livermoriumCount() + (ci.returnValue as BuilderAccess).livermoriumVertices()
+    }
+
+    @Inject(method = ["uploadDrawsToBuffers"], at = [At("HEAD")])
+    private fun upload(device: GpuDevice, draws: List<StagedVertexBuffer.Draw>, vertices: GpuBuffer, indices: GpuBuffer?,
+        vertexSize: Int, indexSize: Int, ci: CallbackInfo) = ObjectMotion.uploading(draws)
 }
 
 @Mixin(targets = ["net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer\$Group"])
