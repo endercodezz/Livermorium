@@ -141,6 +141,14 @@ Two stages can exchange 16 vectors on every Vulkan device. Structures and, when 
 
 With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.
 
+## XeGTAO
+
+The GLSL passes adapt Intel's [XeGTAO.hlsli](https://github.com/GameTechDev/XeGTAO/blob/a5b1686c7ea37788eeb3576b5be47f7c03db532c/Source/Rendering/Shaders/XeGTAO.hlsli) under the [MIT license](../src/main/resources/dev/livermorium/xegtao/LICENSE.txt). The preparation worker compiles both shaders once. The render thread uses the existing Vulkan device and the opaque world's reversed-Z depth. Projection scales and depth terms reconstruct view positions and normals.
+
+The horizon pass samples three slices with three steps on each side and a one-block base radius. It uses full-resolution depth directly, static interleaved noise and no temporal history or depth pyramid. It stores visibility and four packed edge weights in one RG8 image. A 3×3 edge-aware filter multiplies RGB in place with fixed-function blending before the game draws translucent surfaces. Alpha and depth stay intact. The effect chain owns the intermediate image and replaces it on resize.
+
+Only Identity and Sunlight can enable this path. External packs and RTX can provide their own occlusion. Geometry outside the screen or hidden behind the front surface is missing from the depth input.
+
 ## SMAA 1x
 
 The effect preparation worker compiles the High preset once. The render thread runs luma edge detection into RG8, computes RGBA8 weights and blends the finished world into a separate full-size image. The shader writes zero for rejected edges so stale values cannot survive between frames. RCAS reads that image directly when enabled. Otherwise the blend timing includes a copy back to the game target. Resize releases the three screen-sized images. The two fixed lookup textures live with the effect chain.

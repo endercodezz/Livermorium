@@ -461,6 +461,14 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
+## XeGTAO
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=gtao -PrunSuffix=val` with the [Khronos synchronization checks](#vulkan-ray-query). The loader confirmed the device layer. Compare `.tmp/shots/gtao-val-ao-false.png`, `gtao-val-ao-true.png` and `gtao-val-control.png` in that order.
+
+With Identity, the mean brightness drop over 25 floor samples was 34.62 out of 255 at 0.12 blocks from the wall and 0.40 at 2.2 blocks. The initial two-frame comparison failed an exact sky match. With the effect off before and after the test, sky channels varied by up to three levels across the top 20 rows. Every intermediate value with XeGTAO on stayed within that pixel's control range.
+
+The horizon pass took 0.0766 ms and filtering with blending took 0.0113 ms in one reading. The client resized to 1100×620, reloaded resources, skipped both passes for Amber even with the setting forced on, and shut down with XeGTAO active in Sunlight. No validation errors or synchronization hazards were reported. The test sets preferences directly. Motion, other GPUs and higher resolutions remain untested.
+
 ## SMAA 1x
 
 Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=smaa`. Compare `.tmp/shots/smaa-world-false.png` and `smaa-world-true.png` for Identity at 854×480. The High preset took 0.0074 ms for edges, 0.0141 ms for weights and 0.0157 ms for blending including the copy back. These are single GPU readings with RCAS off.
