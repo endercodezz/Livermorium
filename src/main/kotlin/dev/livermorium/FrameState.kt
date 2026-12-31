@@ -56,6 +56,9 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     private val handProjection = Matrix4f()
     val block = IntArray(3)
     val offset = FloatArray(3)
+    /** Toward the sun or moon in world space, and the camera's last movement. */
+    private val light = Vector3f()
+    private val moved = FloatArray(3)
 
     init {
         var size = 0
@@ -77,6 +80,26 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         matrix.get(values, slots.getValue(name).offset)
     }
     private fun put(name: String, v: Vector3f) = put(name, v.x, v.y, v.z)
+
+    /** The Frame block of rt/frame.glsl, then the camera's offset from its block. */
+    fun rays(reset: Boolean): FloatArray {
+        val data = FloatArray(79)
+        fun copy(name: String, at: Int) = slots.getValue(name).let { values.copyInto(data, at, it.offset, it.offset + it.size) }
+        copy("gbufferProjectionInverse", 0)
+        copy("gbufferModelViewInverse", 16)
+        copy("gbufferPreviousModelView", 32)
+        copy("gbufferPreviousProjection", 48)
+        light.get(data, 64)
+        data[67] = 0.0093f // Twice the sun's real angular radius, close to its size in the game's sky.
+        moved.copyInto(data, 68)
+        data[71] = if (reset) 1f else 0f
+        data[72] = (frame % 65536).toFloat()
+        data[73] = 3f
+        data[74] = 2f
+        data[75] = 3f
+        offset.copyInto(data, 76)
+        return data
+    }
 
     /** Returns true when history from earlier frames must not be reused. */
     fun capture(width: Int, height: Int, strength: Float): Boolean {
@@ -121,6 +144,7 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
             lastModelView.set(modelView)
             lastProjection.set(projection)
         }
+        moved[0] = dx.toFloat(); moved[1] = dy.toFloat(); moved[2] = dz.toFloat()
         val origin = camera.blockPos
         block[0] = origin.x; block[1] = origin.y; block[2] = origin.z
         offset[0] = (origin.x - pos.x).toFloat()
@@ -144,8 +168,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
         val clock = level?.overworldClockTime ?: 0
         val rain = level?.getRainLevel(state.worldPartialTicks) ?: 0f
         wetness = if (jump) rain else rain + (wetness - rain) * exp(-elapsed / 10)
-        val light = LightLayer.entries.associateWith { level?.getBrightness(it, camera.blockPos)?.times(16f) ?: 0f }
-        val eyeNow = floatArrayOf(light.getValue(LightLayer.BLOCK), light.getValue(LightLayer.SKY))
+        val levels = LightLayer.entries.associateWith { level?.getBrightness(it, camera.blockPos)?.times(16f) ?: 0f }
+        val eyeNow = floatArrayOf(levels.getValue(LightLayer.BLOCK), levels.getValue(LightLayer.SKY))
         for (i in 0..1) eye[i] = if (jump) eyeNow[i] else eyeNow[i] + (eye[i] - eyeNow[i]) * exp(-elapsed / 3)
         val climate = level?.getBiome(camera.blockPos)
         val biome = climate?.unwrapKey()?.orElse(null)?.identifier()?.path.orEmpty()
@@ -223,6 +247,7 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
             put("endFlashPosition", 0f, 0f, 0f)
             put("endFlashIntensity", 0f)
         }
+        light.set(direction(lightAngle))
         put("shadowLightPosition", view(direction(lightAngle)))
         put("upPosition", view(Vector3f(0f, 1f, 0f)))
         put("gbufferModelView", modelView)

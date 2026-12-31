@@ -7,6 +7,7 @@ mod passes;
 mod pipeline;
 mod preprocess;
 mod ray;
+mod scene;
 mod shaderpack;
 mod spirv;
 mod uniforms;
@@ -18,6 +19,7 @@ use jni::{
     sys::{jboolean, jbyteArray, jstring},
 };
 use std::{
+    collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Mutex,
 };
@@ -37,7 +39,7 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    6
+    7
 }
 
 /// Byte results have no room for a message, so failures raise a Java exception.
@@ -157,6 +159,123 @@ extern "system" fn Java_dev_livermorium_Native_validate(
         let bytes = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
         spirv::validate(&bytes, bindings as u64).map(|()| "valid".into())
     })
+}
+
+/// Live ray scenes by id. The client opens one per effect and closes it once the GPU is done.
+static SCENES: Mutex<Option<(i64, HashMap<i64, scene::Scene>)>> = Mutex::new(None);
+
+/// Loader, instance, physical device and device, then the decode, trace and filter programs.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_sceneOpen(
+    env: JNIEnv,
+    _: JObject,
+    handles: JLongArray,
+    decode: JByteArray,
+    trace: JByteArray,
+    filter: JByteArray,
+) -> jstring {
+    response(env, |env| {
+        let mut args = [0; 4];
+        env.get_long_array_region(&handles, 0, &mut args)
+            .map_err(|e| e.to_string())?;
+        let mut code = Vec::new();
+        for array in [&decode, &trace, &filter] {
+            code.push(env.convert_byte_array(array).map_err(|e| e.to_string())?);
+        }
+        // Render-thread call with internal shaders only.
+        let made = unsafe { scene::Scene::new(args, [&code[0], &code[1], &code[2]]) }?;
+        let mut guard = SCENES.lock().map_err(|_| "Scene lock")?;
+        let (next, scenes) = guard.get_or_insert_with(Default::default);
+        *next += 1;
+        scenes.insert(*next, made);
+        Ok(next.to_string())
+    })
+}
+
+/// Records one frame. "out" receives the frame slot to retire or -1, then sections and bytes.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_sceneRecord(
+    env: JNIEnv,
+    _: JObject,
+    id: i64,
+    rows: JLongArray,
+    count: i32,
+    block: JFloatArray,
+    targets: JLongArray,
+    out: JLongArray,
+) -> jstring {
+    response(env, |env| {
+        env.set_long_array_region(&out, 0, &[-1, 0, 0])
+            .map_err(|e| e.to_string())?;
+        let count = usize::try_from(count).map_err(|_| "Invalid section count")?;
+        if count > scene::MAX_ROWS {
+            return Err("Too many sections".into());
+        }
+        let mut batch = vec![0; count * scene::ROW];
+        env.get_long_array_region(&rows, 0, &mut batch)
+            .map_err(|e| e.to_string())?;
+        // The shader block, then the camera's offset from its block.
+        let mut values = [0.0f32; scene::FRAME / 4 + 3];
+        env.get_float_array_region(&block, 0, &mut values)
+            .map_err(|e| e.to_string())?;
+        let mut bytes = [0; scene::FRAME];
+        for (to, from) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+            *to = from.to_ne_bytes();
+        }
+        let offset = [0, 1, 2].map(|i| values[scene::FRAME / 4 + i]);
+        let mut t = [0; 9];
+        env.get_long_array_region(&targets, 0, &mut t)
+            .map_err(|e| e.to_string())?;
+        if t.contains(&0) {
+            return Err("Missing ray target".into());
+        }
+        let targets = scene::Targets {
+            commands: t[0] as u64,
+            depth: t[1] as u64,
+            atlas: t[2] as u64,
+            sampler: t[3] as u64,
+            current: t[4] as u64,
+            history: t[5] as u64,
+            result: t[6] as u64,
+            width: t[7] as u32,
+            height: t[8] as u32,
+        };
+        let mut guard = SCENES.lock().map_err(|_| "Scene lock")?;
+        let scene = guard.as_mut().and_then(|(_, all)| all.get_mut(&id));
+        let scene = scene.ok_or("Unknown ray scene")?;
+        let rows = batch.as_chunks::<{ scene::ROW }>().0;
+        // Render-thread call outside render passes. The client keeps every handle alive for this submission.
+        let (frame, result) = unsafe { scene.record(rows, offset, &bytes, &targets) };
+        let [sections, memory] = scene.stats();
+        env.set_long_array_region(&out, 0, &[frame.map_or(-1, |f| f as i64), sections, memory])
+            .map_err(|e| e.to_string())?;
+        result.map(|()| String::new())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_sceneRetire(
+    _: JNIEnv,
+    _: JObject,
+    id: i64,
+    frame: i32,
+) {
+    let _ = catch_unwind(|| {
+        if let Ok(mut guard) = SCENES.lock()
+            && let Some(scene) = guard.as_mut().and_then(|(_, all)| all.get_mut(&id))
+        {
+            scene.retire(frame as usize);
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_sceneClose(_: JNIEnv, _: JObject, id: i64) {
+    let _ = catch_unwind(|| {
+        if let Ok(mut guard) = SCENES.lock() {
+            guard.as_mut().and_then(|(_, all)| all.remove(&id));
+        }
+    });
 }
 
 #[unsafe(no_mangle)]

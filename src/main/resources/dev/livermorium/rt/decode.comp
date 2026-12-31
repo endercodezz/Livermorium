@@ -1,0 +1,22 @@
+#version 460
+// Decodes the game's packed terrain faces into triangles for one section. Matches terrain.glsl.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) uniform usamplerBuffer faces;
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Vertices { vec4 v[]; };
+layout(push_constant) uniform Push { uvec2 target; int start; int quads; int count; };
+
+void main() {
+    int face = int(gl_GlobalInvocationID.x);
+    if (face >= count) return;
+    uvec4 first = texelFetch(faces, start + face * 2);
+    int model = int(texelFetch(faces, start + face * 2 + 1).y);
+    vec3 origin = (vec3(ivec3(first.x, first.x >> 8, first.x >> 16) & 0xFF) - 7.0) / 15.0;
+    for (int i = 0; i < 4; i++) {
+        int at = quads + model * 8 + i * 2;
+        vec4 corner = uintBitsToFloat(texelFetch(faces, at));
+        float v = uintBitsToFloat(texelFetch(faces, at + 1).r);
+        Vertices(target).v[face * 4 + i] = vec4(origin + corner.xyz, uintBitsToFloat(packUnorm2x16(vec2(corner.w, v))));
+    }
+}

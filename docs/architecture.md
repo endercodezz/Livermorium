@@ -2,7 +2,7 @@
 
 ## Ownership and control flow
 
-Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 6. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
+Fabric starts the Kotlin entrypoint. It loads a platform-specific library into a private temporary directory under the game directory and checks JNI ABI 7. Windows can retain a locked DLL after exit. The main hooks run at Minecraft.renderFrame, resource reload completion and Minecraft.close. LevelRenderer hooks place the world effects. A separate accessor reads FrontendGpuDevice.backend. These hooks are version-sensitive, so support is restricted to the two tested game versions.
 
 RenderPearl owns presentation and frame rendering. DeviceInfo supplies backend, driver and texture limits. The optional ray diagnostic uses a private command pool and fence on the existing graphics queue.
 

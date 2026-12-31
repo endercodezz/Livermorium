@@ -1,0 +1,33 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+//FRAME
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D result;
+layout(set = 0, binding = 4) uniform sampler2D noisy;
+
+// Averages neighbors on the same plane. New pixels have little history and need the wider kernel.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(depths, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 center = texelFetch(noisy, p, 0);
+    if (center.a == 0.0) {
+        imageStore(result, p, vec4(1.0));
+        return;
+    }
+    vec3 world = at(p);
+    vec3 n = normalAt(p, world);
+    int stride = center.a < 6.0 ? 2 : 1;
+    vec2 sum = vec2(0.0);
+    float total = 0.0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        ivec2 q = p + ivec2(x, y) * stride;
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+        vec4 other = texelFetch(noisy, q, 0);
+        if (other.a == 0.0) continue;
+        float off = abs(dot(at(q) - world, n)) / (0.01 + center.b * 0.002);
+        float w = exp(-off * off - 0.25 * float(x * x + y * y));
+        sum += other.rg * w;
+        total += w;
+    }
+    imageStore(result, p, vec4(total > 0.0 ? sum / total : center.rg, 0.0, 1.0));
+}

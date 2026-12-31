@@ -22,7 +22,7 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 6)
+        check(abi() == 7)
     }
 
     external fun abi(): Int
@@ -37,6 +37,12 @@ object Native {
     external fun release(id: Long)
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String
     external fun trace(handles: LongArray, code: ByteArray, metrics: LongArray): String
+    /** Returns the id of a new ray scene. The shaders decode terrain, trace and filter. */
+    external fun sceneOpen(handles: LongArray, decode: ByteArray, trace: ByteArray, filter: ByteArray): String
+    /** Returns an empty string or an error. [out] receives the frame slot to retire or -1, the sections and their bytes. */
+    external fun sceneRecord(id: Long, rows: LongArray, count: Int, block: FloatArray, targets: LongArray, out: LongArray): String
+    external fun sceneRetire(id: Long, frame: Int)
+    external fun sceneClose(id: Long)
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
     external fun stop()
