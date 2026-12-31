@@ -89,7 +89,7 @@ void main() {
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
 internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null,
-    val gtao: XeGtao? = null, val motion: Motion? = null) {
+    val gtao: XeGtao? = null, val motion: Motion? = null, val taa: Taa? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -131,6 +131,9 @@ internal class FrameDraws {
 
 /** Matches LvFeature in glsl.rs. */
 private const val FEATURE_CONSTANTS = 12
+
+/** Distance in blocks within which only a hand squeezed by [HAND_DEPTH] can be. */
+private const val HAND_REACH = 0.12f
 
 private val HELD = setOf(Use.HAND, Use.HAND_BLENDED, Use.HAND_EYES, Use.HAND_GLINT)
 
@@ -186,7 +189,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private lateinit var rcas: CompiledRenderPipeline
     private var reconstructed: Image? = null
 
-    val nativePost get() = ratio == 1.0 && (utilities.fsr != null || utilities.smaa != null)
+    val nativePost get() = ratio == 1.0 && (utilities.fsr != null || utilities.smaa != null || utilities.taa != null)
+    val temporal get() = utilities.taa != null
+    private lateinit var taaPipeline: CompiledRenderPipeline
+    /** The antialiased image of the last frame and the one being written. */
+    private var history: Buffer? = null
+    private var historyValid = false
     private lateinit var horizonPipeline: CompiledRenderPipeline
     private lateinit var occlusionPipeline: CompiledRenderPipeline
     private var occlusion: Image? = null
@@ -246,6 +254,41 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
+    /** Replaces the jittered world in [main] with its average over time. */
+    private fun accumulate(main: RenderTarget) {
+        val vectors = motion ?: return
+        val w = main.width
+        val h = main.height
+        if (vectors.width != w || vectors.height != h) return
+        val images = history?.takeIf { it.front.width == w && it.front.height == h } ?: run {
+            history?.close()
+            history = null
+            historyValid = false
+            val front = Image(device, "lv-history", GpuFormat.RGBA16_FLOAT, w, h)
+            val back = try { Image(device, "lv-history", GpuFormat.RGBA16_FLOAT, w, h) } catch (e: Throwable) { front.close(); throw e }
+            Buffer(clear = false, white = false, front, back).also { history = it }
+        }
+        timed("lv/taa") {
+            MemoryStack.stackPush().use { stack ->
+                val usable = historyValid && reprojection.valid
+                // Packs squeeze the hand in front of everything closer than this many blocks.
+                val hand = state.depth[1] / HAND_REACH - state.depth[0]
+                val constants = stack.malloc(16).putFloat(if (usable) 1f else 0f).putFloat(hand).putFloat(0f).putFloat(0f).flip()
+                fullscreen("taa", taaPipeline, RenderPassLayout.simple("Livermorium taa", GpuFormat.RGBA16_FLOAT, 1),
+                    listOf(images.back.view)) {
+                    it.setUniform("source", main.colorTextureView!!, nearest)
+                    it.setUniform("motion", vectors.view, nearest)
+                    // The first frame has nothing to read, but the shader still names the image.
+                    it.setUniform("history", (if (usable) images.front else vectors).view, linear)
+                    it.pushConstants(constants)
+                }
+            }
+            images.flip()
+            blit("taa output", copies.getValue(format to true), main.colorTextureView!!, format, images.front.view, nearest, 1f, 1f, 1f, 1f)
+        }
+        historyValid = true
+    }
+
     fun resolveWorld(input: RenderTarget, output: RenderTarget) {
         val fsr = utilities.fsr
         val w = output.width
@@ -260,6 +303,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             }
         }
         phases[3].measure {
+            if (utilities.taa != null) accumulate(input)
             if (utilities.smaa != null) smooth(input, checkNotNull(reconstructed), sharpen == null)
             if (!nativePost) timed("lv/upscale") {
                 blit("EASU", easu, reconstructed?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, nearest,
@@ -279,7 +323,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     /** The world bypasses all post-processing passes for this frame. */
     fun skipPost() {
         phases[3].ms = 0f
-        listOf("lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend").forEach { passes[it]?.used = false }
+        historyValid = false
+        listOf("lv/taa", "lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend").forEach { passes[it]?.used = false }
     }
 
     private val sharp = HashMap<Int, GpuSampler>()
@@ -529,6 +574,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             if (!::motionView.isInitialized) {
                 motionView = own(utility("motion view", it.colors, format, ColorTargetState.WRITE_COLOR))
                 return 1
+            }
+        }
+        utilities.taa?.let {
+            if (!::taaPipeline.isInitialized) {
+                taaPipeline = own(utility("taa", it.resolve, GpuFormat.RGBA16_FLOAT, samplers = listOf("source", "motion", "history")))
+                return 3
             }
         }
         utilities.smaa?.let {
@@ -1200,6 +1251,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     /** Start the next frame without history. */
     fun forget() {
         state.forget()
+        historyValid = false
         previousVanilla = null
     }
 
@@ -1299,8 +1351,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 val indices = shared.getBuffer(count)
                 MemoryStack.stackPush().use { stack ->
                     val constants = stack.malloc(128)
-                    reprojection.now.get(0, constants)
-                    reprojection.before.get(64, constants)
+                    // Both move by the offset of this frame. It cancels out in the motion and lands on the drawn pixels.
+                    WorldEffects.jittered(reprojection.now).get(0, constants)
+                    WorldEffects.jittered(reprojection.before).get(64, constants)
                     val descriptor = RenderPassDescriptor.builder({ "Livermorium object motion" }, motionLayout)
                     descriptor.withAttachment(target.view)
                     device.createCommandEncoder().createRenderPass(descriptor.build()).use { pass ->
@@ -1443,6 +1496,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         occlusion = null
         motion?.close()
         motion = null
+        history?.close()
+        history = null
+        historyValid = false
         terrainDepth?.close()
         terrainDepth = null
         earlierDepth?.close()

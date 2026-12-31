@@ -13,17 +13,18 @@ layout(location=0) out vec4 motion;
 
 void main() {
     float d = textureLod(source, uv, 0.0).r;
+    // Alpha keeps the depth for readers that need the nearest of several pixels.
     float ground = textureLod(terrain, uv, 0.0).r;
     bool sky = d <= 0.0;
     vec2 here = uv * 2.0 - 1.0;
     vec4 there = previous * vec4(here, sky ? options.x : d, 1.0);
     if (there.w <= 0.0) {
-        motion = vec4(0.0);
+        motion = vec4(0.0, 0.0, 0.0, d);
         return;
     }
     // Everything else gets the camera's motion too. Known objects replace it later, see object.vert.
     bool known = sky || (ground == d && ground != textureLod(before, uv, 0.0).r);
     // One division keeps the small difference of two nearly equal positions exact.
     vec2 offset = (there.xy - here * there.w) / there.w;
-    motion = vec4(offset * 0.5 * vec2(textureSize(source, 0)), known ? 1.0 : 0.0, 1.0);
+    motion = vec4(offset * 0.5 * vec2(textureSize(source, 0)), known ? 1.0 : 0.0, d);
 }

@@ -170,7 +170,7 @@ Prepare the data that every feature below needs:
 - [x] M: Render motion vectors for terrain and the sky, with a debug view. See [how they are drawn](docs/architecture.md#motion-image) and [the checks](docs/validation.md#terrain-motion).
 - [x] M: Render motion vectors for mobs, block entities and items. See [the checks](docs/validation.md#object-motion).
 - [ ] M: Render motion vectors for water, particles, falling blocks and pistons. The hand stays at display resolution and needs none.
-- [ ] M: Add camera jitter and check depth and motion with it.
+- [x] M: Add camera jitter and check depth and motion with it. It drives the built-in [TAA](docs/validation.md#temporal-antialiasing), which needs no vendor library.
 - [ ] M: Keep the HUD and the world in separate images.
 
 Upscaling and antialiasing:

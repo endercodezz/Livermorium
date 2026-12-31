@@ -100,6 +100,18 @@ object WorldEffects {
 
     /** Projection of the level being drawn, including view bobbing and nausea. */
     internal var levelProjection: Matrix4f? = null
+    private val jitter = Jitter()
+    /** The last frame left out the effect's own post passes, so nothing would average the next one either. */
+    private var bypassed = false
+    /** The game asks for its projection before [renderWorld], so the offset of the frame is chosen here. */
+    internal fun nextJitter(matrix: Matrix4f): Matrix4f {
+        if (running && !split && !bypassed && chain!!.temporal) jitter.next(renderedWidth, renderedHeight) else jitter.stop()
+        return jitter.shift(matrix)
+    }
+    /** [matrix] moved like the game's projection of this frame. */
+    internal fun jittered(matrix: Matrix4f) = jitter.shift(matrix)
+    /** ZIP packs bring their own antialiasing, and RTX has its own history. */
+    val supportsTaa get() = selected != "Off" && selected != Preferences.RTX && !selected.startsWith("zip:")
 
     private var draws = FrameDraws()
     private var frame: FeatureRenderDispatcher.PreparedFrame? = null
@@ -321,6 +333,7 @@ object WorldEffects {
     fun terrainSampler(sampler: GpuSampler) = chain?.takeIf { worldTarget != null }?.sharpen(sampler) ?: sampler
     var renderedWidth = 0
         private set
+    private var renderedHeight = 0
 
     /** Only the level uses this target. Restore the display target before 3D HUD and UI draws. */
     fun renderWorld(output: RenderTarget, consistentDepth: Boolean, draw: () -> Unit) {
@@ -329,13 +342,19 @@ object WorldEffects {
         val ratio = active?.ratio ?: 1.0
         if (!running || split || consistentDepth || active == null || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
+            renderedHeight = output.height
+            bypassed = true
             active?.skipPost()
             draw()
+            jitter.stop()
             return
         }
+        bypassed = false
         if (ratio == 1.0) {
             renderedWidth = output.width
+            renderedHeight = output.height
             draw()
+            jitter.stop()
             if (chain === active && active.nativePost) {
                 try { active.resolveWorld(output, output) } catch (e: Exception) { fail(e) }
             }
@@ -357,8 +376,12 @@ object WorldEffects {
             return
         }
         renderedWidth = target.width
+        renderedHeight = target.height
         worldTarget = target
-        try { draw() } finally { worldTarget = null }
+        try { draw() } finally {
+            worldTarget = null
+            jitter.stop()
+        }
         if (chain === active) {
             try { active.resolveWorld(target, output); return } catch (e: Exception) { fail(e) }
         }
@@ -421,9 +444,10 @@ object WorldEffects {
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val sharpness = Fsr.strength(ratio > 1.0)
-                val smaa = ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
+                val taa = supportsTaa && Preferences.read("@taa", "false") == "true"
+                val smaa = !taa && ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
                 val gtao = supportsGtao && Preferences.read("@gtao", "false") == "true"
-                val motion = Motion.enabled
+                val motion = Motion.enabled || taa
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
@@ -439,7 +463,7 @@ object WorldEffects {
                         plan.entityIds
                         plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,
                             if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null,
-                            if (motion) Motion else null)
+                            if (motion) Motion else null, if (taa) Taa else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e

@@ -135,6 +135,9 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
             handProjection.setPerspective(Math.toRadians(camera.hudFov.toDouble()).toFloat(),
                 window.width.toFloat() / maxOf(window.height, 1), near, far)
             handProjection.m22(projection.m22() * HAND_DEPTH).m32(projection.m32() * HAND_DEPTH)
+            // Pack programs must draw to the same place as the game.
+            projection.set(WorldEffects.jittered(projection))
+            handProjection.set(WorldEffects.jittered(handProjection))
         }
         depth[2] = near
         depth[3] = far

@@ -735,7 +735,7 @@ Improved transparency and a pack with its own terrain program gave the same orde
 - The pass took 0.016 ms at 1100×620 in one reading, without the depth copy.
 - A run with `-PrunSuffix=val` and the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. It skips improved transparency, which fails validation in the game itself.
 
-The figures predate [object motion](#object-motion), which adds more known pixels to the comparison. Not checked: view bobbing, nausea, AMD, Intel, Linux and packs other than the small test pack. No upscaler reads the image yet.
+The figures predate [object motion](#object-motion), which adds more known pixels to the comparison. Not checked: view bobbing, nausea, AMD, Intel, Linux and packs other than the small test pack.
 
 ## Object motion
 
@@ -750,6 +750,26 @@ The test then moves a pig by 0.19 blocks and turns it by 4° while the camera st
 | Pack with its own terrain | 3.13 | 21.25 | 16.28 | 24.63 | 24.84 |
 
 The pass took 0.012 ms in one reading with this small scene. The test also passed on Minecraft 26.4 and under the [Khronos synchronization checks](#vulkan-ray-query) without errors. The CPU cost with crowds was not measured, and walking animations were not compared separately.
+
+## Temporal antialiasing
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks. Run `-PgpuTest -PworldTest=taa`. Differences are means of the green channel out of 255 and the share of pixels that differ by more than 24, compared with the settled TAA image of the same view.
+
+| Identity | No other mods | Sodium 0.9.4 |
+| --- | ---: | ---: |
+| Smoothed pixels on a black and white border, off / on | 6 / 229 | 12 / 229 |
+| No antialiasing | 0.93, 0.55% | 1.27, 0.60% |
+| Next frame of a still view | 0.12, 0.01% | 0.13, 0.01% |
+| While turning by 0.7° a frame | 0.78, 0.18% | 0.96, 0.19% |
+| While walking 0.05 blocks a frame | 0.86, 0.21% | 1.02, 0.21% |
+| Eight frames after a pig left | 0.45, 0.04% | 0.52, 0.04% |
+
+- The pass took 0.03 ms, or 0.10 ms in one slower reading. The motion image it needs adds about 0.03 ms.
+- Sunlight and the Livermorium pack, a resize to 1100×620, a resource reload, FSR 1 Quality, split view, pausing and shutdown with TAA active passed. A ZIP pack never got it.
+- A sword in the hand stayed sharp while turning with the Livermorium pack, judged by eye.
+- A run under the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. The `motion`, `smaa` and `fsr` tests passed again.
+
+Not checked: view bobbing, crowds, heavy rain and particles, long play, 4K, AMD, Intel and Linux. Swaying plants and water waves have no motion of their own, so they can look softer.
 
 ## XeGTAO
 

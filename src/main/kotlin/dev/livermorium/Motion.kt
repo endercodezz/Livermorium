@@ -12,7 +12,7 @@ import org.lwjgl.util.shaderc.Shaderc.shaderc_vertex_shader
 internal object Motion {
     /** Shows the motion image instead of the world. */
     @Volatile var view = java.lang.Boolean.getBoolean("livermorium.motionView")
-    /** Read when an effect loads. Nothing consumes the image yet, so only the view asks for it. */
+    /** Read when an effect loads. Antialiasing turns the image on by itself. */
     @Volatile var enabled = view
 
     private fun shader(name: String, kind: Int = shaderc_fragment_shader): ByteArray {

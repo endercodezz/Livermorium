@@ -167,7 +167,7 @@ With Performance and vanilla terrain, sections centered more than 48 blocks away
 
 ## Motion image
 
-`Motion.kt` draws one RGBA16F image at render resolution at the end of the opaque half of the world. Red and green hold the way from the current pixel to the previous one, in render pixels and without jitter. The game stores rows from the bottom up, so positive green points up on screen. Blue is one where the motion is known. The image is off by default and costs nothing then.
+`Motion.kt` draws one RGBA16F image at render resolution at the end of the opaque half of the world. Red and green hold the way from the current pixel to the previous one, in render pixels and without jitter. The game stores rows from the bottom up, so positive green points up on screen. Blue is one where the motion is known. Alpha holds the depth. Only TAA and the debug view turn the image on, otherwise it costs nothing.
 
 - Terrain does not move, so its motion follows from depth and two cameras. `Reprojection` subtracts world positions and combines the matrices in doubles, then hands the shader one matrix. View bobbing and nausea are part of it. A still camera gives exactly zero. The sky only follows rotation.
 - The game draws terrain and objects in one pass. While the image is on, the objects move to a second pass and the depth between the two is kept. A pixel is terrain when that depth is still in front at the end. A pack that draws terrain itself gets a copy before and after its own terrain program instead.
@@ -188,6 +188,15 @@ Only Identity and Sunlight can enable this path. External packs and RTX can prov
 The effect preparation worker compiles the High preset once. The render thread runs luma edge detection into RG8, computes RGBA8 weights and blends the finished world into a separate full-size image. The shader writes zero for rejected edges so stale values cannot survive between frames. RCAS reads that image directly when enabled. Otherwise the blend timing includes a copy back to the game target. Resize releases the three screen-sized images. The two fixed lookup textures live with the effect chain.
 
 The shader and tables come from [iryoku/smaa at 71c806a](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d). The [license](../src/main/resources/dev/livermorium/smaa/LICENSE.txt) ships alongside them. Only trailing whitespace and line endings change in `SMAA.hlsl`. The binary files contain the hexadecimal bytes in order from `Textures/AreaTex.h` (160×560 RG8) and `Textures/SearchTex.h` (64×16 R8).
+
+## Temporal antialiasing
+
+Written for this project, in `Taa.kt` and `taa/resolve.frag`.
+
+- The hook on the level's projection moves the camera by part of a pixel, following a Halton sequence of 16 steps. Pack programs get the same offset through their projection uniforms. Motion vectors, the shadow map, the game's own hand and the HUD do not.
+- After the effect has finished the world and before FSR 1, SMAA or RCAS, one pass reads the last result along the motion of the nearest surface in 3×3 pixels. It limits that color to what the 3×3 pixels show now, then mixes in 6% or more of the new frame. Unknown motion, fast motion and colors that had to change a lot take more of it.
+- Two RGBA16F images hold the result. The chain owns them and drops their content after a resize, reload, dimension change, pause, camera jump or any frame that skipped the pass.
+- A pack draws the hand closer than any block can be. Those pixels do not move with the world.
 
 ## FSR 1
 
