@@ -232,6 +232,7 @@ object WorldSmoke {
             "rtxload" -> rtxLoad()
             "rtxlook" -> rtxLook()
             "fsr" -> fsr()
+            "smaa" -> smaa()
             "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
@@ -1143,6 +1144,71 @@ object WorldSmoke {
             WorldEffects.choose("Off")
             Files.deleteIfExists(pack)
         }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.smaa() {
+        packScene()
+        if (!Client.timing) Client.toggle()
+        select("Identity")
+        Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "0")
+        for (enabled in listOf(false, true)) {
+            Preferences.save("@smaa", enabled.toString())
+            select("Identity")
+            shoot("world-$enabled")
+            val passes = WorldEffects.passTimes()
+            println("WORLD SMAA $enabled $passes")
+            check(passes.count { it.first.startsWith("lv/smaa") } == if (enabled) 3 else 0)
+        }
+        check(groundDifference("world-false", "world-true") > 0.0)
+        Preferences.save("@sharpness", "50")
+        select("Identity")
+        check(WorldEffects.passTimes().any { it.first == "lv/sharpen" })
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(500))
+        check(WorldEffects.renderedWidth == 1100 && WorldEffects.passTimes().count { it.first.startsWith("lv/smaa") } == 3)
+        Preferences.save("@fsr", "quality")
+        select("Identity")
+        check(WorldEffects.passTimes().none { it.first.startsWith("lv/smaa") })
+        Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "0")
+        Preferences.save("@smaa", "false")
+
+        val pack = Files.createTempFile("lv-diagonal", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                zip.putNextEntry(ZipEntry("shaders/final.fsh"))
+                zip.write("""#version 120
+                    void main() {
+                        float edge = step(gl_FragCoord.x * 0.375 + 40.0, gl_FragCoord.y);
+                        gl_FragColor = vec4(vec3(edge), 1.0);
+                    }""".toByteArray())
+            }
+            if (!mc.gui.hud.isHidden) mc.gui.hud.toggle()
+            val source = "zip:" + pack.toAbsolutePath()
+            WorldEffects.choose(source)
+            for (enabled in listOf(false, true)) {
+                Preferences.save("@smaa", enabled.toString())
+                select(source)
+                shoot("diagonal-$enabled")
+                val pixels = shots.getValue("diagonal-$enabled")
+                val mixed = pixels.indices.count { it % shotWidth < shotWidth / 3 && (pixels[it] and 255) in 2..253 }
+                println("WORLD SMAA diagonal $enabled mixed=$mixed")
+                check(if (enabled) mixed in shotWidth / 10..shotWidth else mixed == 0)
+            }
+        } finally {
+            if (mc.gui.hud.isHidden) mc.gui.hud.toggle()
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
+        WorldEffects.choose("Identity")
+        Preferences.save("@smaa", "true")
+        select("Identity")
+        check(WorldEffects.passTimes().count { it.first.startsWith("lv/smaa") } == 3)
     }
 
     private suspend fun SequenceScope<() -> Boolean>.fsr() {
