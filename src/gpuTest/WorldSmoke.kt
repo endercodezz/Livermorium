@@ -1865,8 +1865,7 @@ object WorldSmoke {
             command("summon item 1.5 201 4.5 {Item:{id:\"minecraft:stone\",count:1},NoGravity:1b,PickupDelay:32767s}")
             select("zip:" + pack.toAbsolutePath().normalize())
             shoot("colors")
-            val expected = if (label.endsWith("-sodium")) listOf("block IDs and chunk fade with Sodium") else emptyList()
-            check(WorldEffects.notes == expected) { WorldEffects.notes }
+            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
             fun expect(name: String, x: Double, y: Double, z: Double, color: Int) {
                 val found = shots.getValue("colors")[index(x, y, z)] and 0xffffff
                 println("WORLD $name %06x".format(found))

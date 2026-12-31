@@ -444,7 +444,9 @@ object WorldEffects {
             shadows = plan.plan.shadow == null || Casters.available
             notes = plan.notes + listOfNotNull("shadows with this terrain renderer".takeIf { !shadows },
                 "pack terrain with this terrain renderer".takeIf { plan.terrain != null && !Casters.available },
-                "block IDs and chunk fade with Sodium".takeIf { SodiumSupport.enabled && plan.terrain != null })
+                "Sodium block states beyond 65534".takeIf {
+                    SodiumSupport.enabled && plan.terrain != null && plan.blockIds.size > 65535
+                })
             status = "Active: " + (if (plan.names.size <= 4) plan.names.joinToString(" > ") else "${plan.names.size} passes") +
                 (if (shadows) "" else " | no shadows") + if (notes.isEmpty()) "" else " | partial support"
             progress = ui("active", if (plan.names.size <= 4) plan.names.joinToString(" > ") else ui("passes", plan.names.size))

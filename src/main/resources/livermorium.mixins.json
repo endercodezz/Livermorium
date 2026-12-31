@@ -4,7 +4,7 @@
   "compatibilityLevel": "JAVA_25",
   "client": ["RayFeatureHooks", "RayDeviceAccess", "LanguageHooks", "ControlsHooks", "ZoomHooks", "ZoomMouse", "MonitorHooks", "MenuKeyboard", "MenuMouse", "DeviceAccess", "StorageUsage", "VolumeTexture", "VolumeView", "VolumeSampler", "GeometryReflection", "ImageValidator", "ImageLayout", "ImageDescriptors", "ImagePool", "ComputeAccess", "ClientHooks", "LimitHooks", "WorldHooks", "LevelAccess", "LevelHooks", "SkyAccess", "SkyHooks", "SodiumArenaHooks", "SodiumModelHooks", "TerrainAccess", "TerrainHooks", "SectionHooks", "FaceHooks",
     "PoseHooks", "EntityHooks", "BlockEntityAccess", "BlockEntityHooks", "ModelHooks", "ItemModelHooks", "ItemStateHooks",
-    "SodiumMeshHooks", "SodiumVertexHooks",
+    "SodiumMeshHooks", "SodiumVertexHooks", "SodiumFadeHooks",
     "ItemHooks", "BlockModelHooks", "CustomHooks",
     "BatchHooks", "GroupHooks", "DrawHooks", "PipelineHooks", "NormalHooks", "HandAccess", "HandHooks", "ExtractHooks",
     "GraphAccess", "MeshAccess", "VisibilityHooks", "WallHooks", "ChunkHooks", "AnimationHooks"],

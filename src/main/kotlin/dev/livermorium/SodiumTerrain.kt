@@ -11,12 +11,14 @@ import net.caffeinemc.mods.sodium.client.render.chunk.data.SectionRenderDataStor
 import net.caffeinemc.mods.sodium.client.render.chunk.region.RenderRegion
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.DefaultTerrainRenderPasses
 import net.caffeinemc.mods.sodium.client.util.SodiumChunkSection
+import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo
 import net.minecraft.client.renderer.DynamicGpuData.IndexedDraw
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender
 import org.joml.Matrix4fc
 import org.joml.Vector3f
+import java.util.WeakHashMap
 import kotlin.math.abs
 
 /** Loaded only for the pinned compact layout. Borrow the current allocations on the render thread
@@ -27,12 +29,20 @@ internal object SodiumTerrain {
     private val elements = SectionRenderDataStorage::class.java.getDeclaredField("elementAllocations").apply { isAccessible = true }
     private val manager get() = managerField.get(SodiumWorldRenderer.instance()) as RenderSectionManager?
 
+    // Render thread only. Region IDs are reused, so tie each table to the actual region's lifetime.
+    private val times = WeakHashMap<RenderRegion, IntArray>()
+
+    fun uploaded(region: RenderRegion, section: Int, relativeMillis: Int) {
+        val starts = times.getOrPut(region) { IntArray(RenderRegion.REGION_SIZE) { -1 } }
+        starts[section] = relativeMillis
+    }
+
     fun accepts(chunks: ChunkSectionsToRender) = chunks is SodiumChunkSection && manager != null
 
     fun visible(layer: ChunkSectionLayer): Casters? {
         val lists = manager?.renderLists ?: return null
         val reverse = layer == ChunkSectionLayer.TRANSLUCENT
-        val batch = Batch()
+        val batch = Batch((Minecraft.getInstance().options.chunkSectionFadeInTime().get() * 1000).toFloat())
         for (list in lists.iterator(reverse)) {
             val indices = list.sectionsWithGeometryIterator(reverse) ?: continue
             batch.add(list.region, layer, reverse) { accept ->
@@ -63,7 +73,9 @@ internal object SodiumTerrain {
         val draws = ArrayList<IndexedDraw>()
     }
 
-    private class Batch {
+    // Shadow draws use full coverage, just like the vanilla caster path.
+    private class Batch(val fadeMillis: Float = 0f) {
+        val now = System.currentTimeMillis()
         val infos = ArrayList<ChunkSectionInfo>()
         val groups = ArrayList<Group>()
         var largest = 0
@@ -78,6 +90,8 @@ internal object SodiumTerrain {
             val resources = region.resources ?: return
             val buffer = resources.geometryBuffer
             check(buffer.usage() and GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER != 0)
+            val starts = if (fadeMillis > 0f) times[region] else null
+            val elapsed = now - region.creationTime
             val meshes = vertices.get(storage) as Array<*>
             val order = if (sorted) elements.get(storage) as Array<*>? else null
             visit { i ->
@@ -94,9 +108,11 @@ internal object SodiumTerrain {
                 val group = groups.lastOrNull()?.takeIf { it.faces === buffer && it.sorted === indices }
                     ?: Group(buffer, indices).also(groups::add)
                 group.draws += IndexedDraw(count, 1, index?.offset?.toInt() ?: 0, 0, infos.size)
+                val start = starts?.get(i) ?: -1
+                val visibility = if (start < 0) 1f else ((elapsed - start) / fadeMillis).coerceIn(0f, 1f)
                 infos += ChunkSectionInfo(region.originX + LocalSectionIndex.unpackX(i) * 16,
                     region.originY + LocalSectionIndex.unpackY(i) * 16, region.originZ + LocalSectionIndex.unpackZ(i) * 16,
-                    1f, (mesh.offset * 5).toInt(), -1)
+                    visibility, (mesh.offset * 5).toInt(), -1)
             }
         }
 
