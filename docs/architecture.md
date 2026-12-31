@@ -14,6 +14,12 @@ On the client thread, `sectionGrid` maps each initial X/Z slot to the congruent 
 
 When the center moves by at most one section on each horizontal axis, the incoming columns reuse the outgoing slots. An X strip includes the corner and the Z strip excludes it. The old center stays valid for lookups until the last node has moved. Each changed node still goes through the game's setter. Dirty flags, live mesh release and occlusion graph invalidation remain under game control. Initial placement, larger teleports and unfamiliar storage types use the original scan.
 
+## Worker priority
+
+The game's shared pool has one thread fewer than the processor has logical cores. World generation and section builds can keep all of them busy. The render thread already runs at the highest Java priority, but the graphics driver's own threads run at normal priority and compete with the workers. Submission then waits for an older frame that the GPU finished long ago.
+
+`quietWorkers` sets each new pool thread to Java priority 3 as the pool creates it. Thread count, task order and the server, render and driver threads are unchanged. The hook is not applied when the switch is off.
+
 ## Local chunk delivery
 
 The optional `localChunks` switch applies to the integrated server's in-memory connection. The client thread measures full chunk handling after the network handoff. Every eight chunks it publishes an immutable pair of elapsed time and completion timestamp. A level clear or a one-second gap resets the sample. The server never reads the client world, packet queue or render state.

@@ -44,13 +44,16 @@ Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole 
 
 ### Experimental client optimizations
 
-Each switch is a JVM argument. All five default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
+Each switch is a JVM argument. All six default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
 
 - `-Dlivermorium.walls=true` skips cows, pigs, sheep, chickens, ordinary and trapped chests and signs when a nearby solid wall covers their padded bounds. This uses a copy of the compiled section's solid mask, up to 512 bytes of bits per section. Sunlight keeps hidden objects in its shadow pass. ZIP packs, RTX, Sodium, EntityCulling, MoreCulling and VulkanMod disable this optimization. Custom models that extend far outside their bounds may be hidden incorrectly.
 - `-Dlivermorium.poses=true` reuses consecutive identical chest lid poses and poses of cows and pigs at least 16 blocks away within a model batch. At 48 blocks or farther, adult cows and pigs can also reuse [leg rotations](docs/validation.md#distant-walk-cycles) for up to a quarter tick. A large change in stride forces an earlier update. This can slightly change visible foot positions. Head movement, world position and game ticks are unchanged. ImmediatelyFast, Entity Model Features, MoreCulling and EntityCulling also disable this switch.
 - `-Dlivermorium.chunkBudget=true` limits new distant section snapshots to a 0.5 ms window per extraction, allowing at least two when ready and at most 32. A single copy can overrun the window. Sections within two chunks of the camera, edits by the player and rebuilds keep their usual priority. Distant terrain may appear later. The [timing tests](docs/validation.md#timed-section-budget) still show occasional long frames. VulkanMod, Bobby, C2ME and Nvidium also disable it.
 - `-Dlivermorium.localChunks=true` limits how many ready chunks the integrated server sends to the local player in one batch. It prioritizes nearby chunks and uses recent client processing times. It can delay distant terrain and does not apply to remote players or servers. It has the same mod exclusions as `chunkBudget` and works independently. [Benchmark results](docs/validation.md#local-chunk-delivery) show smaller bursts and mixed frame times.
 - `-Dlivermorium.sectionGrid=true` builds the terrain grid around the camera and updates only the columns that leave the view on one-section moves. It uses the same mod exclusions as `chunkBudget`. See [rebuild and image checks](docs/validation.md#section-grid-rebuilds).
+- `-Dlivermorium.quietWorkers=true` runs the game's background workers below normal priority, so chunk loading leaves processor time for the graphics driver. It has the same mod exclusions as `chunkBudget`. Distant terrain may appear later, especially while other programs are busy.
+
+Java's garbage collector causes many of the remaining long frames. In our loading tests, adding `-XX:+UseZGC` to the launcher's JVM arguments together with these switches gave [the fewest long frames](docs/validation.md#worker-priority-and-gc). ZGC can use more memory. The mod cannot change this setting itself.
 
 ## Shader packs
 
@@ -127,6 +130,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 
 - `-PworldTest=materials` swaps the block IDs of white concrete and red glass while water keeps its own ID. Run `./scripts/compare.ps1 -World materials,fade` for both terrain paths.
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
+- `-PworldTest=stalls` loads eight areas in about a minute, alternates the worker priority and splits every submission over 8 ms into its parts. Add `-PstallProfile` for GC overlap and `-PtestZgc` for ZGC. Swap the order with `-PrunSuffix=<name>-swap`.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
 - `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
@@ -150,7 +154,7 @@ Review the local `.tmp/weak-*.zip` before sharing. It contains the commit, Windo
 
 ### Paired world tests
 
-With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all five optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. Use `./scripts/compare.ps1 -World features` to compare pack objects and shadows with a temporary test pack. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
+With PowerShell and the build environment above, put compatible local Fabric API and Sodium JARs in `.tmp/meta/fabric-api.jar` and `.tmp/meta/sodium.jar`. Run `./scripts/compare.ps1` for image, lifecycle, batching and workload tests with and without Sodium. Each variant has its own game directory and log in `.tmp/`. The lifecycle pair requests all six optimizations and checks the Sodium fallback. Use `./scripts/compare.ps1 -World bench` to run just the workload comparison. Use `./scripts/compare.ps1 -World features` to compare pack objects and shadows with a temporary test pack. The script also accepts `speed` and `terrain` with the packs listed above. The latter checks pack terrain and shadows across resize, reload and dimension changes.
 
 For separate comparisons, pass `-PworldTest=walls` or `-PworldTest=poses` to the GPU test client. Each compares frames with the switch off and on. For chunk scheduling, compare `-PworldTest=bench -PrunSuffix=base` with `-PworldTest=bench -PrunSuffix=budget -PchunkBudget`. Keep other mods out of these directories.
 

@@ -229,11 +229,14 @@ object WorldSmoke {
             if (part == "life") {
                 check(Walls.supported == !sodium && Optimizations.poses == !sodium && Optimizations.chunkBudget == !sodium)
                 check(Optimizations.localChunks == !sodium && Optimizations.sectionGrid == !sodium)
+                val workers = Thread.getAllStackTraces().keys.filter { it.name.startsWith("Worker-Main") }.map { it.priority }
+                check(workers.isNotEmpty() && workers.all { it == if (sodium) 5 else 3 }) { "Worker priorities $workers" }
             }
         }
         when (part) {
             "bench", "walls", "poses" -> bench()
             "grid" -> grid()
+            "stalls" -> stalls()
             "batches" -> batches()
             "image" -> image()
             "life" -> life()
@@ -1707,6 +1710,32 @@ object WorldSmoke {
         yield(after(1800))
         shoot("edit")
         check(compare("step-0", "edit").second > 0.001)
+    }
+
+    /** Load four new places at both distances and alternate the worker priority between places. */
+    private suspend fun SequenceScope<() -> Boolean>.stalls() {
+        select("Off")
+        mc.options.enableVsync().set(false)
+        mc.framerateLimitTracker.framerateLimit = 260
+        mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        command("gamemode spectator @s")
+        command("tick unfreeze")
+        yield(after(2000))
+        for (i in 0 until 8) {
+            val low = (i / 2 % 2 == 1) != label.endsWith("-swap")
+            Thread.getAllStackTraces().keys.filter { it.name.startsWith("Worker-Main") }.forEach { it.priority = if (low) 3 else 5 }
+            mc.options.renderDistance().set(if (i % 2 == 0) 16 else 32)
+            mc.options.broadcastOptions()
+            command("tp @s ${1500 + 3000 * (i / 2)}.5 130 1500.5 0 20")
+            SubmitTimes.slow = 0
+            SubmitTimes.totals.fill(0)
+            val name = "load-$i-${if (i % 2 == 0) 16 else 32}-${if (low) "low" else "normal"}"
+            sample(name)
+            println("WORLD submits $name slow=${SubmitTimes.slow} " +
+                "prepare/queue/wait/pool/release/begin ms=" + SubmitTimes.totals.joinToString("/") { "${it / 1_000_000}" })
+            yield(after(1000))
+        }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.bench() {

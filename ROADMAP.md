@@ -131,7 +131,7 @@ Make the game itself faster, with or without shaders. The game can be slow befor
 
 These changes ship with the client. Local chunk delivery also runs on its integrated server for the host's in-memory connection. Mob behavior, redstone and world generation stay as they are. Each optimization has a switch and disables itself for known conflicting mods.
 
-See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All five experiments are opt-in.
+See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All six experiments are opt-in.
 
 Measure first:
 
@@ -153,11 +153,11 @@ Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast 
 - [x] M: Draw particles in batches and skip the ones outside the view. Verified the existing quad particle path with and without Sodium.
 - [x] M: Limit [local chunk delivery](docs/validation.md#local-chunk-delivery) before serialization. Verify the batch ceiling and coverage at distances 16 and 32.
 - [x] M: Build the [section grid](docs/validation.md#section-grid-rebuilds) around the camera and update only the columns that leave the view. Verify every section after movement.
-- [ ] M: Smooth out remaining stalls during chunk loading. Separate CPU render work during view changes from submission waits and GC. The [section budget](docs/validation.md#timed-section-budget) and smaller local batches still leave frames over 50 ms. Client packet pacing remains a [benchmark experiment](docs/validation.md#frame-stall-comparison).
+- [x] M: Smooth out remaining stalls during chunk loading. [Submission waits](docs/validation.md#worker-priority-and-gc) came from busy worker threads, and most other long frames from GC and grid rebuilds. With every loading switch and ZGC, eight loads on the development PC had no frame over 35 ms. Client packet pacing remains a [benchmark experiment](docs/validation.md#frame-stall-comparison).
 
 Decide after measuring:
 
-- [ ] L: Draw terrain with our own renderer in Rust. It needs our own meshing, culling and batching, and would give shadows a source that does not depend on the game's buffers. Start only if the measurements show it can clearly beat Sodium.
+- [x] Decide whether to draw terrain with our own renderer in Rust. Not now. The measured loading stalls came from thread scheduling, GC and grid rebuilds, which a new renderer would not remove, and nothing measured so far shows it could beat Sodium. Reconsider if weak PC results point to terrain drawing.
 
 Done when each optimization has a measurement with the switch on and off, and the image stays the same.
 
