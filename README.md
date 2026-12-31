@@ -185,4 +185,4 @@ See [architecture](docs/architecture.md), [validation](docs/validation.md), and 
 
 ## License
 
-Copyright 2026 endercodezz. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies keep their own licenses.
+Copyright 2026-2027 endercodezz. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies keep their own licenses.
