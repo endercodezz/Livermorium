@@ -2,7 +2,7 @@
 
 Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
-Without a shader pack, Minecraft draws the world itself. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Ray queries are available for diagnostics only. The world renderer still uses rasterization and has no upscaling or frame generation.
+Without a shader pack, Minecraft draws the world itself. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Graphics can upscale the world with FSR 1 and add traced block shadows to Sunlight. Hardware ray queries are available for diagnostics only. The world itself is still rasterized, and there is no frame generation.
 
 ## Install and use
 
@@ -13,7 +13,9 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Graphics** saves a quality preset per effect. Performance requests a 1024-pixel shadow map at 80 blocks, Balanced 2048 at 128 and Ultra 4096 at 192. They prefer the pack's Low, Medium and Ultra profiles where available. Explicit pack options still win. Custom restores the pack settings. The frame interval is a half-second average, including time in menus. Performance can cap the game at 60, 90, 120 or 144 FPS while the effect is running. A lower game limit still wins.
 - **Vanilla | Effect** in Graphics shows the game's world on the left and the selected effect on the right. Each frame refreshes one side, so motion can differ by one frame. Pausing or switching the effect exits comparison.
-- **Options** lists what the selected effect or pack can change, including pack profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
+- **FSR 1** in Graphics draws the world at 1/1.5 (Quality), 1/1.7 (Balanced) or 1/2 (Performance) of the window's width and height, then upscales and sharpens it. The HUD and menus keep the full resolution. It needs an active effect and pauses during the split view and the game's own post effects, such as spectating a creeper. FSR 1 uses a single frame and does not replace antialiasing.
+- **Voxel RT** in Graphics works with Sunlight. It traces rays toward the sun or moon through a grid of full blocks around the camera and adds the contact shadows the shadow map misses. It runs in ordinary shaders and does not use RT cores. The button says when the GPU cannot run it.
+- **Options** lists what the selected effect or pack can change, including the pack's own option screens and profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
 - **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect. Enable it and open **GPU passes** to see each active program in milliseconds. Each reading includes its mipmap generation. Rows starting with `lv/` measure the renderer's own clears, depth conversions and color transfers. The total includes setup.
 - **Test Vulkan** checks shader module creation and reports total device-local heap size. On a device with Ray Query enabled it also traces four rays against a test triangle. The diagnostics screen lists supported and enabled features. A passing result shows **4/4**, device-local bytes for the test BLAS, both TLAS and scratch space, and GPU build times in microseconds when available. **Run again** repeats the measurement. The test waits for GPU completion and may pause the game briefly. Start with `-Dlivermorium.disableRayQuery=true` to skip the optional feature request and ray test.
 - **Open shaderpacks** opens the folder in your file manager. You can also drop one ZIP up to 64 MiB onto the Livermorium settings screen. After validation, select it with **Effect**. Existing files are never replaced.
@@ -53,7 +55,7 @@ Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, han
 | Rethinking Voxels r0.1-beta9 | Runs, partial. [Shadows and colored lights tested](docs/validation.md#rethinking-voxels-in-a-world) |
 | Photon 1.4 | Runs, partial. Colored lights work. Items get no material of their own |
 
-Compute programs run on the game's Vulkan device with storage buffers, shared memory, barriers and atomics. They can write the pack's color buffers. Storage buffers need a driver with `VK_EXT_pipeline_robustness`. Packs can also declare their own 2D and 3D images, including integer ones, and raw 3D textures. See [compute programs](docs/architecture.md#compute-programs) and [custom images](docs/architecture.md#custom-images) for formats and restrictions.
+Compute programs run on the game's Vulkan device with storage buffers, shared memory, barriers and atomics. They can write the pack's color buffers. Storage buffers need a driver with `VK_EXT_pipeline_robustness`. Packs can also declare their own 2D and 3D images, including integer ones, and raw 2D and 3D textures. See [compute programs](docs/architecture.md#compute-programs) and [custom images](docs/architecture.md#custom-images) for formats and restrictions.
 
 Livermorium defines `IS_IRIS`, because packs use that name to decide whether custom images and other extensions of the format are available. It does not define `IRIS_VERSION` or any `IRIS_FEATURE_` names.
 
@@ -110,6 +112,8 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
 - `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
 - `-PworldTest=kernels` writes 3D, integer and persistent images from several shader stages, samples raw volumes and checks the resulting screen pixels.
+- `-PworldTest=fsr` checks the world resolution of each FSR 1 mode, then resize and reload.
+- `-PworldTest=rays` compares Sunlight with and without Voxel RT beside slabs and full blocks, then combines it with FSR 1, resize and reload.
 - `-PworldTest=lights` runs Photon with and without colored lights, then repeats resize, reload and dimension changes. Put `photon-shader.zip` in `.tmp/packs/`.
 - `-PworldTest=voxels` runs Rethinking Voxels and checks colored lighting, resize, reload and dimension changes. Put `rethinking-voxels.zip` in `.tmp/packs/`.
 - `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.

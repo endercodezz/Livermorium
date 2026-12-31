@@ -362,7 +362,7 @@ With BSL 10.1.10 and Complementary Reimagined r5.10.1 the Sodium client resized 
 
 ## Not verified
 
-- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky, Pack objects, Compute programs and Custom images and Photon.
+- Validation layers have only been exercised for the runs listed under Vulkan ray query, Pack sky, Pack objects, Compute programs, Custom images and Photon, Rethinking Voxels, and FSR 1 and Voxel RT. The game's improved transparency fails validation by itself and is skipped there.
 - Linux, AMD, Intel and non-Vulkan backends.
 - Entity, hand, particle and weather programs were only compared with Iris in one scene. The End flash with a pack that does not read its position was not tested.
 - Settings screens were not tested by hand. Mods other than Sodium and Iris, running Livermorium effects together with an active Iris pack, long sessions and memory growth were not tested.
@@ -432,3 +432,18 @@ Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, hidden 854×480
 The client ran 22 passes. The day shot showed tree shadows and water reflections. At night the red-to-blue ratio on white concrete beside the redstone torch was 2.96 times the ratio beside the soul lantern. The test requires a ratio above 1.5 and a nonempty shadow caster list. The pack stayed active at 1100×620, back at 854×480, after resource reload and through the Nether, End and Overworld. The loader confirmed the Khronos device layer. Synchronization validation was enabled and no Vulkan validation errors were reported through shutdown.
 
 Support remains partial. The client listed the Distant Horizons programs, glowing entities and lines as unsupported. It also reported zero values for some camera and object uniforms, including `currentRenderedItemId` outside tagged geometry. These checks do not measure parity with Iris. Sodium, other GPU vendors and Minecraft 26.4 were not tested in this run.
+
+## FSR 1 and Voxel RT
+
+Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×480.
+
+- `fsr` measured world widths of 568, 502 and 426 pixels for Quality, Balanced and Performance and 854 with FSR off. Performance stayed active at 1100×620 and after a resource reload.
+- `rays` compared Sunlight with and without Voxel RT. Beside a full stone block, the green channel of a ground pixel that the shadow map left lit fell from 60 to 44. Beside a slab, a pixel that only a full block would shade stayed within one step. The scene's effect took 0.18 ms of GPU time without Voxel RT and 0.24 ms with it, one reading each. Voxel RT and FSR 1 Quality also ran together through a resize and reload.
+- With Sodium 0.9.4, `rays` passed with the same change from 60 to 44.
+- `kernels` checks raw 2D textures and buffers with fixed and relative sizes.
+- On 26.4.1, `rays`, `fsr`, `kernels`, `image`, `life` and the pixel readback passed under Khronos validation with synchronization checks. The loader log confirmed the layer and no errors were reported. `image` skipped improved transparency there and passed with it in a run without layers. `packs`, `terrain` and `voxels` passed without layers.
+- On 26.4, `rays`, `fsr`, `kernels` and `life` passed without layers.
+
+At odd window widths the game itself draws a faint vertical seam in the sky when the camera faces due south. FSR 1 therefore uses even sizes.
+
+FSR 1 was not compared with other upscalers, and its effect on frame rate was not measured. Voxel RT does not use hardware ray tracing. Minimize and fullscreen, Linux, AMD and Intel were not tested in these runs. Neither were the new buttons by hand.
