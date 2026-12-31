@@ -421,6 +421,39 @@ In both controls the longest load frame was CPU rendering, at 45.2 and 41.5 ms. 
 
 The paired `life` clients requested all five switches. The base run enabled the grid and the Sodium 0.9.4+mc26.4 run checked that it stayed off. Both completed three resizes, three resource reloads, a Nether round trip and shutdown. The hidden client skipped minimize and fullscreen. The cost of a single one-section move was not timed separately, and no weak PC has been tested.
 
+### Worker priority and GC
+
+Long submissions during loading were waits for an older frame, not GPU work. Running the background workers below normal priority cut them from 82 to 31 with G1 and from 65 to 20 with ZGC. All loading switches together with ZGC gave 13 frames over 16.67 ms in eight loads, against 60 with the game's defaults. Keep `quietWorkers` off by default until it has been tested on other processors.
+
+Windows 11, Core i5-12400F with 12 logical cores, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 1920×1080, VSync and effects off, no other mods. Each client loads four new places for five seconds, first at distance 16 and then at 32. The priority alternates between places, and a second client in a fresh directory swaps the order. This gives eight loads per setting at the same coordinates. The test changes the priority of the running worker threads directly.
+
+```powershell
+$common = "-PgpuTest", "-PworldTest=stalls", "-PstallProfile"
+$loading = "-PchunkBudget", "-PlocalChunks", "-PsectionGrid"
+foreach ($order in "", "-swap") {
+    .\gradlew.bat --project-cache-dir .tmp/project runClient @common "-PrunSuffix=a$order"
+    .\gradlew.bat --project-cache-dir .tmp/project runClient @common -PtestZgc "-PrunSuffix=z$order"
+    .\gradlew.bat --project-cache-dir .tmp/project runClient @common -PtestZgc @loading "-PrunSuffix=all$order"
+}
+```
+
+A probe splits each submission into the queue call, the wait for the frame two submissions back, and releases. In the first run without any switch, 27 submissions of at least 8 ms in one 16-chunk load spent 431 ms waiting and 1 ms in the queue call. The GPU median was 0.175 ms. No new device memory was allocated around these waits.
+
+Counts cover all eight loads. Slow submissions took over 8 ms. The last column compares p99 at the same place.
+
+| Collector and switches | Workers | Frames >16.67 / >33.33 / >50 ms | Longest (ms) | Slow submissions | Lower p99 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| G1 | Normal | 60 / 6 / 0 | 46.4 | 82 | |
+| G1 | Quiet | 55 / 9 / 2 | 71.4 | 31 | 7 of 8 |
+| ZGC | Normal | 35 / 5 / 1 | 66.0 | 65 | |
+| ZGC | Quiet | 17 / 6 / 0 | 44.0 | 20 | 8 of 8 |
+| ZGC, budget, delivery and grid | Normal | 25 / 4 / 3 | 59.2 | 49 | |
+| ZGC, budget, delivery and grid | Quiet | 13 / 1 / 0 | 34.8 | 13 | 7 of 8 |
+
+Priority alone barely changes the number of long frames with G1, because GC pauses overlap 33 of the remaining 55. Its two frames over 50 ms fell in the first two loads of a new client and were mostly CPU render and update work. The loaded chunk counts after five seconds were mixed. Across eight loads quiet workers had 11% more with G1, 2% fewer with ZGC and 14% fewer with every switch. The counts include chunks left from the previous place, so they do not measure loading speed exactly.
+
+The paired `life` clients requested all six switches and checked the priority of every worker. It was 3 without other mods and stayed at 5 with Sodium 0.9.4+mc26.4. Both passed three resizes, three resource reloads, a Nether round trip and shutdown. Flight, weak PCs, other processors, Linux and a PC busy with other programs were not tested.
+
 ### Object visibility and animation
 
 [EntityCulling](https://github.com/tr7zw/EntityCulling) already checks visibility asynchronously. [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) batches immediate rendering, including particles and block entities. The switches in the README skip overlapping work when these mods are present. Only Sodium was tested here.
