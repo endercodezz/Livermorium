@@ -14,6 +14,8 @@ import org.lwjgl.util.shaderc.Shaderc.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 
 class Livermorium : ClientModInitializer {
     override fun onInitializeClient() = Client.start()
@@ -22,7 +24,16 @@ class Livermorium : ClientModInitializer {
 internal fun compileDiagnosticShader() = compileShader("lv.frag", shaderc_fragment_shader,
     "#version 450\nlayout(location=0) out vec4 c; void main(){ c=vec4(1.0); }")
 
+/** The compiler follows nested expressions on its thread's stack. The planner bounds how deep they get. */
+private const val COMPILER_STACK = 64L shl 20
+
 internal fun compileShader(name: String, stage: Int, source: String): ByteArray {
+    val task = FutureTask { compile(name, stage, source) }
+    Thread(null, task, "Livermorium shader compiler", COMPILER_STACK).apply { isDaemon = true }.start()
+    return try { task.get() } catch (e: ExecutionException) { throw e.cause ?: e }
+}
+
+private fun compile(name: String, stage: Int, source: String): ByteArray {
     val compiler = shaderc_compiler_initialize()
     check(compiler != 0L)
     // Whole programs can exceed the native stack that string arguments are copied to.
