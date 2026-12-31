@@ -16,6 +16,7 @@ internal object Optimizations {
     var deferredCopies = 0L
     private val vanillaChunks = listOf("sodium", "vulkanmod", "bobby", "c2me", "nvidium")
         .none(FabricLoader.getInstance()::isModLoaded)
+    val sectionGrid = java.lang.Boolean.getBoolean("livermorium.sectionGrid") && vanillaChunks
     val localChunks = java.lang.Boolean.getBoolean("livermorium.localChunks") && vanillaChunks
     val chunkBudget = java.lang.Boolean.getBoolean("livermorium.chunkBudget") && vanillaChunks
 }
