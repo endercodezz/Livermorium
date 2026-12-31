@@ -21,10 +21,14 @@ void main() {
     // Three steps through the air. Light between leaves becomes visible rays.
     float reach = open ? 96.0 : min(distance, 96.0), shafts = 0.0;
     bool lit = sunLight().r + sunLight().b > 1e-4;
+    ghost = true;
     if (lit) for (int i = 0; i < 3; i++) {
         float t = reach * (float(i) + random()) / 3.0;
         if (!blocked(dir * t, sun.xyz, 256.0)) shafts += 1.0 / 3.0;
     }
+
+    // The hand is inside the player's own body.
+    ghost = depth < 0.56;
 
     vec3 light = vec3(0.0);
     float visible = 0.0, axis = 0.0;
@@ -83,7 +87,8 @@ void main() {
                 oldB /= total;
                 age = min(oldA.a + 1.0, 40.0);
                 light = mix(oldA.rgb, light, 1.0 / age);
-                visible = mix(oldB.r, visible, max(1.0 / age, 0.1));
+                // Shadows of mobs move, so their history stays short.
+                visible = mix(oldB.r, visible, max(1.0 / age, 0.2));
                 shafts = mix(oldB.b, shafts, max(1.0 / age, 0.06));
             }
         }

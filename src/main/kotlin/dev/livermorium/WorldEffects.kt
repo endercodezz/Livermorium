@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val MAX_UNSEEN = 256
 
 /** Objects that can cast a shadow even when the pack has no program for their image. */
-private val SOLID = setOf(Use.ENTITY, Use.ENTITY_BLENDED, Use.BLOCK, Use.BLOCK_BLENDED)
+internal val SOLID = setOf(Use.ENTITY, Use.ENTITY_BLENDED, Use.BLOCK, Use.BLOCK_BLENDED)
 
 // Visit each chunk once, starting near the camera so distant casters cannot exhaust the budget first.
 internal inline fun visitShadowChunks(cx: Int, cz: Int, radius: Int, visit: (Int, Int) -> Unit) {
@@ -130,6 +130,8 @@ object WorldEffects {
     val canTraceHardware get() = RayScene.supported(RenderSystem.getDevice())
     val raySections get() = chain?.raySections ?: 0
     val rayBytes get() = chain?.rayBytes ?: 0
+    /** Quads of mobs, players and block entities that rays can hit. */
+    val rayFaces get() = chain?.rayFaces ?: 0
     val canTrace get() = Casters.available && Volumes.supportsVoxelRays(RenderSystem.getDevice())
 
     /** The saved ray mode of Sunlight, or "false" when this GPU or renderer cannot run it. */
@@ -139,7 +141,11 @@ object WorldEffects {
     val rayLamps get() = chain?.rayLamps ?: 0
 
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
-    private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
+    private fun casts(what: String) = ready && !paused && Casters.available &&
+        chain!!.run { traces || source.caster != null && what in source.plan.casts }
+
+    /** How far from the camera an object outside the view still matters. Rays use the distance of the RTX lighting. */
+    private val reach get() = (chain!!.source.plan.shadow?.distance?.toDouble() ?: 96.0) + 16
 
     // A wall only proves camera occlusion. Keep the original caster even outside the
     // offscreen search radius, without consuming the budget for offscreen objects.
@@ -161,7 +167,7 @@ object WorldEffects {
     /** Offered each entity the game leaves out of the main image, while it reads the world for the next frame. */
     fun unseen(entity: Entity, partial: Float, x: Double, y: Double, z: Double) {
         if (!casts("entity") || entity === Minecraft.getInstance().player || !entity.shouldRender(x, y, z)) return
-        val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
+        val reach = reach
         if (entity.distanceToSqr(x, y, z) > reach * reach || unseen.size - wallMobs >= MAX_UNSEEN) return
         unseen += Minecraft.getInstance().levelRenderer.entityRenderDispatcher().extractEntity(entity, partial)
     }
@@ -184,7 +190,7 @@ object WorldEffects {
         val seen = visible.mapTo(HashSet()) { it.blockPos }
         hiddenBlocks.mapTo(seen) { it.blockPos }
         val limit = hiddenBlocks.size + MAX_UNSEEN
-        val reach = chain!!.source.plan.shadow!!.distance.toDouble() + 16
+        val reach = reach
         val radius = minOf(mc.options.effectiveRenderDistance, kotlin.math.ceil(reach / 16).toInt())
         val cx = SectionPos.blockToSectionCoord(camera.x)
         val cz = SectionPos.blockToSectionCoord(camera.z)
@@ -279,8 +285,8 @@ object WorldEffects {
         val frame = frame ?: return
         this.frame = null
         val source = chain!!.source
-        if (!Casters.available || source.features.isEmpty() && source.caster == null) return
-        fun wanted(use: Use) = chain!!.takes(use) || (source.caster != null && use in SOLID)
+        if (!Casters.available || source.features.isEmpty() && source.caster == null && !chain!!.traces) return
+        fun wanted(use: Use) = chain!!.takes(use) || ((source.caster != null || chain!!.traces) && use in SOLID)
         fun record(body: (RenderPass) -> Unit) = Recorder.idle(takes = ::wanted).also(body).draws
         draws.solid = record(frame::executeSolid)
         if (Minecraft.getInstance().gameRenderer.useImprovedTransparency()) {

@@ -1,0 +1,33 @@
+#version 460
+// Copies the quads of mobs, players and block entities from the game's vertices into the form of terrain faces.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) uniform usamplerBuffer words;
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Mesh { uvec4 v[]; };
+// Places of UV, color, overlay, light and normal in a vertex take six bits each, 63 for a missing one.
+layout(push_constant) uniform Push { uvec2 target; int first; int stride; int count; int parts; int kind; int spare; uvec4 own[2]; };
+
+int place(int part) { return (parts >> (part * 6)) & 63; }
+uint word(int vertex, int at) { return texelFetch(words, first + vertex * stride + at).r; }
+
+void main() {
+    int face = int(gl_GlobalInvocationID.x);
+    if (face >= count) return;
+    vec2 light = vec2(0.0);
+    for (int i = 0; i < 4; i++) {
+        int v = face * 4 + i;
+        vec2 uv = place(0) == 63 ? vec2(0.0) : uintBitsToFloat(uvec2(word(v, place(0)), word(v, place(0) + 1)));
+        Mesh(target).v[face * 5 + i] = uvec4(word(v, 0), word(v, 1), word(v, 2), packUnorm2x16(uv));
+        uint level = place(3) == 63 ? 0x00F000F0u : word(v, place(3));
+        light += vec2(level & 0xFFFFu, level >> 16) / 960.0;
+    }
+    int v = face * 4;
+    vec4 tint = place(1) == 63 ? vec4(1.0) : unpackUnorm4x8(word(v, place(1)));
+    // The upper half of the overlay image is the red of a hurt mob.
+    if (place(2) != 63 && (word(v, place(2)) >> 16) < 8u) tint.gb *= 0.6;
+    uint tag = place(4) == 63 ? 0u : word(v, place(4)) >> 24;
+    bool self = (own[tag >> 7][(tag >> 5) & 3u] >> (tag & 31u) & 1u) != 0u;
+    // Texture, then one bit for objects and one for the own player.
+    Mesh(target).v[face * 5 + 4] = uvec4(packUnorm4x8(tint), packUnorm2x16(light), 0u, uint(kind & 255) | 0x100u | (self ? 0x200u : 0u));
+}
