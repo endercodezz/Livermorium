@@ -228,6 +228,8 @@ object WorldSmoke {
             "kernels" -> kernels()
             "lights" -> lights()
             "rays" -> rays()
+            "rtx" -> rtx()
+            "rtxload" -> rtxLoad()
             "fsr" -> fsr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
@@ -857,6 +859,94 @@ object WorldSmoke {
             mc.options.cameraType = CameraType.FIRST_PERSON
             Files.deleteIfExists(pack)
         }
+    }
+
+    /** Hardware rays: exact block and slab shadows, world edits, then resize, reload and FSR. */
+    private suspend fun SequenceScope<() -> Boolean>.rtx() {
+        packScene()
+        command("fill 4 200 3 4 200 6 smooth_stone_slab")
+        command("fill 4 200 7 4 200 9 stone")
+        yield(after(1500))
+        select("Sunlight")
+        check(WorldEffects.canTraceHardware)
+        if (!Client.timing) Client.toggle()
+        Preferences.save("@fsr", "Off")
+        fun light(shot: String, x: Double, z: Double) = (shots.getValue(shot)[index(x, 200.0, z)] shr 8) and 255
+        suspend fun SequenceScope<() -> Boolean>.mode(name: String, shot: String) {
+            Preferences.save("@rays", name)
+            select("Sunlight")
+            check(WorldEffects.rays == name)
+            yield(after(2000))
+            println("WORLD rtx $shot gpu=${WorldEffects.gpuMs}ms sections=${WorldEffects.raySections} bytes=${WorldEffects.rayBytes} ${WorldEffects.passTimes()}")
+            shoot(shot)
+            for ((x, z) in listOf(3.6 to 4.5, 2.9 to 4.5, 2.8 to 8.5, 2.2 to 8.5)) println("WORLD rtx $shot $x,$z ${light(shot, x, z)}")
+        }
+        mode("false", "raster")
+        mode("hardware", "rtx")
+        check(WorldEffects.raySections > 20)
+        check(light("rtx", 3.6, 4.5) + 12 < light("rtx", 2.9, 4.5)) { "No slab shadow, or too long" }
+        check(light("rtx", 2.8, 8.5) + 12 < light("rtx", 2.2, 8.5)) { "No block shadow, or too long" }
+        // The structure of an edited section must follow the edit.
+        command("fill 4 200 3 4 200 9 air")
+        yield(after(2000))
+        shoot("removed")
+        check(light("removed", 2.8, 8.5) > light("rtx", 2.8, 8.5) + 12) { "The shadow of a removed block remains" }
+        // Entities are not in the ray scene. The shadow map still carries theirs.
+        command("summon pig -1.5 200 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
+        yield(after(1500))
+        shoot("pig")
+        println("WORLD rtx pig ${light("pig", -2.6, 5.5)} without ${light("removed", -2.6, 5.5)}")
+        check(light("pig", -2.6, 5.5) + 8 < light("removed", -2.6, 5.5)) { "The pig casts no shadow" }
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(1500))
+        shoot("reloaded")
+        Preferences.save("@fsr", "quality")
+        select("Sunlight")
+        check(WorldEffects.renderedWidth == 732 && WorldEffects.raySections > 20)
+        shoot("fsr")
+        for (dimension in listOf("the_nether", "overworld")) {
+            command("execute in minecraft:$dimension run tp @s 0.5 200 0.5")
+            yield { mc.level?.dimension()?.identifier()?.path == dimension && mc.gui.screen() == null }
+            yield(after(2500))
+            println("WORLD rtx $dimension ${WorldEffects.status} sections=${WorldEffects.raySections}")
+            check(WorldEffects.status.startsWith("Active")) { WorldEffects.status }
+        }
+        Preferences.save("@rays", "false")
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+    }
+
+    /** Generated terrain at 1920x1080 and 16 chunks: build progress, memory, GPU time and an image to look at. */
+    private suspend fun SequenceScope<() -> Boolean>.rtxLoad() {
+        mc.options.renderDistance().set(16)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        command("tick unfreeze")
+        command("time set 2000")
+        command("gamemode spectator @s")
+        command("tp @s 1000 160 1000 45 25")
+        yield(after(12000))
+        command("execute positioned 1000 0 1000 positioned over motion_blocking run tp @s ~ ~10 ~ 45 15")
+        if (!Client.timing) Client.toggle()
+        select("Sunlight")
+        yield(after(4000))
+        println("WORLD rtx load at ${mc.player!!.position()}")
+        check(mc.player!!.x > 900 && mc.player!!.y != 160.0) { "The player did not reach the ground" }
+        for (mode in listOf("false", "hardware")) {
+            Preferences.save("@rays", mode)
+            select("Sunlight")
+            repeat(4) {
+                yield(after(1500))
+                println("WORLD rtx load $mode frame=${Client.frameMs}ms gpu=${WorldEffects.gpuMs}ms sections=${WorldEffects.raySections} " +
+                    "bytes=${WorldEffects.rayBytes} ${WorldEffects.passTimes()}")
+            }
+            shoot("load-$mode")
+        }
+        check(WorldEffects.raySections > 300)
+        Preferences.save("@rays", "false")
     }
 
     /** Traced shadows must darken blocks the shadow map leaves lit, without treating slabs as full cubes. */
