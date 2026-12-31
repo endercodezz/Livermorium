@@ -11,5 +11,5 @@ void main() {
     if (before.w <= 0.0 || abs(texelFetch(source, ivec2(gl_FragCoord.xy), 0).r - z) > slack) discard;
     // Two equal quotients can still differ by rounding once the driver fuses them. Still objects must give exactly zero.
     vec2 offset = before == now ? vec2(0.0) : before.xy / before.w - now.xy / now.w;
-    motion = vec4(offset * 0.5 * vec2(textureSize(source, 0)), 1.0, 1.0);
+    motion = vec4(offset * 0.5 * vec2(textureSize(source, 0)), 1.0, z);
 }
