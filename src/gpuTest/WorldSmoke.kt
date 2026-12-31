@@ -228,11 +228,12 @@ object WorldSmoke {
             check(sodium == label.endsWith("-sodium")) { "Unexpected Sodium configuration: $label" }
             if (part == "life") {
                 check(Walls.supported == !sodium && Optimizations.poses == !sodium && Optimizations.chunkBudget == !sodium)
-                check(Optimizations.localChunks == !sodium)
+                check(Optimizations.localChunks == !sodium && Optimizations.sectionGrid == !sodium)
             }
         }
         when (part) {
             "bench", "walls", "poses" -> bench()
+            "grid" -> grid()
             "batches" -> batches()
             "image" -> image()
             "life" -> life()
@@ -1668,6 +1669,44 @@ object WorldSmoke {
         if (Optimizations.chunkBudget) println("WORLD $name distant=${Optimizations.distantCopies - copies} " +
             "deferred=${Optimizations.deferredCopies - deferred}")
         println("WORLD $name chunks=$chunks->${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
+    }
+
+    /** Walk across positive and negative section boundaries, then teleport and rebuild. */
+    private suspend fun SequenceScope<() -> Boolean>.grid() {
+        select("Off")
+        mc.gui.hud.toggle()
+        command("gamemode spectator @s")
+        // The animated water texture can freeze on different frames between clients.
+        command("fill 4 199 4 8 199 8 white_concrete")
+        command("fill -16 200 10 16 204 10 stone")
+        command("fill -1 200 10 1 203 10 air")
+        val route = listOf(0 to 0, 1 to 0, 0 to -1, -1 to 0, -1 to -1, 0 to 0, 5 to -5, 0 to 0)
+        for ((i, step) in route.withIndex()) {
+            val (x, z) = step
+            command("tp @s ${16 * x + 0.5} 206 ${16 * z + 0.5} 0 22")
+            yield(after(if (i == 0 || i == route.lastIndex) 2500 else 700))
+            val area = checkNotNull(mc.levelRenderer.viewArea())
+            val center = area.cameraSectionPos
+            check(center.x() == x && center.z() == z)
+            var count = 0
+            // The 26.4.1 iterator stops one slot early. The Java forEach visits the entire array.
+            area.sections.forEach(java.util.function.Consumer { section ->
+                val origin = section.renderOrigin
+                check(area.getRenderSectionAt(origin) === section)
+                check(section.sectionNode == net.minecraft.core.SectionPos.asLong(origin.x shr 4, origin.y shr 4, origin.z shr 4))
+                count++
+            })
+            check(count == area.size()) { "Checked $count of ${area.size()} slots" }
+            println("WORLD grid step=$i center=$center verified=$count")
+            if (i == 0 || i == 5 || i == route.lastIndex) {
+                shoot("step-$i")
+                if (i != 0) check(compare("step-0", "step-$i").first <= 1)
+            }
+        }
+        command("fill -1 200 10 1 203 10 stone")
+        yield(after(1800))
+        shoot("edit")
+        check(compare("step-0", "edit").second > 0.001)
     }
 
     private suspend fun SequenceScope<() -> Boolean>.bench() {
