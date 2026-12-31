@@ -460,3 +460,16 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 - `image`, `rays`, `features`, `fsr` and `lights` passed again without layers.
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
+
+## FSR 1 review
+
+Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×480 with texture filtering off.
+
+- Distant grass lost detail in smaller worlds. The step between neighboring pixels there, relative to the full-size image, went from 0.69 to 1.07 with Performance, 0.92 to 1.21 with Balanced and 1.09 to 1.33 with Quality after the mipmap bias. Values above 1 come from the sharpening pass. The full bias gave 1.36, 1.45 and 1.53.
+- `fsr` also draws bright dots on pure black through a small pack. AMD's sharpening pass divides zero by zero there. This GPU showed no damage before the fix either, so the test cannot prove the fix on others.
+- The two FSR 1 passes took about 0.03 ms at 854×480, one reading per mode. They now count toward the effect's time.
+- Compiling both shaders takes about 0.2 s and now happens once per game start.
+
+On 26.4.1, `fsr`, `rtx`, `life`, `image` and `terrain` passed, and `fsr` also passed under Khronos validation with synchronization checks and no errors. On 26.4, `fsr` and `rtx` passed. With Sodium 0.9.4, `fsr` passed.
+
+The bias applies to terrain only, not to entities or items. Sodium draws the world with its own sampler, so only pack terrain gets the bias there. Shimmer in motion was not judged.

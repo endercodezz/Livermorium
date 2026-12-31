@@ -193,10 +193,40 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             reconstructed = Image(device, "lv-easu", format, w, h)
         }
         val intermediate = reconstructed!!.view
-        blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
-            input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
-        blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
-            w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+        phases[3].measure {
+            timed("lv/upscale") {
+                blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
+                    input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+            }
+            timed("lv/sharpen") {
+                blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
+                    w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+            }
+        }
+    }
+
+    /** The world is drawn at full size, so the last upscaling times no longer count. */
+    fun skipUpscale() {
+        phases[3].ms = 0f
+        listOf("lv/upscale", "lv/sharpen").forEach { passes[it]?.used = false }
+    }
+
+    private val sharp = HashMap<Int, GpuSampler>()
+
+    /** The same terrain sampler with the mipmap bias that upscaling needs. */
+    fun sharpen(sampler: GpuSampler): GpuSampler {
+        val fsr = utilities.fsr ?: return sampler
+        return sharp.getOrPut(sampler.maxAnisotropy) {
+            biased(fsr.lodBias) {
+                own(device.createSampler(sampler.addressModeU, sampler.addressModeV, sampler.minFilter, sampler.magFilter,
+                    sampler.maxAnisotropy, sampler.maxLod))
+            }
+        }
+    }
+
+    private inline fun <T> biased(bias: Float, create: () -> T): T {
+        Volumes.lodBias = bias
+        return try { create() } finally { Volumes.lodBias = 0f }
     }
 
     private lateinit var depthPipeline: CompiledRenderPipeline
@@ -222,7 +252,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var snapshot: Image? = null
     private val owned = ArrayList<AutoCloseable>()
     private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f, source.itemIds)
-    private val phases = List(3) { GpuTimer() }
+    private val phases = List(4) { GpuTimer() }
     private val passes = linkedMapOf<String, GpuTimer>()
     private val uniforms = own(device.createBuffer({ "Livermorium uniforms" },
         GpuBuffer.USAGE_UNIFORM or GpuBuffer.USAGE_COPY_DST, 16384))
@@ -234,6 +264,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.of(0.0)))
     private val terrainSampler = own(device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
         FilterMode.NEAREST, FilterMode.NEAREST, 1, OptionalDouble.empty()))
+    private val sharpPack by lazy(LazyThreadSafetyMode.NONE) { biased(utilities.fsr?.lodBias ?: 0f) {
+        own(device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE, FilterMode.NEAREST, FilterMode.NEAREST, 1,
+            OptionalDouble.empty()))
+    } }
     private val flat = own(Image(device, "lv-flat", GpuFormat.RGBA8_UNORM, 1, 1))
     private val blocks = if (source.shadow == null && source.terrain == null) null else own(device.createBuffer(
         { "Livermorium blocks" }, GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or GpuBuffer.USAGE_COPY_DST, source.blockIds.size * 4L))
@@ -741,7 +775,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 name == "noisetex" -> pass.setUniform(name, noise.view, repeat)
                 name == "atlas" && (stage.sky || stage.feature) -> atlas.let { pass.setUniform(name, it?.first ?: white.view, it?.second ?: nearest) }
                 name == "atlas" -> pass.setUniform(name, Minecraft.getInstance().textureManager
-                    .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), if (stage.camera) terrainSampler else nearest)
+                    .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(),
+                    if (!stage.camera) nearest else if (WorldEffects.worldTarget != null) sharpPack else terrainSampler)
                 name == "lightmap" -> pass.setUniform(name, Minecraft.getInstance().gameRenderer.levelLightmap(), linear)
                 name == "normals" -> pass.setUniform(name, flat.view, nearest)
                 name == "watermask" -> pass.setUniform(name, waterMask ?: black.view, nearest)

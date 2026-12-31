@@ -40,6 +40,8 @@ internal object Volumes {
 
     /** Depth of the 3D image, view or sampler being created on this thread, or zero. */
     @JvmField val depth = ThreadLocal.withInitial { 0 }
+    /** Mipmap bias of samplers created now. The game has no parameter for it. Render thread. */
+    @JvmField var lodBias = 0f
 
     /** Marks a uniform that binds a storage image. */
     const val STORE = "store:"

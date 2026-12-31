@@ -1,12 +1,25 @@
 package dev.livermorium
 
 import org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader
+import kotlin.math.log2
 
 /** AMD FSR 1, full precision. Both passes run after pack composition and before the native HUD. */
 internal class Fsr(val ratio: Double) {
+    /** Keeps distant textures sharp. Half of what AMD recommends, because the full value makes pixel art noisy. */
+    val lodBias = -0.5f * log2(ratio).toFloat()
+    val easu get() = Shaders.easu
+    val rcas get() = Shaders.rcas
+
+    // Compile here, on the worker thread that prepares the effect.
+    init { Shaders }
+
     companion object {
         val modes = linkedMapOf("Off" to 1.0, "quality" to 1.5, "balanced" to 1.7, "performance" to 2.0)
     }
+}
+
+/** Compiled on first use and kept, because the result never changes. */
+private object Shaders {
 
     private fun header(file: String) = checkNotNull(javaClass.getResourceAsStream("fsr1/$file"))
         .bufferedReader().use { it.readText() }
@@ -40,7 +53,8 @@ void main() {
 """)
     val rcas = compile("RCAS", """
 vec4 FsrRcasLoadF(ivec2 p) { return texelFetch(source,clamp(p,ivec2(0),textureSize(source,0)-1),0); }
-void FsrRcasInputF(inout float r,inout float g,inout float b) {}
+// The pass divides by the brightest neighbor. Pure black would give 0/0, and what follows depends on the GPU.
+void FsrRcasInputF(inout float r,inout float g,inout float b) { r=max(r,1.0/65536.0); g=max(g,1.0/65536.0); b=max(b,1.0/65536.0); }
 void main() {
     uvec4 con;
     FsrRcasCon(con,0.5);

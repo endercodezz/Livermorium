@@ -1091,8 +1091,63 @@ object WorldSmoke {
         select("Sunlight")
     }
 
+    /** Mean channel difference in the lower half, where the ground is and no clouds move. */
+    private fun groundDifference(a: String, b: String): Double {
+        val x = shots.getValue(a)
+        val y = shots.getValue(b)
+        return (x.size / 2 until x.size).sumOf { i ->
+            listOf(16, 8, 0).sumOf { abs((x[i] shr it and 255) - (y[i] shr it and 255)) } / 3.0
+        } / (x.size - x.size / 2)
+    }
+
+    /** Mean step between neighboring pixels where the grass begins to use smaller mipmaps. */
+    private fun distantDetail(shot: String): Double {
+        val pixels = shots.getValue(shot)
+        val height = pixels.size / shotWidth
+        return (height * 58 / 100 until height * 70 / 100).flatMap { y ->
+            (shotWidth * 2 / 5 until shotWidth * 3 / 5).map { x -> y * shotWidth + x }
+        }.map { abs((pixels[it] shr 8 and 255) - (pixels[it + 1] shr 8 and 255)) }.average()
+    }
+
+    /** Bright dots on pure black. A ring of zeros must not break the sharpening pass. */
+    private suspend fun SequenceScope<() -> Boolean>.dots() {
+        val pack = Files.createTempFile("lv-dots", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                zip.putNextEntry(ZipEntry("shaders/final.fsh"))
+                zip.write("""#version 120
+                    void main() {
+                        vec2 cell = mod(floor(gl_FragCoord.xy), 16.0);
+                        gl_FragColor = vec4(cell == vec2(8.0) ? vec3(1.0, 0.5, 0.0) : vec3(0.0), 1.0);
+                    }""".toByteArray())
+            }
+            if (!mc.gui.hud.isHidden) mc.gui.hud.toggle()
+            for (mode in listOf("quality", "performance")) {
+                val source = "zip:" + pack.toAbsolutePath()
+                WorldEffects.choose(source)
+                Preferences.save("@fsr", mode)
+                select(source)
+                yield(after(500))
+                shoot("dots-$mode")
+                // The hand is drawn later, in the lower right.
+                val dots = shots.getValue("dots-$mode").toList().chunked(shotWidth).let { it.take(it.size / 2) }.flatMap { it.take(shotWidth / 2) }
+                val expected = shotWidth / 2 / (16 * Fsr.modes.getValue(mode)) * (shots.getValue("dots-$mode").size / shotWidth / 2 / (16 * Fsr.modes.getValue(mode)))
+                val lit = dots.count { (it shr 16 and 255) > 60 }
+                val blue = dots.count { it and 255 > 8 }
+                val black = dots.count { it and 0xffffff == 0 } / dots.size.toDouble()
+                println("WORLD FSR dots $mode lit=$lit expected dots=$expected blue=$blue black=$black")
+                check(lit > expected * 0.8 && blue == 0 && black > 0.9) { "The sharpening pass broke black areas" }
+            }
+        } finally {
+            if (mc.gui.hud.isHidden) mc.gui.hud.toggle()
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.fsr() {
         packScene()
+        if (!Client.timing) Client.toggle()
         select("Sunlight")
         for ((name, ratio) in Fsr.modes) {
             Preferences.save("@fsr", name)
@@ -1102,7 +1157,20 @@ object WorldSmoke {
             check(measured == if (ratio == 1.0) mc.window.width else (mc.window.width / ratio).toInt() / 2 * 2)
             shoot(name)
             check(shots.getValue(name).toSet().size > 1000)
+            if (ratio == 1.0) continue
+            // Upscaling must stay close to the full-size image and keep its fine detail.
+            val difference = groundDifference("Off", name)
+            println("WORLD FSR $name difference=$difference gpu=${WorldEffects.gpuMs}ms ${WorldEffects.passTimes()}")
+            val detail = distantDetail(name) / distantDetail("Off")
+            println("WORLD FSR $name distant detail=$detail")
+            // Sodium draws the world with its own sampler.
+            check(SodiumSupport.enabled || detail > 0.8) { "Distant textures are blurred: $detail" }
+            check(difference < 4.0) { "FSR $name is too far from the full-size image: $difference" }
+            check(WorldEffects.passTimes().map { it.first }.containsAll(listOf("lv/upscale", "lv/sharpen")))
         }
+        dots()
+        Preferences.save("@fsr", "performance")
+        select("Sunlight")
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
         yield(after(1400))
         check(WorldEffects.renderedWidth == 550)

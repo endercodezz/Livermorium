@@ -1,5 +1,6 @@
 package dev.livermorium
 
+import com.mojang.renderpearl.api.textures.GpuSampler
 import com.mojang.blaze3d.pipeline.RenderTarget
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.renderpearl.api.textures.GpuTexture
@@ -287,6 +288,8 @@ object WorldEffects {
     private var small: RenderTarget? = null
     var worldTarget: RenderTarget? = null
         private set
+    /** Terrain textures of a smaller world need sharper mipmaps. */
+    fun terrainSampler(sampler: GpuSampler) = chain?.takeIf { worldTarget != null }?.sharpen(sampler) ?: sampler
     var renderedWidth = 0
         private set
 
@@ -297,6 +300,7 @@ object WorldEffects {
         val ratio = active?.ratio ?: 1.0
         if (!running || split || consistentDepth || active == null || ratio <= 1.0 || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
+            active?.skipUpscale()
             draw()
             return
         }
