@@ -7,6 +7,8 @@
   "livermorium.fsr": "FSR 1 · %s",
   "livermorium.smaa": "Antialiasing SMAA · %s",
   "livermorium.smaa_native": "SMAA · Turn off FSR 1",
+  "livermorium.gtao": "XeGTAO · %s",
+  "livermorium.gtao_select": "XeGTAO · Use Identity or Sunlight",
   "livermorium.sharpness": "Sharpness RCAS · %s%%",
   "livermorium.quality": "Quality",
   "livermorium.split": "Vanilla | Effect: %s",

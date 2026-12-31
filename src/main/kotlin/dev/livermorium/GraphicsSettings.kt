@@ -22,7 +22,7 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
 
     override fun init() {
         val x = width / 2 - 110
-        val y = height / 2 - 76
+        val y = height / 2 - 80
         val quality = Preferences.read("@quality", "custom")
         val choices = listOf("custom", "performance", "balanced", "ultra")
         addRenderableWidget(Button.builder(ui("preset", ui(quality))) {
@@ -35,22 +35,22 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
         addRenderableWidget(Button.builder(ui("cap", if (limit == "0") ui("Off") else limit)) {
             Preferences.save("@limit", limits[(limits.indexOf(limit) + 1) % limits.size])
             rebuildWidgets()
-        }.bounds(x, y + 24, 220, 20).build()).active = quality == "performance"
+        }.bounds(x, y + 22, 220, 20).build()).active = quality == "performance"
         addRenderableWidget(Button.builder(ui("split", Component.translatable(
             if (WorldEffects.split) "options.on" else "options.off"))) {
             WorldEffects.split = !WorldEffects.split
             rebuildWidgets()
-        }.bounds(x, y + 48, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.paused
+        }.bounds(x, y + 44, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.paused
         val mode = Preferences.read("@fsr", "Off").takeIf { it in Fsr.modes } ?: "Off"
         val modes = Fsr.modes.keys.toList()
         addRenderableWidget(Button.builder(ui("fsr", ui(mode))) {
             Preferences.save("@fsr", modes[(modes.indexOf(mode) + 1) % modes.size])
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 72, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
+        }.bounds(x, y + 66, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
         val upscale = mode != "Off"
         val strength = pending[upscale] ?: Fsr.strength(upscale)
-        addRenderableWidget(object : AbstractSliderButton(x, y + 96, 220, 20,
+        addRenderableWidget(object : AbstractSliderButton(x, y + 88, 220, 20,
             ui("sharpness", strength), strength / 100.0) {
             override fun updateMessage() { message = ui("sharpness", (value * 100).roundToInt()) }
             override fun applyValue() { pending[upscale] = (value * 100).roundToInt() }
@@ -62,7 +62,15 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             Preferences.save("@smaa", (!smaa).toString())
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 120, 220, 20).build()).active = !upscale && WorldEffects.selected != "Off" && !WorldEffects.split
+        }.bounds(x, y + 110, 220, 20).build()).active = !upscale && WorldEffects.selected != "Off" && !WorldEffects.split
+        val enabledAo = WorldEffects.supportsGtao && Preferences.read("@gtao", "false") == "true"
+        val ao = if (WorldEffects.supportsGtao) ui("gtao", Component.translatable(
+            if (enabledAo) "options.on" else "options.off")) else ui("gtao_select")
+        addRenderableWidget(Button.builder(ao) {
+            Preferences.save("@gtao", (!enabledAo).toString())
+            WorldEffects.reload()
+            rebuildWidgets()
+        }.bounds(x, y + 132, 220, 20).build()).active = WorldEffects.supportsGtao
         val sunlight = WorldEffects.selected == "Sunlight"
         val kinds = WorldEffects.rayModes
         val enabled = sunlight && kinds.size > 1
@@ -79,9 +87,9 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             Preferences.save("@rays", kinds[(kinds.indexOf(rays) + 1) % kinds.size])
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 144, 220, 20).build()).active = enabled
+        }.bounds(x, y + 154, 220, 20).build()).active = enabled
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(x, y + 170, 220, 20).build())
+            .bounds(x, y + 176, 220, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {
@@ -89,6 +97,6 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
         g.centeredText(font, title, width / 2, height / 2 - 108, -1)
         val time = Client.frameMs
         val text = if (time > 0) ui("interval", "%.2f".format(time)) else ui("no_samples")
-        g.centeredText(font, text, width / 2, height / 2 - 92, 0xff77e8ce.toInt())
+        g.centeredText(font, text, width / 2, height / 2 - 94, 0xff77e8ce.toInt())
     }
 }

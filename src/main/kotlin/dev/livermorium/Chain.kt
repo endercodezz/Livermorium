@@ -88,7 +88,8 @@ void main() {
 }"""
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
-internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null) {
+internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null,
+    val gtao: XeGtao? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -186,6 +187,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var reconstructed: Image? = null
 
     val nativePost get() = ratio == 1.0 && (utilities.fsr != null || utilities.smaa != null)
+    private lateinit var horizonPipeline: CompiledRenderPipeline
+    private lateinit var occlusionPipeline: CompiledRenderPipeline
+    private var occlusion: Image? = null
     private lateinit var edgePipeline: CompiledRenderPipeline
     private lateinit var weightPipeline: CompiledRenderPipeline
     private lateinit var blendPipeline: CompiledRenderPipeline
@@ -482,6 +486,17 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             featurePipelines[it] = compile(it)
             return batches.size
         }
+        utilities.gtao?.let {
+            if (!::horizonPipeline.isInitialized) {
+                horizonPipeline = own(utility("horizon", it.horizon, GpuFormat.RG8_UNORM))
+                return 2
+            }
+            if (!::occlusionPipeline.isInitialized) {
+                val multiply = BlendFunction(BlendFactor.ZERO, BlendFactor.SRC_COLOR, BlendFactor.ZERO, BlendFactor.ONE)
+                occlusionPipeline = own(utility("occlusion", it.filter, format, ColorTargetState.WRITE_COLOR, blend = multiply))
+                return 1
+            }
+        }
         utilities.smaa?.let {
             if (!::edgePipeline.isInitialized) {
                 edgePipeline = own(utility("edges", it.edges, GpuFormat.RG8_UNORM))
@@ -633,11 +648,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
 
     private fun utility(name: String, fragment: ByteArray, target: GpuFormat, mask: Int = ColorTargetState.WRITE_ALL,
-        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null) =
+        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null, blend: BlendFunction? = null) =
         pipeline(name, utilities.vertex, fragment) { shaders ->
             CreateInfo("livermorium/$name", shaders, emptyList(), emptyList(),
                 samplers.mapIndexed { i, it -> CreateInfo.Uniform(it, 0, i, UniformType.COMBINED_IMAGE_SAMPLER, null) }, 16, depth,
-                PolygonMode.FILL, false, listOf(ColorTargetState(Optional.empty(), mask)), PrimitiveTopology.TRIANGLES,
+                PolygonMode.FILL, false, listOf(ColorTargetState(Optional.ofNullable(blend), mask)), PrimitiveTopology.TRIANGLES,
                 (if (depth == null) RenderPassLayout.simple("Livermorium $name", target, 1)
                     else RenderPassLayout.simple("Livermorium $name", target, 1, GpuFormat.D32_FLOAT)).subpass(0))
         }
@@ -704,6 +719,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun resize(w: Int, h: Int) {
         if (w == width && h == height) return
         releaseTargets()
+        if (utilities.gtao != null) occlusion = Image(device, "lv-gtao", GpuFormat.RG8_UNORM, w, h)
         depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
             val width = buffer.width(w)
@@ -1243,6 +1259,16 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
+            // Only Identity and Sunlight use this path. The game draws translucent surfaces afterwards.
+            occlusion?.let { ao ->
+                timed("lv/gtao horizon") {
+                    blit("horizon", horizonPipeline, ao.view, GpuFormat.RG8_UNORM, main.depthTextureView!!, nearest,
+                        state.depth[0], state.depth[1], state.tanHalfFov[0], state.tanHalfFov[1])
+                }
+                timed("lv/gtao filter") {
+                    blit("occlusion", occlusionPipeline, main.colorTextureView!!, format, ao.view, nearest, 0f, 0f, 0f, 0f)
+                }
+            }
             if (replaced) timed("lv/snapshot") {
                 device.createCommandEncoder().copyTextureToTexture(main.colorTexture!!, snapshot!!.texture, 0, 0, 0, 0, 0, width, height)
             }
@@ -1294,6 +1320,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun releaseTargets() {
+        occlusion?.close()
+        occlusion = null
         releasePostTargets()
         comparison?.close()
         comparison = null

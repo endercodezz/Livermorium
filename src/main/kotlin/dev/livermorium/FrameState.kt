@@ -51,6 +51,7 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     val shadowProjection: Matrix4f = Matrix4f().ortho(-shadowDistance, shadowDistance, -shadowDistance, shadowDistance, 0.05f, 256f)
     /** Terms that turn reversed-Z depth back into a view distance, then the near and far planes. */
     val depth = floatArrayOf(0f, 0.05f, 0.05f, 256f)
+    val tanHalfFov = floatArrayOf(1f, 1f)
     /** View bobbing and nausea, which the game folds into the projection. */
     private val bobbing = Matrix4f()
     private val handProjection = Matrix4f()
@@ -125,6 +126,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
             modelView.mul(camera.viewRotationMatrix)
             depth[0] = pure.m22()
             depth[1] = pure.m32()
+            tanHalfFov[0] = 1f / kotlin.math.abs(pure.m00()).coerceAtLeast(1e-6f)
+            tanHalfFov[1] = 1f / kotlin.math.abs(pure.m11()).coerceAtLeast(1e-6f)
             projection.set(pure)
             projection.m22(-(far + near) / (far - near)).m32(-2 * far * near / (far - near))
             // Packs find the hand by its depth, which OptiFine squeezes toward the camera.

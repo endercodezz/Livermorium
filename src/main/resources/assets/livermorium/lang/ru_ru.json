@@ -7,6 +7,8 @@
   "livermorium.fsr": "FSR 1 · %s",
   "livermorium.smaa": "Сглаживание SMAA · %s",
   "livermorium.smaa_native": "SMAA · Выключите FSR 1",
+  "livermorium.gtao": "XeGTAO · %s",
+  "livermorium.gtao_select": "XeGTAO · Нужен Identity или Sunlight",
   "livermorium.sharpness": "Резкость RCAS · %s%%",
   "livermorium.quality": "Качество",
   "livermorium.split": "Игра | Эффект: %s",
