@@ -72,10 +72,12 @@ internal class FeatureDraw(val use: Use, val pipeline: RenderPipeline, val textu
  */
 internal object Features {
     const val TAGS = 256
-    private data class Ids(val entity: Int, val block: Int, val item: Int)
+    private data class Ids(val entity: Int, val block: Int, val item: Int, val self: Boolean)
     private val tags = HashMap<Ids, Int>()
     /** Entity, block entity and item id for each tag, then one spare value. */
     val table = IntArray(TAGS * 4)
+    /** Tags of the player behind the camera, one bit each. */
+    val own = LongArray(TAGS / 64)
     /** The object being submitted. */
     private var submitting = 0
     /** Written next to every normal while the game builds vertices. */
@@ -91,6 +93,7 @@ internal object Features {
         tags.clear()
         blocks.clear()
         table.fill(-1)
+        own.fill(0)
         table[2] = 0
         submitting = 0
         current = 0
@@ -98,19 +101,20 @@ internal object Features {
         pipeline = null
     }
 
-    private fun tag(entity: Int, block: Int, item: Int = 0): Int {
-        val key = Ids(entity, block, item)
+    private fun tag(entity: Int, block: Int, item: Int = 0, self: Boolean = false): Int {
+        val key = Ids(entity, block, item, self)
         return tags[key] ?: if (tags.size == TAGS - 1) 0 else (tags.size + 1).also {
             tags[key] = it
             table[it * 4] = entity
             table[it * 4 + 1] = block
             table[it * 4 + 2] = item
+            if (self) own[it / 64] = own[it / 64] or (1L shl it % 64)
         }
     }
 
     fun entity(type: EntityType<*>, self: Boolean = false) {
         val source = ids ?: return
-        submitting = tag((if (self) source.playerId else null) ?: source.entityIds[type] ?: -1, NONE)
+        submitting = tag((if (self) source.playerId else null) ?: source.entityIds[type] ?: -1, NONE, self = self)
     }
 
     fun block(state: BlockState) {
@@ -126,7 +130,7 @@ internal object Features {
         val items = ids?.itemIds
         if (items != null && item != null) {
             val block = if (parent == 0) NONE else table[parent * 4 + 1]
-            submitting = tag(table[parent * 4], block, items[item] ?: -1)
+            submitting = tag(table[parent * 4], block, items[item] ?: -1, own[parent / 64] ushr parent % 64 and 1L != 0L)
         }
         try { submit() } finally { submitting = parent }
     }
