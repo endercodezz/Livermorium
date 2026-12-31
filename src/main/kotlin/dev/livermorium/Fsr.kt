@@ -4,7 +4,9 @@ import org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader
 import kotlin.math.log2
 
 /** AMD FSR 1, full precision. Both passes run after pack composition and before the native HUD. */
-internal class Fsr(val ratio: Double) {
+internal class Fsr(val ratio: Double, val strength: Int) {
+    // AMD expresses attenuation in stops. Preserve the old half-stop default at 75%.
+    val stops = if (strength < 50) -log2(strength.coerceAtLeast(1) / 100f) else (100 - strength) / 50f
     /** Keeps distant textures sharp. Half of what AMD recommends, because the full value makes pixel art noisy. */
     val lodBias = -0.5f * log2(ratio).toFloat()
     val easu get() = Shaders.easu
@@ -14,6 +16,9 @@ internal class Fsr(val ratio: Double) {
     init { Shaders }
 
     companion object {
+        fun key(upscale: Boolean) = if (upscale) "@fsrSharpness" else "@sharpness"
+        fun strength(upscale: Boolean): Int = Preferences.read(key(upscale), "").toIntOrNull()
+            ?.takeIf { it in 0..100 } ?: if (upscale) 75 else 0
         val modes = linkedMapOf("Off" to 1.0, "quality" to 1.5, "balanced" to 1.7, "performance" to 2.0)
     }
 }
@@ -57,7 +62,7 @@ vec4 FsrRcasLoadF(ivec2 p) { return texelFetch(source,clamp(p,ivec2(0),textureSi
 void FsrRcasInputF(inout float r,inout float g,inout float b) { r=max(r,1.0/65536.0); g=max(g,1.0/65536.0); b=max(b,1.0/65536.0); }
 void main() {
     uvec4 con;
-    FsrRcasCon(con,0.5);
+    FsrRcasCon(con,inputSize.x); // RCAS uses the first push constant for attenuation.
     vec3 rgb;
     FsrRcasF(rgb.r,rgb.g,rgb.b,uvec2(gl_FragCoord.xy),con);
     color = vec4(rgb,1.0);

@@ -1,11 +1,23 @@
 package dev.livermorium
 
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.gui.components.AbstractSliderButton
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
+import kotlin.math.roundToInt
 
 internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphics")) {
+    private val pending = mutableMapOf<Boolean, Int>()
+
+    override fun removed() {
+        super.removed()
+        if (pending.isEmpty()) return
+        pending.forEach { (upscale, strength) -> Preferences.save(Fsr.key(upscale), strength.toString()) }
+        pending.clear()
+        WorldEffects.reload()
+    }
+
     override fun onClose() = minecraft.gui.setScreen(parent)
 
     override fun init() {
@@ -36,6 +48,13 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             WorldEffects.reload()
             rebuildWidgets()
         }.bounds(x, y + 72, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
+        val upscale = mode != "Off"
+        val strength = pending[upscale] ?: Fsr.strength(upscale)
+        addRenderableWidget(object : AbstractSliderButton(x, y + 96, 220, 20,
+            ui("sharpness", strength), strength / 100.0) {
+            override fun updateMessage() { message = ui("sharpness", (value * 100).roundToInt()) }
+            override fun applyValue() { pending[upscale] = (value * 100).roundToInt() }
+        }).active = WorldEffects.selected != "Off" && !WorldEffects.split
         val sunlight = WorldEffects.selected == "Sunlight"
         val kinds = WorldEffects.rayModes
         val enabled = sunlight && kinds.size > 1
@@ -52,9 +71,9 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             Preferences.save("@rays", kinds[(kinds.indexOf(rays) + 1) % kinds.size])
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 96, 220, 20).build()).active = enabled
+        }.bounds(x, y + 120, 220, 20).build()).active = enabled
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(x, y + 132, 220, 20).build())
+            .bounds(x, y + 152, 220, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {

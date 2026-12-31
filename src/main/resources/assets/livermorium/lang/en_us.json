@@ -5,6 +5,7 @@
   "livermorium.rays_select": "Ray tracing · select Sunlight",
   "livermorium.rays_unavailable": "Ray tracing · unavailable",
   "livermorium.fsr": "FSR 1 · %s",
+  "livermorium.sharpness": "Sharpness RCAS · %s%%",
   "livermorium.quality": "Quality",
   "livermorium.split": "Vanilla | Effect: %s",
   "livermorium.graphics": "Graphics",

@@ -185,27 +185,33 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private lateinit var rcas: CompiledRenderPipeline
     private var reconstructed: Image? = null
 
-    fun upscale(input: RenderTarget, output: RenderTarget) {
+    val nativeSharpen get() = ratio == 1.0 && utilities.fsr != null
+
+    fun resolveWorld(input: RenderTarget, output: RenderTarget) {
+        val fsr = checkNotNull(utilities.fsr)
         val w = output.width
         val h = output.height
-        if (reconstructed?.width != w || reconstructed?.height != h) {
+        if (fsr.strength > 0 && (reconstructed?.width != w || reconstructed?.height != h)) {
             reconstructed?.close()
-            reconstructed = Image(device, "lv-easu", format, w, h)
+            reconstructed = Image(device, "lv-rcas-input", format, w, h)
         }
-        val intermediate = reconstructed!!.view
         phases[3].measure {
-            timed("lv/upscale") {
-                blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
+            if (!nativeSharpen) timed("lv/upscale") {
+                blit("EASU", easu, reconstructed?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, nearest,
                     input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
             }
-            timed("lv/sharpen") {
-                blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
-                    w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+            if (fsr.strength > 0) timed("lv/sharpen") {
+                val source = checkNotNull(reconstructed)
+                // At native size the world is already in the destination. Never sample the active attachment.
+                if (nativeSharpen) device.createCommandEncoder().copyTextureToTexture(
+                    input.colorTexture!!, source.texture, 0, 0, 0, 0, 0, w, h)
+                blit("RCAS", rcas, output.colorTextureView!!, format, source.view, nearest,
+                    fsr.stops, 0f, 0f, 0f)
             }
         }
     }
 
-    /** The world is drawn at full size, so the last upscaling times no longer count. */
+    /** Both post-processing passes are bypassed for this frame. */
     fun skipUpscale() {
         phases[3].ms = 0f
         listOf("lv/upscale", "lv/sharpen").forEach { passes[it]?.used = false }
@@ -431,8 +437,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
         if (!::depthPipeline.isInitialized) {
             utilities.fsr?.let {
-                easu = own(utility("EASU", it.easu, format))
-                rcas = own(utility("RCAS", it.rcas, format))
+                if (it.ratio > 1.0) easu = own(utility("EASU", it.easu, format))
+                if (it.strength > 0) rcas = own(utility("RCAS", it.rcas, format))
             }
             depthPipeline = utility("depth", utilities.depth, GpuFormat.R32_FLOAT)
             // Integer images belong to compute programs alone and are never copied or drawn.

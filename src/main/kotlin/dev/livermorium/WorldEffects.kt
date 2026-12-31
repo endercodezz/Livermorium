@@ -298,10 +298,18 @@ object WorldEffects {
         update(output)
         val active = chain
         val ratio = active?.ratio ?: 1.0
-        if (!running || split || consistentDepth || active == null || ratio <= 1.0 || output.width < 4 || output.height < 4) {
+        if (!running || split || consistentDepth || active == null || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
             active?.skipUpscale()
             draw()
+            return
+        }
+        if (ratio == 1.0) {
+            renderedWidth = output.width
+            draw()
+            if (chain === active && active.nativeSharpen) {
+                try { active.resolveWorld(output, output) } catch (e: Exception) { fail(e) }
+            }
             return
         }
         // Even sizes only. With an odd width the seam of the game's sky disc can fall on the middle column.
@@ -323,7 +331,7 @@ object WorldEffects {
         worldTarget = target
         try { draw() } finally { worldTarget = null }
         if (chain === active) {
-            try { active.upscale(target, output); return } catch (e: Exception) { fail(e) }
+            try { active.resolveWorld(target, output); return } catch (e: Exception) { fail(e) }
         }
         target.blitAndBlendToTexture(output.colorTextureView!!)
     }
@@ -382,6 +390,7 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
+                val sharpness = Fsr.strength(ratio > 1.0)
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
@@ -395,7 +404,7 @@ object WorldEffects {
                         plan.blockIds
                         plan.itemIds
                         plan.entityIds
-                        plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null,
+                        plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,
                             if (traced) RayShaders() else null)
                     } catch (e: Throwable) {
                         plan.close()

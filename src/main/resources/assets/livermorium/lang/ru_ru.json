@@ -5,6 +5,7 @@
   "livermorium.rays_select": "Трассировка · выберите Sunlight",
   "livermorium.rays_unavailable": "Трассировка · недоступна",
   "livermorium.fsr": "FSR 1 · %s",
+  "livermorium.sharpness": "Резкость RCAS · %s%%",
   "livermorium.quality": "Качество",
   "livermorium.split": "Игра | Эффект: %s",
   "livermorium.graphics": "Графика",
