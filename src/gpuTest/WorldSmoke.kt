@@ -1712,7 +1712,7 @@ object WorldSmoke {
         check(compare("step-0", "edit").second > 0.001)
     }
 
-    /** Load six new areas in a row without the long settling periods of the full benchmark. */
+    /** Load four new places at both distances and alternate the worker priority between places. */
     private suspend fun SequenceScope<() -> Boolean>.stalls() {
         select("Off")
         mc.options.enableVsync().set(false)
