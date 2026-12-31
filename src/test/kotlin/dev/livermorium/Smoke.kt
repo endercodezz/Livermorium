@@ -61,6 +61,10 @@ class Smoke {
                 check("vec3 ( $expected" in plan)
             }
             prepare("Sunlight").use { check(it.names == listOf("shadow", "deferred")) }
+            for (world in listOf("overworld", "the_nether", "the_end")) for (profile in listOf("LOW", "MEDIUM", "HIGH", "ULTRA"))
+                prepare("Livermorium\u001fminecraft:$world\u001fPROFILE=$profile").use {
+                    check(it.terrain != null && it.water != null && it.shadow != null && it.notes.isEmpty()) { it.notes }
+                }
             check(RayShaders().screens.size == 4)
             for (world in listOf("overworld", "the_nether", "the_end")) prepare("RTX\u001fminecraft:$world").use {
                 check(it.terrain != null && it.water != null && it.shadow != null && it.notes.isEmpty()) { it.notes }
