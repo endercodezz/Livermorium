@@ -515,7 +515,7 @@ All 48 samples matched between the base client and Sodium 0.9.4+mc26.4 on Window
 
 Run `./scripts/compare.ps1 -World batches` in the README environment. The test places one object and then 13 identical objects in a row, first for each type separately and then for all seven rows together. A spectator looks south from (0.5, 206, 0.5) with ticks frozen and the HUD hidden. Each sample covers one frame after a 900 ms settling period.
 
-The test counts submissions to the block entity dispatcher and reads the index count at each `drawIndexed` call in `PreparedRenderType.draw` and `Chain.features`. With effects active, the former includes recording and the game's own pass. The latter counts feature draws in the Sunlight shadow pass or the temporary ZIP pack's block program. The two counters overlap and should not be added. These probes run only in the test client.
+The test counts submissions to the block entity dispatcher and reads the index count at each `drawIndexed` call in `PreparedRenderType.draw` and `WorldDraws.features`. With effects active, the former includes recording and the game's own pass. The latter counts feature draws in the Sunlight shadow pass or the temporary ZIP pack's block program. The two counters overlap and should not be added. These probes run only in the test client.
 
 The earlier test paired chests with blank signs. Blank signs submitted no glyph indices, so the single draw in that scene only covered chests. The new test puts five letters on each sign. The board belongs to terrain and the game retains text rendering in both effects.
 
@@ -783,6 +783,10 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan. The fir
 - A repeated texture property created every image and used the first. The last one counts now.
 
 BSL, both Complementary packs, Photon and Rethinking Voxels still load, and their scenes match the earlier run.
+
+The large files were split afterwards. The planner wrote byte-identical output for 240 plans before and after: the built-in effects and the local packs in three dimensions and four quality levels. The only intended change is that compute programs can read the block atlas, the lightmap and flat normals like fullscreen programs do. They read black before. No test covers that. On 26.4 at 1920×1080, `packspeed` ran twice before and twice after. Median frame times of the Livermorium pack stayed within 1% in every profile, for example 2.41–2.46 ms before and after with Ultra.
+
+World tests passed on 26.4.1, with `terrain`, `packs` and `features` repeated under Sodium 0.9.4. `rtx`, `features` and `taa` passed on 26.4. `rtx`, `features`, `taa` and `pack` ran under Khronos validation with synchronization checks and no messages. The local packs were not run on 26.4. The basic `-PgpuTest` run failed once while other clients were running, because an effect had not reloaded in time, and passed twice alone.
 
 ## XeGTAO
 

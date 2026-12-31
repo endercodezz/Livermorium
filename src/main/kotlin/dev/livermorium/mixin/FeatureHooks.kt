@@ -26,7 +26,7 @@ import dev.livermorium.RaySupport
 import dev.livermorium.RenderedItem
 import dev.livermorium.Tagged
 import dev.livermorium.Walls
-import dev.livermorium.WorldEffects
+import dev.livermorium.WorldObjects
 import net.minecraft.client.Camera
 import net.minecraft.client.DeltaTracker
 import net.minecraft.client.renderer.GameRenderer
@@ -95,7 +95,7 @@ abstract class PoseHooks : Tagged {
 abstract class EntityHooks {
     @Inject(method = ["submit"], at = [At("HEAD")])
     private fun begin(state: EntityRenderState, camera: CameraRenderState, x: Double, y: Double, z: Double, poses: PoseStack,
-        output: SubmitNodeCollector, ci: CallbackInfo) = WorldEffects.submitting(state)
+        output: SubmitNodeCollector, ci: CallbackInfo) = WorldObjects.submitting(state)
 
     @Inject(method = ["submit"], at = [At("RETURN")])
     private fun end(state: EntityRenderState, camera: CameraRenderState, x: Double, y: Double, z: Double, poses: PoseStack,
@@ -125,7 +125,7 @@ abstract class EntityStateHooks : Identified {
 abstract class ExtractHooks {
     @Inject(method = ["extractVisibleEntities"], at = [At("HEAD")])
     private fun begin(camera: Camera, frustum: Frustum, delta: DeltaTracker, output: LevelRenderState, ci: CallbackInfo) =
-        WorldEffects.extracting()
+        WorldObjects.extracting()
 
     // Sodium fills the visible list and cancels the method before vanilla's return hook.
     @WrapMethod(method = ["extractVisibleBlockEntities"])
@@ -136,7 +136,7 @@ abstract class ExtractHooks {
         } finally {
             Walls.visibleBlocks = false
         }
-        WorldEffects.unseenBlocks(camera.position(), partial, output.blockEntityRenderStates)
+        WorldObjects.unseenBlocks(camera.position(), partial, output.blockEntityRenderStates)
     }
 
     @WrapOperation(method = ["extractVisibleEntities"], at = [At("INVOKE", target =
@@ -144,13 +144,13 @@ abstract class ExtractHooks {
     private fun hidden(extractor: LevelExtractor, entity: Entity, frustum: Frustum, x: Double, y: Double, z: Double, partial: Float,
         fade: Long, original: Operation<Boolean>): Boolean {
         val visible = original.call(extractor, entity, frustum, x, y, z, partial, fade)
-        if (!visible) WorldEffects.unseen(entity, partial, x, y, z)
+        if (!visible) WorldObjects.unseen(entity, partial, x, y, z)
         return visible && !Walls.hidden(entity, partial)
     }
 
     @Inject(method = ["extractVisibleEntities"], at = [At("RETURN")])
     private fun end(camera: Camera, frustum: Frustum, delta: DeltaTracker, output: LevelRenderState, ci: CallbackInfo) =
-        WorldEffects.extracted(delta.getGameTimeDeltaPartialTick(true))
+        WorldObjects.extracted(delta.getGameTimeDeltaPartialTick(true))
 }
 
 @Mixin(BlockEntityRenderState::class)
@@ -352,10 +352,10 @@ abstract class HandHooks {
         "Lcom/mojang/renderpearl/api/commands/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/renderpearl/api/pipeline/RenderPassLayout;Lcom/mojang/renderpearl/api/textures/GpuTextureView;[Lcom/mojang/renderpearl/api/textures/GpuTextureView;)Lcom/mojang/renderpearl/api/commands/RenderPass;")])
     private fun pass(encoder: CommandEncoder, label: Supplier<String>, layout: RenderPassLayout, color: GpuTextureView,
         more: Array<GpuTextureView>, original: Operation<RenderPass>): RenderPass =
-        WorldEffects.handPass { original.call(encoder, label, layout, color, more) }
+        WorldObjects.handPass { original.call(encoder, label, layout, color, more) }
 
     @Inject(method = ["renderItemInHand"], at = [At("HEAD")], cancellable = true)
     private fun skip(camera: CameraRenderState, player: PlayerRenderState, depth: GpuTextureView, ci: CallbackInfo) {
-        if (WorldEffects.handDone) ci.cancel()
+        if (WorldObjects.handDone) ci.cancel()
     }
 }

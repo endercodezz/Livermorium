@@ -24,7 +24,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Matches LvSky in glsl.rs: a matrix, a color and two integers. */
+/** Matches LvSky in glsl/snippets.rs: a matrix, a color and two integers. */
 internal const val SKY_CONSTANTS = 88
 
 /** Vertex layout, topology and the game's own blending for each kind of sky geometry. */
@@ -91,7 +91,7 @@ internal class SkyFrame(renderer: SkyRenderer, private val state: SkyRenderState
     }
 
     companion object {
-        // Values of MC_RENDER_STAGE_* in pipeline.rs.
+        // Values of MC_RENDER_STAGE_* in pipeline/program.rs.
         private const val STAGE_SKY = 1
         private const val STAGE_SUNSET = 2
         private const val STAGE_CUSTOM = 3
