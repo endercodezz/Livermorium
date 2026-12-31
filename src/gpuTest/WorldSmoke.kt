@@ -1024,12 +1024,23 @@ object WorldSmoke {
         yield(after(2000))
         shoot("removed")
         check(light("removed", 2.8, 8.5) > light("rtx", 2.8, 8.5) + 12) { "The shadow of a removed block remains" }
-        // Entities are not in the ray scene. The shadow map still carries theirs.
+        check(WorldEffects.rayFaces in 1..200) { "Expected only the player in the ray scene, got ${WorldEffects.rayFaces}" }
+        val alone = WorldEffects.rayFaces
         command("summon pig -1.5 200 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
         yield(after(1500))
         shoot("pig")
         println("WORLD rtx pig ${light("pig", -2.6, 5.5)} without ${light("removed", -2.6, 5.5)}")
         check(light("pig", -2.6, 5.5) + 8 < light("removed", -2.6, 5.5)) { "The pig casts no shadow" }
+        check(WorldEffects.rayFaces > alone) { "The pig is not in the ray scene" }
+        // A frozen world would keep the client's copy in place.
+        command("tick unfreeze")
+        command("kill @e[type=pig]")
+        yield(after(1800))
+        command("summon pig -1.5 200 9.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
+        yield(after(700))
+        shoot("walked")
+        check(light("walked", -2.6, 5.5) > light("pig", -2.6, 5.5) + 8) { "The shadow stays where the pig was" }
+        mirror()
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
         yield(after(1400))
         var loaded = false
@@ -1052,6 +1063,49 @@ object WorldSmoke {
         helpers()
         Preferences.save("@fsr", "Off")
         select("Sunlight")
+    }
+
+    /** What stands behind the camera, and the player's own body, show in a wall of iron. */
+    private suspend fun SequenceScope<() -> Boolean>.mirror() {
+        command("kill @e[type=!player]")
+        command("fill -4 200 5 5 204 5 iron_block")
+        command("gamemode spectator @s")
+        command("tp @s 0.5 200 0.5 0 0")
+        yield(after(1800))
+        command("kill @e[type=!player]")
+        yield(after(1500))
+        shoot("mirror-empty")
+        check(WorldEffects.rayFaces == 0) { "Nothing should be left, got ${WorldEffects.rayFaces}" }
+        command("summon pig 2.5 200 -1.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
+        yield(after(1800))
+        shoot("mirror-pig")
+        command("tp @e[type=pig] 2.5 -500 -1.5")
+        command("kill @e[type=!player]")
+        command("gamemode creative @s")
+        command("effect give @s invisibility infinite 0 true")
+        yield(after(1800))
+        command("kill @e[type=!player]")
+        yield(after(600))
+        shoot("mirror-hidden")
+        command("effect clear @s")
+        yield(after(1800))
+        shoot("mirror-self")
+        // Only the wall. The hand and the hotbar are below it.
+        fun changed(shot: String, base: String): Int {
+            val before = shots.getValue(base)
+            return shots.getValue(shot).withIndex().count { (i, c) -> i < before.size * 2 / 3 &&
+                abs((c shr 8 and 255) - (before[i] shr 8 and 255)) > 24 }
+        }
+        val pig = changed("mirror-pig", "mirror-empty")
+        val self = changed("mirror-self", "mirror-hidden")
+        println("WORLD rtx mirror pig=$pig self=$self")
+        check(pig in 100..4000) { "The pig behind the camera shows in $pig pixels" }
+        check(self in 200..6000) { "The player shows in $self pixels" }
+        command("fill -4 200 5 5 204 5 air")
+        command("tp @s 0.5 200 0.5 0 35")
+        command("time set 1500")
+        command("tick freeze")
+        yield(after(500))
     }
 
     /** The GPU overlay and the zoom key, on top of the running effect. */
@@ -1125,6 +1179,9 @@ object WorldSmoke {
         println("WORLD look notes=${WorldEffects.notes}")
         view("trees", 1500, "0.5 200 0.5 0 5")
         view("pond", 3000, "-10.5 201 -1.5 160 12")
+        mc.options.cameraType = CameraType.THIRD_PERSON_BACK
+        view("player", 3000, "-10.5 200 -4.5 160 14")
+        mc.options.cameraType = CameraType.FIRST_PERSON
         view("sunset", 12100, "4.5 201 -16.5 100 4")
         view("night", 18000, "3.5 201 -14.5 170 8")
         view("room", 6000, "16.5 200.2 -4.5 -125 8")
@@ -1347,6 +1404,17 @@ object WorldSmoke {
             shoot("load-$mode")
         }
         check(WorldEffects.raySections > 300)
+        // The same view with a crowd in front of the camera.
+        for (x in 0 until 15) for (z in 0 until 10)
+            command("execute at @s rotated ~ 0 run summon cow ^${x * 1.5 - 10.5} ^1 ^${8 + z * 2} {NoAI:1b,Silent:1b,NoGravity:1b,PersistenceRequired:1b}")
+        yield(after(3000))
+        repeat(4) {
+            yield(after(1500))
+            println("WORLD rtx crowd faces=${WorldEffects.rayFaces} gpu=${WorldEffects.gpuMs}ms ${WorldEffects.passTimes()}")
+        }
+        shoot("crowd")
+        check(WorldEffects.rayFaces > 5000) { "Only ${WorldEffects.rayFaces} faces of 150 cows" }
+        command("kill @e[type=cow]")
     }
 
     /** Traced shadows must darken blocks the shadow map leaves lit, without treating slabs as full cubes. */
