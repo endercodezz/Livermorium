@@ -784,7 +784,9 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan. The fir
 
 BSL, both Complementary packs, Photon and Rethinking Voxels still load, and their scenes match the earlier run.
 
-The large files were split afterwards. The planner wrote byte-identical output for 240 plans before and after: the built-in effects and the local packs in three dimensions and four quality levels. The only intended change is that compute programs can read the block atlas, the lightmap and flat normals like fullscreen programs do. They read black before. No test covers that. Frame times were not compared.
+The large files were split afterwards. The planner wrote byte-identical output for 240 plans before and after: the built-in effects and the local packs in three dimensions and four quality levels. The only intended change is that compute programs can read the block atlas, the lightmap and flat normals like fullscreen programs do. They read black before. No test covers that. On 26.4 at 1920×1080, `packspeed` ran twice before and twice after. Median frame times of the Livermorium pack stayed within 1% in every profile, for example 2.41–2.46 ms before and after with Ultra.
+
+World tests passed on 26.4.1, with `terrain`, `packs` and `features` repeated under Sodium 0.9.4. `rtx`, `features` and `taa` passed on 26.4. `rtx`, `features`, `taa` and `pack` ran under Khronos validation with synchronization checks and no messages. The local packs were not run on 26.4. The basic `-PgpuTest` run failed once while other clients were running, because an effect had not reloaded in time, and passed twice alone.
 
 ## XeGTAO
 
