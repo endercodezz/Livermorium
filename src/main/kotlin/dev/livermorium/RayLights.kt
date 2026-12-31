@@ -89,7 +89,7 @@ internal class RayLights(private val table: IntArray) {
     }
 
     private companion object {
-        /** Matches scene.rs. */
+        /** Matches scene/mod.rs. */
         const val MAX = 512
         const val RADIUS = 3
         const val SIDE = RADIUS * 2 + 1

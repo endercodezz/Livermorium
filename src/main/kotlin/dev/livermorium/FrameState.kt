@@ -19,7 +19,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.sqrt
 
-/** MC_HAND_DEPTH in pipeline.rs. */
+/** MC_HAND_DEPTH in pipeline/pack.rs. */
 private const val HAND_DEPTH = 0.125f
 
 /** Camera, sky and history values for one plan. Render thread only. */

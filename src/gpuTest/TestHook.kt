@@ -1,7 +1,7 @@
 package dev.livermorium.mixin
 
 import com.mojang.blaze3d.platform.Window
-import dev.livermorium.Chain
+import dev.livermorium.WorldDraws
 import dev.livermorium.FrameSamples
 import dev.livermorium.FrameSamples.Phase
 import dev.livermorium.GpuSmoke
@@ -92,7 +92,7 @@ abstract class DrawProbe {
 }
 
 // Sunlight only replays feature batches for shadows in this scene.
-@Mixin(Chain::class)
+@Mixin(WorldDraws::class)
 abstract class FeatureProbe {
     @ModifyArg(method = ["features"], at = [At("INVOKE", target =
         "Lcom/mojang/renderpearl/api/commands/RenderPass;drawIndexed(IIIII)V")], index = 0)

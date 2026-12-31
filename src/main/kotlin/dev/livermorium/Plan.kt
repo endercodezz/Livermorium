@@ -1,6 +1,7 @@
 package dev.livermorium
 
 import com.google.gson.Gson
+import com.mojang.renderpearl.api.GpuFormat
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.EntityType
@@ -80,6 +81,21 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?,
     val images: Map<TexturePlan, ByteArray>, val notes: List<String>, private val rays: Boolean) : AutoCloseable {
     /** Whether the pack draws this sky. The End has no untextured part. */
     fun draws(sky: SkyFrame) = skyTextured != null && (sky.end || skyBasic != null)
+    fun sky(textured: Boolean) = if (textured) skyTextured else skyBasic
+
+    /** Every program, the ones that draw into the frame first. */
+    val stages = passes + features.values + listOfNotNull(shadow, caster, terrain, water, skyBasic, skyTextured)
+    private val featureStages = features.values.toSet()
+    fun isCamera(stage: Stage) = stage === terrain || stage === water
+    fun isSky(stage: Stage) = stage === skyBasic || stage === skyTextured
+    fun isFeature(stage: Stage) = stage in featureStages || stage === caster
+    /** Runs over the finished world. */
+    fun isLate(stage: Stage) = stage.plan.name.startsWith("composite") || stage.plan.name == "final"
+    /** Name in the timings. A water fallback can use the same program as the opaque terrain. */
+    fun label(stage: Stage) = if (stage === water && stage.plan.name == terrain?.plan?.name) "water (${stage.plan.name})" else stage.plan.name
+
+    /** Formats of the color buffers. */
+    val formats by lazy { plan.buffers.associate { it.index to GpuFormat.valueOf(it.format) } }
 
     /** Pack id per block state, or -1. Needs the game's registries. */
     val blockIds by lazy {

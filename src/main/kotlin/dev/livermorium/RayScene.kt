@@ -220,7 +220,7 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders, tabl
     }
 
     companion object {
-        // Match scene.rs.
+        // Match scene/mod.rs.
         private const val ROW = 8
         private const val OWN = 4
         private const val OBJECT = 6
