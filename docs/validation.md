@@ -461,6 +461,18 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
+## Standalone RCAS
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, texture filtering off, no Sodium. Run the GPU client with `-PgpuTest -PworldTest=fsr -PrunSuffix=rcas`. Compare `.tmp/shots/fsr-rcas-rcas-{0,50,100}.png` from the Identity effect.
+
+| Strength | Mean green-channel step on distant grass | RCAS GPU time including the copy |
+| --- | ---: | ---: |
+| 0% | 1.57 | Skipped |
+| 50% | 2.52 | 0.0171 ms |
+| 100% | 6.46 | 0.0171 ms |
+
+Each timing is a single reading. The larger step measures local contrast. At 100% the grass looks grainy. The test confirmed full world resolution without EASU, EASU alone with FSR 1 Performance at zero sharpness, and both passes at the default FSR 1 setting. Resize, resource reload and shutdown passed. The test sets preferences directly and does not exercise the slider.
+
 ## FSR 1 review
 
 Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×480 with texture filtering off.
