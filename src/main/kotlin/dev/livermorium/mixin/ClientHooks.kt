@@ -128,6 +128,9 @@ abstract class LevelHooks {
     @Unique
     private var livermoriumTranslucents: ((RenderPass) -> Unit)? = null
 
+    @Unique
+    private var livermoriumSolids: ((RenderPass) -> Unit)? = null
+
     /** Fixed for a frame, because the game prepares clouds before it draws them. */
     @Unique
     private var livermoriumNoClouds = false
@@ -149,7 +152,28 @@ abstract class LevelHooks {
     @WrapOperation(method = ["executeSolid"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;executeSolid(Lcom/mojang/renderpearl/api/commands/RenderPass;)V")])
     private fun solid(frame: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, original: Operation<Void>) {
-        original.call(frame, WorldEffects.filter(pass))
+        if (WorldEffects.splitsTerrain) livermoriumSolids = { original.call(frame, WorldEffects.filter(it)) }
+        else original.call(frame, WorldEffects.filter(pass))
+    }
+
+    /** Draws into the main target again after its pass has closed. */
+    @Unique
+    private fun livermoriumContinue(label: String, main: com.mojang.blaze3d.pipeline.RenderTarget, draw: (RenderPass) -> Unit) =
+        RenderSystem.getDevice().createCommandEncoder().createRenderPass({ label }, RenderPassLayouts.COLOR_DEPTH,
+            main.colorTextureView!!, Optional.empty(), main.depthTextureView!!, OptionalDouble.empty()).use { pass ->
+            RenderSystem.bindDefaultUniforms(pass)
+            pass.setUniform("WaterMaskSampler", (this as LevelAccess).livermoriumTargets().waterMask.get().colorTextureView,
+                RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST))
+            draw(pass)
+        }
+
+    /** Objects the game would have drawn right after its terrain. */
+    @Unique
+    private fun livermoriumObjects(main: com.mojang.blaze3d.pipeline.RenderTarget) {
+        val solids = livermoriumSolids ?: return
+        livermoriumSolids = null
+        WorldEffects.terrainDrawn(main)
+        livermoriumContinue("Main objects", main, solids)
     }
 
     @Inject(method = ["shouldRenderClouds"], at = [At("HEAD")], cancellable = true)
@@ -170,17 +194,12 @@ abstract class LevelHooks {
     /** First call after the main pass closes. */
     @Inject(method = ["executeOutline"], at = [At("HEAD")])
     private fun boundary(ci: CallbackInfo) {
-        val translucents = livermoriumTranslucents ?: return
         val main = livermoriumMain()
+        livermoriumObjects(main)
+        val translucents = livermoriumTranslucents ?: return
         try {
             WorldEffects.opaque(main)
-            RenderSystem.getDevice().createCommandEncoder().createRenderPass({ "Main translucent" }, RenderPassLayouts.COLOR_DEPTH,
-                main.colorTextureView!!, Optional.empty(), main.depthTextureView!!, OptionalDouble.empty()).use { pass ->
-                RenderSystem.bindDefaultUniforms(pass)
-                pass.setUniform("WaterMaskSampler", (this as LevelAccess).livermoriumTargets().waterMask.get().colorTextureView,
-                    RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST))
-                translucents(WorldEffects.filter(pass))
-            }
+            livermoriumContinue("Main translucent", main) { translucents(WorldEffects.filter(it)) }
         } finally { livermoriumTranslucents = null }
     }
 
@@ -200,7 +219,11 @@ abstract class LevelHooks {
 
     /** Improved transparency already starts its own pass after the opaque one. */
     @Inject(method = ["executeOit"], at = [At("HEAD")])
-    private fun boundaryOit(ci: CallbackInfo) = WorldEffects.opaque(livermoriumMain())
+    private fun boundaryOit(ci: CallbackInfo) {
+        val main = livermoriumMain()
+        livermoriumObjects(main)
+        WorldEffects.opaque(main)
+    }
 
     @Inject(method = ["render"], at = [At("RETURN")])
     private fun end(ci: CallbackInfo) = WorldEffects.finish(livermoriumMain())

@@ -89,7 +89,7 @@ void main() {
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
 internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null,
-    val gtao: XeGtao? = null) {
+    val gtao: XeGtao? = null, val motion: Motion? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -190,6 +190,16 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private lateinit var horizonPipeline: CompiledRenderPipeline
     private lateinit var occlusionPipeline: CompiledRenderPipeline
     private var occlusion: Image? = null
+    private lateinit var motionPipeline: CompiledRenderPipeline
+    private lateinit var motionView: CompiledRenderPipeline
+    private val reprojection = Reprojection()
+    /** Motion in render pixels, then one where it is known. See motion.frag. */
+    private var motion: Image? = null
+    private var terrainDepth: Image? = null
+    /** Only for packs that draw terrain, which comes after the objects left to the game. */
+    private var earlierDepth: Image? = null
+    val motionTexture get() = motion?.texture
+    val motionValid get() = motion != null && reprojection.valid
     private lateinit var edgePipeline: CompiledRenderPipeline
     private lateinit var weightPipeline: CompiledRenderPipeline
     private lateinit var blendPipeline: CompiledRenderPipeline
@@ -497,6 +507,17 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 return 1
             }
         }
+        utilities.motion?.let {
+            if (!::motionPipeline.isInitialized) {
+                motionPipeline = own(utility("motion", it.motion, GpuFormat.RGBA16_FLOAT, samplers = listOf("source", "terrain", "before"),
+                    constants = 80))
+                return 2
+            }
+            if (!::motionView.isInitialized) {
+                motionView = own(utility("motion view", it.colors, format, ColorTargetState.WRITE_COLOR))
+                return 1
+            }
+        }
         utilities.smaa?.let {
             if (!::edgePipeline.isInitialized) {
                 edgePipeline = own(utility("edges", it.edges, GpuFormat.RG8_UNORM))
@@ -648,10 +669,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
 
     private fun utility(name: String, fragment: ByteArray, target: GpuFormat, mask: Int = ColorTargetState.WRITE_ALL,
-        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null, blend: BlendFunction? = null) =
+        samplers: List<String> = listOf("source"), depth: DepthStencilState? = null, blend: BlendFunction? = null,
+        constants: Int = 16) =
         pipeline(name, utilities.vertex, fragment) { shaders ->
             CreateInfo("livermorium/$name", shaders, emptyList(), emptyList(),
-                samplers.mapIndexed { i, it -> CreateInfo.Uniform(it, 0, i, UniformType.COMBINED_IMAGE_SAMPLER, null) }, 16, depth,
+                samplers.mapIndexed { i, it -> CreateInfo.Uniform(it, 0, i, UniformType.COMBINED_IMAGE_SAMPLER, null) }, constants, depth,
                 PolygonMode.FILL, false, listOf(ColorTargetState(Optional.ofNullable(blend), mask)), PrimitiveTopology.TRIANGLES,
                 (if (depth == null) RenderPassLayout.simple("Livermorium $name", target, 1)
                     else RenderPassLayout.simple("Livermorium $name", target, 1, GpuFormat.D32_FLOAT)).subpass(0))
@@ -720,6 +742,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (w == width && h == height) return
         releaseTargets()
         if (utilities.gtao != null) occlusion = Image(device, "lv-gtao", GpuFormat.RG8_UNORM, w, h)
+        if (utilities.motion != null) {
+            motion = Image(device, "lv-motion", GpuFormat.RGBA16_FLOAT, w, h)
+            terrainDepth = Image(device, "lv-terrain-depth", GpuFormat.D32_FLOAT, w, h)
+            if (source.terrain != null) earlierDepth = Image(device, "lv-earlier-depth", GpuFormat.D32_FLOAT, w, h)
+        }
         depthInputs.forEach { depths[it] = Image(device, "lv-depth$it", GpuFormat.R32_FLOAT, w, h) }
         for (buffer in plan.buffers) {
             val width = buffer.width(w)
@@ -1209,6 +1236,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         resize(main.width, main.height)
         val jump = state.capture(main.width, main.height, strength)
         jumped = jump
+        if (motion != null) reprojection.capture(jump)
         val block = state.pack(plan.id)
         uniformSize = block.size.toLong()
         val data = MemoryUtil.memAlloc(block.size).put(block).flip()
@@ -1228,6 +1256,38 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         begun = true
     }
 
+    /** Objects must wait until the game's own terrain is alone in the depth image. */
+    val splitsTerrain get() = motion != null && begun && chunks == null
+
+    fun terrainDrawn(main: RenderTarget) = keep(main, terrainDepth)
+
+    private fun keep(main: RenderTarget, depth: Image?) {
+        if (depth != null) device.createCommandEncoder().copyTextureToTexture(main.depthTexture!!, depth.texture, 0, 0, 0, 0, 0, width, height)
+    }
+
+    private fun move(main: RenderTarget, target: Image) = timed("lv/motion") {
+        if (!reprojection.valid) {
+            device.createCommandEncoder().clearColorTexture(target.texture, Vector4f(0f))
+            return@timed
+        }
+        MemoryStack.stackPush().use { stack ->
+            val constants = stack.calloc(80)
+            reprojection.previous.get(0, constants)
+            constants.putFloat(64, reprojection.infinity)
+            fullscreen("motion", motionPipeline, RenderPassLayout.simple("Livermorium motion", GpuFormat.RGBA16_FLOAT, 1), listOf(target.view)) {
+                it.setUniform("source", main.depthTextureView!!, nearest)
+                it.setUniform("terrain", terrainDepth!!.view, nearest)
+                it.setUniform("before", (if (chunks != null) earlierDepth!! else black).view, nearest)
+                it.pushConstants(constants)
+            }
+        }
+    }
+
+    /** Eight pixels of motion reach full color. */
+    fun showMotion(main: RenderTarget) {
+        motion?.let { blit("motion view", motionView, main.colorTextureView!!, format, it.view, nearest, 1 / 16f, 1 / 16f, 0f, 0f) }
+    }
+
     /** Terrain, sky, prepare and deferred passes, then water. Main holds only opaque geometry and the sky. */
     fun opaque(main: RenderTarget, strength: Float) {
         if (!begun) begin(main, strength)
@@ -1238,7 +1298,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             sky = null
             replaced = visible != null || background != null
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/load") { load(main) }
-            visible?.let { terrain(source.terrain!!, main, it, Casters.opaque) }
+            visible?.let {
+                keep(main, earlierDepth)
+                terrain(source.terrain!!, main, it, Casters.opaque)
+                keep(main, terrainDepth)
+            }
             val objects = if (visible != null) draws else FrameDraws()
             objects(objects.solid, main)
             if (2 in depthInputs) timed("lv/world depth") { copyDepth(main, 2) }
@@ -1259,6 +1323,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             objects(objects.after + objects.weather, main)
             objects(blended, main)
             if (replaced || opaquePasses.isNotEmpty()) timed("lv/store") { store(main) }
+            motion?.let { move(main, it) }
             // Only Identity and Sunlight use this path. The game draws translucent surfaces afterwards.
             occlusion?.let { ao ->
                 timed("lv/gtao horizon") {
@@ -1322,6 +1387,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun releaseTargets() {
         occlusion?.close()
         occlusion = null
+        motion?.close()
+        motion = null
+        terrainDepth?.close()
+        terrainDepth = null
+        earlierDepth?.close()
+        earlierDepth = null
         releasePostTargets()
         comparison?.close()
         comparison = null

@@ -1,0 +1,29 @@
+#version 450
+// Motion from the current pixel to the previous one, in render pixels along the target's own columns and rows.
+// The game stores rows from the bottom up, so positive Y points up on screen.
+layout(set=0,binding=0) uniform sampler2D source;  // Depth with every opaque object.
+layout(set=0,binding=1) uniform sampler2D terrain; // Depth right after the terrain was drawn.
+layout(set=0,binding=2) uniform sampler2D before;  // Depth right before it.
+layout(push_constant) uniform Camera {
+    mat4 previous;  // Current clip space to the previous one.
+    vec4 options;   // Depth of a point at infinity.
+};
+layout(location=0) in vec2 uv;
+layout(location=0) out vec4 motion;
+
+void main() {
+    float d = textureLod(source, uv, 0.0).r;
+    float ground = textureLod(terrain, uv, 0.0).r;
+    bool sky = d <= 0.0;
+    vec2 here = uv * 2.0 - 1.0;
+    vec4 there = previous * vec4(here, sky ? options.x : d, 1.0);
+    if (there.w <= 0.0) {
+        motion = vec4(0.0);
+        return;
+    }
+    // Everything else gets the camera's motion too, but may have moved on its own.
+    bool known = sky || (ground == d && ground != textureLod(before, uv, 0.0).r);
+    // One division keeps the small difference of two nearly equal positions exact.
+    vec2 offset = (there.xy - here * there.w) / there.w;
+    motion = vec4(offset * 0.5 * vec2(textureSize(source, 0)), known ? 1.0 : 0.0, 1.0);
+}
