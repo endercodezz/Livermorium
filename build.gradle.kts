@@ -74,6 +74,7 @@ tasks.processResources {
     val probes = when (worldTest) {
         "batches" -> ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\", \"FeatureProbe\""
         "bench", "grid" -> ", \"GridProbe\", \"TrackerProbe\""
+        "stalls" -> ", \"SubmitProbe\", \"BufferProbe\", \"ReleaseProbe\""
         else -> ""
     }
     val irisProbe = if (worldTest == "speed" && providers.gradleProperty("runSuffix").orNull?.startsWith("iris-") == true)
