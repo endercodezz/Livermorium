@@ -2,6 +2,13 @@
 
 Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
+| | |
+| --- | --- |
+| ![Coast at noon](docs/images/coast.jpg) | ![Sunset over water](docs/images/sunset.jpg) |
+| ![Aurora above a pond](docs/images/aurora.jpg) | ![Colored lamps in a room](docs/images/lamps.jpg) |
+
+These are frames of the built-in **Livermorium** shader pack at its High profile, taken by the test client.
+
 Without a shader pack, Minecraft draws the world itself. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Graphics can upscale the world with FSR 1 and add traced block shadows to Sunlight. The built-in **RTX** effect traces shadows, bounced light, lamps and reflections with hardware rays. What the camera sees directly is still rasterized, and there is no frame generation.
 
 ## Install and use
@@ -31,7 +38,19 @@ Press **F7** in game to show or hide the GPU overlay. It lists GPU load, video m
 
 Hold **C** to zoom in four times with a steady camera, as in OptiFine. In Creative, vanilla also uses C with a number key to save a hotbar.
 
-Built-in effects are Identity (no change, for testing), Depth, Monochrome, Sunlight (sun and moon shadows from terrain, entities and the player) and RTX.
+Built-in effects are Livermorium (the project's own shader pack), Sunlight (sun and moon shadows from terrain, entities and the player), Identity (no change, for testing), Depth, Monochrome and RTX.
+
+### Livermorium shader pack
+
+Choose **Livermorium** under **Effect**. It uses ordinary shaders, so it needs no ray tracing and also works with Sodium.
+
+- Soft sun and moon shadows, tinted by stained glass and water, with light shafts and shaded corners.
+- A computed sky with volumetric clouds and their shadows, stars, shooting stars, an aurora on some nights and a rainbow after rain. The Nether and the End have their own look.
+- Lamps color the light around them: froglights, soul fire, sea lanterns, redstone, amethyst and more.
+- Water with waves, foam, caustics and reflections. Metal, ice, glass and polished stone reflect too, and rain leaves puddles.
+- Plants and leaves sway, stronger in rain.
+
+**Pack settings** offers the profiles Low, Medium, High (default) and Ultra, plus every option of the pack. Reflections show only what is on screen. Colored light reaches 64 blocks to each side and 32 up and down, and farther away lamps are plain warm. See [the measurements](docs/validation.md#livermorium-shader-pack). The sources in [`shaderpacks/livermorium/`](shaderpacks/livermorium/shaders) are a working example for pack authors.
 
 ### RTX
 
@@ -132,6 +151,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=fade` measures coverage on a newly loaded wall. Pack terrain and water follow the game’s chunk fade setting with a stable pixel pattern beyond 16 blocks.
 - `-PworldTest=stalls` loads eight areas in about a minute, alternates the worker priority and splits every submission over 8 ms into its parts. Add `-PstallProfile` for GC overlap and `-PtestZgc` for ZGC. Swap the order with `-PrunSuffix=<name>-swap`.
 - `-PworldTest=motion` moves each frame back along the [motion image](docs/architecture.md#motion-image) and compares it with the one before. To look at the image in a normal client, add the JVM argument `-Dlivermorium.motionView=true` and select an effect such as Identity. Gray is still, colors show direction and black is unknown.
+- `-PworldTest=pack` checks the Livermorium pack: shadows in every profile, tinted glass, colored lamps, resize, reload and shutdown. `packspeed` measures frame and pass times, so run it alone. `packlook` only takes pictures. Add `-PrunSuffix=` with `day`, `night`, `wild`, `under`, `rain` or `worlds` to choose the scenes.
 - `-PworldTest=sky` checks that a pack sky has no gaps and that the sun and moon match their uniforms.
 - `-PworldTest=reference -PrunSuffix=iris-<pack>` shoots the pack scene with Iris. Put Iris, Sodium and the pack in `.tmp/gpu-run-reference-iris-<pack>/` and select the pack there first. `packs` then reports how far its image is from that shot.
 - `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
@@ -165,4 +185,4 @@ See [architecture](docs/architecture.md), [validation](docs/validation.md), and 
 
 ## License
 
-Copyright 2026 endercodezz. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies keep their own licenses.
+Copyright 2026-2027 endercodezz. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies keep their own licenses.

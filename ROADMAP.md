@@ -91,7 +91,7 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - [x] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
 - [x] S: Show the measured frame time next to the current preset.
 - [x] L: Add an upscaling choice (Quality, Balanced, Performance, Off) with FSR 1. See [the checks](docs/validation.md#fsr-1-and-voxel-rt). Temporal upscalers stay in [0.5.0](#050--nvidia-rtx).
-- [x] L: Add a ray tracing switch. It traces sun shadows of full blocks through a voxel grid in Sunlight, whose sources live in `shaderpacks/livermorium/`. Hardware rays are a separate effect, RTX.
+- [x] L: Add a ray tracing switch. It traces sun shadows of full blocks through a voxel grid in Sunlight, whose sources live in `shaderpacks/sunlight/`. Hardware rays are a separate effect, RTX.
 - [x] S: Show GPU load, memory and temperature in an overlay (F7), and zoom with C.
 
 ## Performance and hardware
@@ -221,15 +221,16 @@ Done when each feature has image and timing comparisons with the switch on and o
 
 Ship an original shader pack in this repository under `shaderpacks/livermorium/`. Use it as a visual showcase and a working example for shader authors. There is no separate light pack. This one has to be fast as well.
 
+- [x] L: Write the raster pack: shadows, sky, clouds, water, reflections and colored lamps. It is the built-in effect **Livermorium**. See [the checks](docs/validation.md#livermorium-shader-pack).
 - Target ray-traced lighting, reflections and shadows through Vulkan Ray Tracing on NVIDIA RTX and other compatible GPUs. Include a raster fallback and an experimental path tracing preset when available.
 - Use the upscaling, frame generation and ray tracing from [0.5.0](#050--nvidia-rtx). The pack must also look good with all of them off.
 - Include source files, quality presets, integration notes and reproducible comparison scenes. Document which features each preset requires and publish results only for tested configurations.
 
 Keep it fast. The goal is 144 FPS, which leaves 6.9 ms for a whole frame:
 
-- [ ] S: On an RTX 5060 Ti at 1920x1080 in the `speed` test scene, keep 99% of frames within 6.9 ms with the default preset, without upscaling or generated frames. This is a goal, not a result.
-- [ ] S: Give every pass a time budget and record its real cost in [validation](docs/validation.md).
-- [ ] S: Add Low, Medium, High and Ultra profiles. Low uses only the raster path.
+- [x] S: On an RTX 5060 Ti at 1920x1080 in the `speed` test scene, keep 99% of frames within 6.9 ms with the default preset, without upscaling or generated frames. [Measured](docs/validation.md#livermorium-shader-pack): 3.0 ms.
+- [x] S: Give every pass a time budget and record its real cost in [validation](docs/validation.md).
+- [x] S: Add Low, Medium, High and Ultra profiles. All of them are raster for now.
 - [ ] M: Use the cheaper distant shadows from [0.2.0](#match-and-beat-iris-and-sodium-in-speed).
 - [ ] M: Lower quality automatically when a frame goes over budget, without visible jumps.
-- [ ] S: Choose a license for the pack. The rest of the project uses Apache 2.0.
+- [x] S: Choose a license for the pack. It uses Apache 2.0 like the rest of the project.

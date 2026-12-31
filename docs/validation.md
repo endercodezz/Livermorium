@@ -659,6 +659,40 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
+## Livermorium shader pack
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan.
+
+`-PworldTest=packspeed` uses the view of the `speed` test at 1920×1080 and 8 chunks, without other mods, upscaling or generated frames. Each profile ran twice for five seconds, alternating with the others. The GPU column is one reading per profile.
+
+| Profile | Mean, ms | 99% of frames within, ms | GPU, ms |
+| --- | ---: | ---: | ---: |
+| Off | 0.42 / 0.42 | 0.76 / 0.79 | |
+| Low | 2.19 / 2.19 | 3.09 / 3.85 | 1.63 |
+| Medium | 2.22 / 2.24 | 2.70 / 2.77 | 2.34 |
+| High (default) | 2.42 / 2.41 | 2.99 / 3.01 | 2.40 |
+| Ultra | 2.68 / 2.71 | 3.54 / 3.43 | 2.46 |
+
+The goal of 6.9 ms holds with room to spare in this scene. Low is barely faster than High here. Budgets leave room for slower cards and heavier views:
+
+| Pass at High | Budget, ms | Measured, ms |
+| --- | ---: | ---: |
+| `shadow` | 0.8 | 0.28 |
+| `shadowcomp` | 0.1 | 0.04 |
+| `gbuffers_terrain` | 0.8 | 0.34 |
+| `prepare`, `prepare1` | 0.8 | 0.50 |
+| `deferred`, `deferred1` | 0.6 | 0.33 |
+| `composite`, `composite1` | 0.8 | 0.28 |
+| `composite2`, `final` | 0.6 | 0.43 |
+| Clears, copies and the rest | 0.5 | 0.43 |
+
+- `-PworldTest=pack` compares lit and shaded floor in every profile, the tint below red glass, green, blue and warm lamps, a resize to 1100×620, a resource reload and shutdown with the pack active. It passed on 26.4.1 and 26.4, and on 26.4.1 with Sodium 0.9.4.
+- The same test ran under the [Khronos synchronization checks](#vulkan-ray-query) without errors.
+- JVM tests compile the pack for every dimension and profile.
+- RTX now shares the pack's sky, clouds and exposure. Its tests and those of every other effect passed again.
+
+Pictures were judged by eye from still images. Long sessions, 1440p, 4K, Linux, AMD, Intel and weaker cards were not tested, nor were performance with Sodium or many players on screen.
+
 ## HDR output
 
 Both game presentation paths are limited to SDR in the versions checked. Livermorium keeps the game's surface and leaves HDR unavailable. Higher precision inside a shader pack cannot recover highlights after conversion to the 8-bit main target.
