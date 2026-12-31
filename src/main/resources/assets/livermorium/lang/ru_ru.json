@@ -1,5 +1,8 @@
 {
   "livermorium.all_options": "Все настройки",
+  "livermorium.rays": "Воксельный RT · %s",
+  "livermorium.rays_select": "Воксельный RT · выберите Sunlight",
+  "livermorium.rays_unavailable": "Воксельный RT · недоступен",
   "livermorium.fsr": "FSR 1 · %s",
   "livermorium.quality": "Качество",
   "livermorium.split": "Игра | Эффект: %s",

@@ -112,6 +112,8 @@ object WorldEffects {
     /** The pack has already drawn the hand of this frame. */
     val handDone get() = running && handTaken && hand == null
 
+    val canTrace get() = Casters.available && Volumes.supportsVoxelRays(RenderSystem.getDevice())
+
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
     private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
 
@@ -367,7 +369,8 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
-                val request = Preferences.request(selected, dimension)
+                val request = Preferences.request(selected, dimension) +
+                    if (selected == "Sunlight" && !canTrace) "\u001f@rays=false" else ""
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
                 watch = file
                 pending = CompletableFuture.supplyAsync {

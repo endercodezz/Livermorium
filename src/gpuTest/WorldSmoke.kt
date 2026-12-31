@@ -227,6 +227,7 @@ object WorldSmoke {
             "compute" -> compute()
             "kernels" -> kernels()
             "lights" -> lights()
+            "rays" -> rays()
             "fsr" -> fsr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
@@ -858,7 +859,53 @@ object WorldSmoke {
         }
     }
 
-    /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */
+    /** Traced shadows must darken blocks the shadow map leaves lit, without treating slabs as full cubes. */
+    private suspend fun SequenceScope<() -> Boolean>.rays() {
+        packScene()
+        // The sun is in the east. A full cube's shadow ends about 1.4 blocks west of it, a slab's about 0.7.
+        command("fill 4 200 3 4 200 6 smooth_stone_slab")
+        command("fill 4 200 7 4 200 9 stone")
+        yield(after(1500))
+        select("Sunlight")
+        check(WorldEffects.canTrace)
+        if (!Client.timing) Client.toggle()
+        Preferences.save("@fsr", "Off")
+        for (mode in listOf("raster", "traced", "restored")) {
+            Preferences.save("@rays", (mode == "traced").toString())
+            select("Sunlight")
+            yield(after(1500))
+            println("WORLD rays $mode gpu=${WorldEffects.gpuMs}ms")
+            shoot(mode)
+        }
+        val before = shots.getValue("raster")
+        val after = shots.getValue("restored")
+        val traced = shots.getValue("traced")
+        fun green(pixel: Int) = pixel shr 8 and 255
+        val darker = before.indices.count {
+            green(traced[it]) + 12 < minOf(green(before[it]), green(after[it]))
+        }
+        println("WORLD voxel RT darkened $darker pixels")
+        check(darker > 100)
+        fun light(shot: String, x: Double, z: Double) = green(shots.getValue(shot)[index(x, 200.0, z)])
+        for ((x, z) in listOf(3.2 to 4.5, 3.4 to 8.5, 2.8 to 8.5, 2.2 to 8.5))
+            println("WORLD rays $x,$z raster=${light("raster", x, z)} traced=${light("traced", x, z)}")
+        check(light("traced", 3.2, 4.5) + 12 > light("raster", 3.2, 4.5)) { "A slab casts the shadow of a full block" }
+        check(light("traced", 2.8, 8.5) + 12 < light("raster", 2.8, 8.5)) { "A full block casts no traced shadow" }
+        Preferences.save("@rays", "true")
+        Preferences.save("@fsr", "quality")
+        select("Sunlight")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        check(WorldEffects.renderedWidth == 732)
+        shoot("combined")
+        Preferences.save("@rays", "false")
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.fsr() {
         packScene()
         select("Sunlight")
@@ -883,6 +930,7 @@ object WorldSmoke {
         check(WorldEffects.renderedWidth == 1100)
     }
 
+    /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */
     private suspend fun SequenceScope<() -> Boolean>.lights(voxels: Boolean = false) {
         val pack = Path.of(if (voxels) "../packs/rethinking-voxels.zip" else "../packs/photon-shader.zip")
         check(Files.exists(pack)) { "Place ${pack.fileName} in .tmp/packs" }

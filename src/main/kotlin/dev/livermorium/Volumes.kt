@@ -68,6 +68,17 @@ internal object Volumes {
     fun supports(device: GpuDevice, set: FeatureSet) =
         ((device as DeviceAccess).livermoriumBackend() as RayDeviceAccess).livermoriumFeatures().contains(set)
 
+    fun supportsVoxelRays(device: GpuDevice): Boolean {
+        val backend = (device as? DeviceAccess)?.livermoriumBackend() as? VulkanDevice ?: return false
+        if (!supports(device, features)) return false
+        return MemoryStack.stackPush().use { stack ->
+            val props = VkFormatProperties.malloc(stack)
+            vkGetPhysicalDeviceFormatProperties(backend.vkDevice().physicalDevice, VK_FORMAT_R32_UINT, props)
+            val required = VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT or VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+            props.optimalTilingFeatures() and required == required
+        }
+    }
+
     fun checkLimits(device: GpuDevice, programs: List<Stage>) = MemoryStack.stackPush().use { stack ->
         val backend = (device as DeviceAccess).livermoriumBackend() as VulkanDevice
         val props = VkPhysicalDeviceProperties.malloc(stack)

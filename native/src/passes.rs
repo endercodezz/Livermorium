@@ -12,7 +12,13 @@ static LAYOUTS: Mutex<Option<(i64, HashMap<i64, Layout>)>> = Mutex::new(None);
 /// Not a pack option. Scales the game's display-referred color on its way into a pack.
 const GAIN: &str = "SCENE_GAIN";
 
-fn builtin(name: &str) -> Option<Sources> {
+fn builtin(name: &str, rays: bool) -> Option<Sources> {
+    let prefix = if rays { "#define VOXEL_RT\n" } else { "" };
+    let grid = if rays {
+        "\nimage.sunVoxels = sunGrid red_integer r32ui unsigned_int true false 96 96 96"
+    } else {
+        ""
+    };
     let sampler = "varying vec2 texcoord; uniform sampler2D colortex0, depthtex0; uniform float strength; void main(){ vec4 c = texture2D(colortex0, texcoord);";
     let files: &[(&str, String)] = &match name {
         "Identity" => vec![("final.fsh", format!("{sampler} gl_FragColor = c; }}"))],
@@ -29,11 +35,31 @@ fn builtin(name: &str) -> Option<Sources> {
             ),
         )],
         "Sunlight" => vec![
-            ("deferred.fsh", include_str!("../glsl/sunlight.fsh").into()),
-            ("shadow.vsh", include_str!("../glsl/caster.vsh").into()),
-            ("shadow.fsh", include_str!("../glsl/caster.fsh").into()),
-            // The effect has no tinted light, so glass must not block it.
-            ("shaders.properties", "shadowTranslucent=false".into()),
+            (
+                "deferred.fsh",
+                format!(
+                    "{prefix}{}",
+                    include_str!("../../shaderpacks/livermorium/shaders/deferred.fsh")
+                ),
+            ),
+            (
+                "shadow.vsh",
+                format!(
+                    "{prefix}{}",
+                    include_str!("../../shaderpacks/livermorium/shaders/shadow.vsh")
+                ),
+            ),
+            (
+                "shadow.fsh",
+                include_str!("../../shaderpacks/livermorium/shaders/shadow.fsh").into(),
+            ),
+            (
+                "shaders.properties",
+                format!(
+                    "{}{grid}",
+                    include_str!("../../shaderpacks/livermorium/shaders/shaders.properties")
+                ),
+            ),
         ],
         _ => return None,
     };
@@ -71,7 +97,7 @@ pub fn plan(request: &str) -> Result<String, String> {
     let settings: BTreeMap<_, _> = parts.filter_map(|s| s.split_once('=')).collect();
     let files = match source.strip_prefix("zip:") {
         Some(path) => shaderpack::load(path)?,
-        None => builtin(source).ok_or("Unknown effect")?,
+        None => builtin(source, settings.get("@rays") == Some(&"true")).ok_or("Unknown effect")?,
     };
     let plan = pipeline::plan(&files, dimension, &settings)?;
     let gain = match settings.get(GAIN).and_then(|v| v.parse::<f32>().ok()) {
@@ -261,6 +287,12 @@ mod tests {
             assert_eq!(text.contains(r#""shadow":null"#), name != "Sunlight");
             assert!(text.contains(r#""notes":[]"#), "{text}");
         }
+        let traced = plan("Sunlight\x1fminecraft:overworld\x1f@rays=true").unwrap();
+        assert!(
+            traced.contains("imageAtomicOr") && traced.contains("sunGrid"),
+            "{traced}"
+        );
+        assert!(!plan("Sunlight").unwrap().contains("sunVoxels"));
         assert!(plan("Missing").is_err());
         assert!(uniforms(-1, &[]).is_err());
         assert_eq!(quote("a\"\\\n\u{1}"), "\"a\\\"\\\\\\n\\u0001\"");
