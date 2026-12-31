@@ -773,6 +773,17 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×48
 
 Not checked: view bobbing, crowds, heavy rain and particles, long play, 4K, AMD, Intel and Linux. Swaying plants and water waves have no motion of their own, so they can look softer.
 
+## Code review
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan. The first review of the whole project found faults that a pack could trigger. Each has a test that failed before the fix.
+
+- A sum of 2000 terms in one shader expression ended the game process, because the shader compiler ran out of stack. A custom uniform of 200,000 terms did the same in the planner.
+- A profile that included itself many times kept the planner busy for more than 40 seconds.
+- A pack with a broken image left everything created before it on the GPU. Eight attempts with 4096×4096 shadow maps kept 1.5 GiB. Now they keep nothing.
+- A repeated texture property created every image and used the first. The last one counts now.
+
+BSL, both Complementary packs, Photon and Rethinking Voxels still load, and their scenes match the earlier run.
+
 ## XeGTAO
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=gtao -PrunSuffix=val` with the [Khronos synchronization checks](#vulkan-ray-query). The loader confirmed the device layer. Compare `.tmp/shots/gtao-val-ao-false.png`, `gtao-val-ao-true.png` and `gtao-val-control.png` in that order.

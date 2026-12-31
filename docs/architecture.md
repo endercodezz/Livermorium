@@ -52,7 +52,7 @@ The GPU breakdown is part of the same option. Each program and each clear, depth
 
 The Rust reader accepts a single shaders root, including one nested in an archive folder. It rejects traversal, duplicate source names, multiple roots, cycles and excessive work. Limits include 64 MiB per archive, 4096 entries, 2 MiB per source, 16 MiB total source, 4 MiB expanded text, 32 levels and 4096 expansions. Only text input is analyzed. The properties reader counts distinct simple key=value assignments. The include resolver supports quoted relative and root paths. Root fragment programs and optional matching vertex files feed a candidate graph. Numeric suffixes determine pass order. Selected translucent variants follow deferred. Uniform counts are lexical and can include repeats. Ordering is an inspection aid.
 
-The limits above also apply to packs that are rendered. The inspection report never decides what runs.
+The limits above also apply to packs that are rendered. The shader compiler and the custom uniforms follow nested expressions on the stack, so the planner refuses an expression with more than 4096 nested tokens and a custom uniform with more than 2048 tokens. The compiler runs on a thread with a 64 MiB stack. A profile can include others up to 1024 words in total, and a pack can bring 32 textures. The inspection report never decides what runs.
 
 ## Pack planning
 
