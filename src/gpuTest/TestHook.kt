@@ -1,6 +1,7 @@
 package dev.livermorium.mixin
 
 import com.mojang.blaze3d.platform.Window
+import dev.livermorium.Chain
 import dev.livermorium.FrameSamples
 import dev.livermorium.FrameSamples.Phase
 import dev.livermorium.GpuSmoke
@@ -13,6 +14,7 @@ import net.minecraft.client.MouseHandler
 import org.spongepowered.asm.mixin.Mixin
 import org.spongepowered.asm.mixin.injection.At
 import org.spongepowered.asm.mixin.injection.Inject
+import org.spongepowered.asm.mixin.injection.ModifyArg
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo
 
 @Mixin(Minecraft::class)
@@ -84,8 +86,17 @@ abstract class ParticleProbe {
 
 @Mixin(PreparedRenderType::class)
 abstract class DrawProbe {
-    @Inject(method = ["draw"], at = [At("HEAD")])
-    private fun drawCount(ci: CallbackInfo) { WorldSmoke.draws++ }
+    @ModifyArg(method = ["draw"], at = [At("INVOKE", target =
+        "Lcom/mojang/renderpearl/api/commands/RenderPass;drawIndexed(IIIII)V")], index = 0)
+    private fun countIndices(count: Int) = count.also { WorldSmoke.prepared.add(it) }
+}
+
+// Sunlight only replays feature batches for shadows in this scene.
+@Mixin(Chain::class)
+abstract class FeatureProbe {
+    @ModifyArg(method = ["features"], at = [At("INVOKE", target =
+        "Lcom/mojang/renderpearl/api/commands/RenderPass;drawIndexed(IIIII)V")], index = 0)
+    private fun countIndices(count: Int) = count.also { WorldSmoke.replayed.add(it) }
 }
 
 @Mixin(net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher::class)
