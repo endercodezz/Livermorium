@@ -415,6 +415,7 @@ object WorldEffects {
                 val sharpness = Fsr.strength(ratio > 1.0)
                 val smaa = ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
                 val gtao = supportsGtao && Preferences.read("@gtao", "false") == "true"
+                val motion = Motion.enabled
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
@@ -429,7 +430,8 @@ object WorldEffects {
                         plan.itemIds
                         plan.entityIds
                         plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,
-                            if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null)
+                            if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null,
+                            if (motion) Motion else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e
@@ -491,6 +493,19 @@ object WorldEffects {
     fun takes(chunks: ChunkSectionsToRender, layers: Array<ChunkSectionLayer>, waterMask: GpuTextureView?) =
         running && chain!!.takes(chunks, layers, waterMask)
 
+    /** True when the game must draw its objects after [terrainDrawn] instead of right behind the terrain. */
+    val splitsTerrain get() = running && chain!!.splitsTerrain
+
+    /** The main pass closed with the sky and the game's opaque terrain in it. */
+    fun terrainDrawn(main: RenderTarget) {
+        if (!running) return
+        try { chain!!.terrainDrawn(main) } catch (e: Exception) { fail(e) }
+    }
+
+    /** The motion image of the last frame, borrowed until the next one. */
+    internal val motionTexture get() = chain?.takeIf { running }?.motionTexture
+    val motionValid get() = running && chain!!.motionValid
+
     fun opaque(main: RenderTarget) {
         if (!running) return
         try { chain!!.opaque(main, strength) } catch (e: Exception) { fail(e) }
@@ -499,7 +514,10 @@ object WorldEffects {
     fun finish(main: RenderTarget) {
         if (!ready || paused) return
         try {
-            if (!vanillaFrame) chain!!.finish(main)
+            if (!vanillaFrame) {
+                chain!!.finish(main)
+                if (Motion.view) chain!!.showMotion(main)
+            }
             if (split) chain!!.compare(main, vanillaFrame)
         } catch (e: Exception) { fail(e) }
     }

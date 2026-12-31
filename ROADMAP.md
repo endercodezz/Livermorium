@@ -167,8 +167,9 @@ Bring the RTX features that work with Vulkan to Minecraft. Every feature is opti
 
 Prepare the data that every feature below needs:
 
-- [ ] M: Render motion vectors for terrain, then for mobs and the hand.
-- [ ] M: Add camera jitter and check depth and motion with a debug view.
+- [x] M: Render motion vectors for terrain and the sky, with a debug view. See [how they are drawn](docs/architecture.md#motion-image) and [the checks](docs/validation.md#terrain-motion).
+- [ ] M: Render motion vectors for mobs, block entities, water and the hand.
+- [ ] M: Add camera jitter and check depth and motion with it.
 - [ ] M: Keep the HUD and the world in separate images.
 
 Upscaling and antialiasing:

@@ -28,6 +28,7 @@ import kotlin.math.abs
  * "fade" measures coverage on a newly loaded wall,
  * "sky" checks coverage and direction of pack skies,
  * "items" checks both hands and edits the selected ZIP in place,
+ * "motion" moves the last frame along the motion image and compares it with the next one,
  * "kernels" checks 3D and integer images, raw volumes and buffer sizes,
  * "lights" runs Photon with and without colored lights across dimensions, resize and reload,
  * "compute" checks shared memory, storage buffers, atomics and setup across resize and reload,
@@ -249,6 +250,7 @@ object WorldSmoke {
             "rtxlook" -> rtxLook()
             "fsr" -> fsr()
             "smaa" -> smaa()
+            "motion" -> motion()
             "gtao" -> gtao()
             "hdr" -> hdr()
             "voxels" -> lights(voxels = true)
@@ -1358,6 +1360,243 @@ object WorldSmoke {
         Preferences.save("@gtao", "true")
         select("Sunlight")
         check(WorldEffects.passTimes().count { it.first.startsWith("lv/gtao") } == 2)
+    }
+
+    /** One frame of the world and its motion image. Rows run from the bottom up, as the game stores them. */
+    private class MotionFrame(val width: Int, val height: Int, val valid: Boolean, val colors: IntArray, val motion: FloatArray) {
+        fun x(i: Int) = motion[i * 3]
+        fun y(i: Int) = motion[i * 3 + 1]
+        fun known(i: Int) = motion[i * 3 + 2] == 1f
+        val longest get() = colors.indices.maxOf { maxOf(abs(x(it)), abs(y(it))) }
+        val share get() = colors.indices.count(::known).toDouble() / colors.size
+        fun green(i: Int) = colors[i] shr 8 and 255
+    }
+
+    /** Copies the last rendered frame. The world target must have the size of the window. */
+    private fun readMotion(done: (MotionFrame) -> Unit) {
+        val device = com.mojang.blaze3d.systems.RenderSystem.getDevice()
+        val color = mc.gameRenderer.mainRenderTarget().colorTexture!!
+        val image = checkNotNull(WorldEffects.motionTexture) { "No motion image: ${WorldEffects.status}" }
+        val valid = WorldEffects.motionValid
+        val w = image.getWidth(0)
+        val h = image.getHeight(0)
+        check(w == WorldEffects.renderedWidth) { "Motion is $w wide, the world ${WorldEffects.renderedWidth}" }
+        val native = color.getWidth(0) == w
+        fun buffer(size: Long) = device.createBuffer({ "motion test" },
+            com.mojang.renderpearl.api.buffers.GpuBuffer.USAGE_MAP_READ or com.mojang.renderpearl.api.buffers.GpuBuffer.USAGE_COPY_DST, size)
+        val vectors = buffer(w * h * 8L)
+        val pixels = buffer(color.getWidth(0) * color.getHeight(0) * 4L)
+        device.createCommandEncoder().copyTextureToBuffer(image, vectors, 0L, 0)
+        device.createCommandEncoder().copyTextureToBuffer(color, pixels, 0L, 0)
+        com.mojang.blaze3d.systems.RenderSystem.queueFencedTask {
+            val colors = IntArray(w * h)
+            val motion = FloatArray(w * h * 3)
+            pixels.use { it.map(true, false).use { view -> if (native) for (i in colors.indices) colors[i] = view.data().getInt(i * 4) } }
+            vectors.use { it.map(true, false).use { view ->
+                for (i in colors.indices) for (k in 0..2) motion[i * 3 + k] = java.lang.Float.float16ToFloat(view.data().getShort(i * 8 + k * 2))
+            } }
+            check(motion.all { it.isFinite() })
+            done(MotionFrame(w, h, valid, colors, motion))
+        }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.motionFrames(count: Int, change: () -> Unit = {}): List<MotionFrame> {
+        val frames = arrayOfNulls<MotionFrame>(count)
+        for (i in 0 until count) {
+            readMotion { frames[i] = it }
+            if (i == 1) change()
+            yield { true }
+        }
+        yield { frames.all { it != null } }
+        return frames.map { it!! }
+    }
+
+    /** The client owns its player, so a change made here shows up whole in one frame. */
+    private fun look(x: Double, y: Double, z: Double, yaw: Float, pitch: Float) {
+        val player = mc.player!!
+        player.snapTo(x, y, z, yaw, pitch)
+        player.setYHeadRot(yaw)
+    }
+
+    /** The frame just drawn is the first with new images or after a break. It has no history, the next one does. */
+    private suspend fun SequenceScope<() -> Boolean>.freshMotion(event: String) {
+        val frames = motionFrames(3)
+        println("WORLD motion after $event valid=${frames.map { it.valid }}")
+        check(frames.map { it.valid } == listOf(false, true, true) && frames.all { it.longest == 0f }) { "$event kept old history" }
+        check(frames[0].share == 0.0 && frames[2].share > 0.8)
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.motion() {
+        packScene()
+        command("gamemode spectator @s")
+        command("summon pig 1.5 200 5.5 {NoAI:1b,Silent:1b,Rotation:[90f,0f]}")
+        command("tick unfreeze")
+        yield(after(1000))
+        command("tick freeze")
+        mc.gui.hud.toggle()
+        mc.options.bobView().set(false)
+        look(0.5, 200.0, 0.5, 0f, 12f)
+        select("Identity")
+        check(WorldEffects.motionTexture == null)
+        yield(after(500))
+        shoot("without")
+        Motion.enabled = true
+
+        /** Every frame is still except the one that shows [change], and that one maps back onto its predecessor. */
+        suspend fun SequenceScope<() -> Boolean>.follow(name: String, change: () -> Unit): MotionFrame {
+            val frames = motionFrames(7, change)
+            val moving = frames.indices.filter { frames[it].longest > 0f }
+            check(moving.size == 1 && moving[0] > 0) { "$name moved in frames $moving" }
+            val now = frames[moving[0]]
+            val last = frames[moving[0] - 1]
+            check(frames.all { it.valid })
+            fun error(sx: Int, sy: Int): Double {
+                var sum = 0.0
+                var count = 0
+                for (y in 0 until now.height) for (x in 0 until now.width) {
+                    val i = y * now.width + x
+                    val px = x + now.x(i)
+                    val py = y + now.y(i)
+                    // Compare all variants over the same pixels.
+                    if (!now.known(i) || px < 1 || py < 1 || px >= now.width - 2 || py >= now.height - 2) continue
+                    val qx = (x + sx * now.x(i)).coerceIn(0f, now.width - 2f)
+                    val qy = (y + sy * now.y(i)).coerceIn(0f, now.height - 2f)
+                    val fx = qx - qx.toInt()
+                    val fy = qy - qy.toInt()
+                    val j = qy.toInt() * now.width + qx.toInt()
+                    val old = (last.green(j) * (1 - fx) + last.green(j + 1) * fx) * (1 - fy) +
+                        (last.green(j + now.width) * (1 - fx) + last.green(j + now.width + 1) * fx) * fy
+                    sum += abs(old - now.green(i))
+                    count++
+                }
+                check(count > now.colors.size / 4) { "$name compared only $count pixels" }
+                return sum / count
+            }
+            val right = error(1, 1)
+            val wrong = listOf(error(0, 0), error(-1, 1), error(1, -1), error(-1, -1))
+            println("WORLD motion $name longest=${now.longest} known=${now.share} error=$right still,x,y,both=$wrong")
+            // A pure pan or tilt leaves one axis almost still, so only its own flips must be worse.
+            check(right * 1.5 < wrong[0] && right * 1.5 < wrong[3]) { "$name does not map onto the last frame" }
+            if ("tilt" in name || "move" in name) check(right * 1.5 < wrong[2]) { "$name is upside down" }
+            if ("pan" in name || "move" in name) check(right * 1.5 < wrong[1]) { "$name is mirrored" }
+            return now
+        }
+
+        suspend fun SequenceScope<() -> Boolean>.suite(name: String, source: String) {
+            look(0.5, 200.0, 0.5, 0f, 12f)
+            select(source)
+            yield(after(500))
+            shoot("$name-world")
+            val still = motionFrames(3).onEach { check(it.valid && it.longest == 0f) { "$name moves while still" } }.last()
+            // A pig is no terrain. The ground beside it is.
+            fun known(x: Double, y: Double, z: Double): Boolean {
+                val i = index(x, y, z)
+                return still.known((still.height - 1 - i / shotWidth) * shotWidth + i % shotWidth)
+            }
+            check(!known(1.5, 200.5, 5.5)) { "$name: the pig counts as terrain" }
+            check(known(-0.5, 200.0, 5.5) && known(0.5, 200.0, 4.0)) { "$name: the ground has no motion" }
+            println("WORLD motion $name known=${still.share}")
+            check(still.share in 0.8..0.999)
+            follow("$name pan") { look(0.5, 200.0, 0.5, 1.5f, 12f) }
+            follow("$name tilt") { look(0.5, 200.0, 0.5, 1.5f, 13.5f) }
+            follow("$name move") { look(0.7, 200.25, 0.8, 0.5f, 12.5f) }
+            // Far enough to be a cut.
+            val cut = motionFrames(7) { look(0.5, 240.0, 0.5, 0f, 40f) }
+            check(cut.count { !it.valid } == 1 && cut.all { it.longest == 0f }) { "$name: a camera cut kept its history" }
+            check(cut.first { !it.valid }.share == 0.0)
+            look(0.5, 200.0, 0.5, 0f, 12f)
+            yield(after(500))
+        }
+
+        suite("identity", "Identity")
+        // Objects moved to a pass of their own, which must not change the image.
+        val change = groundDifference("without", "identity-world")
+        println("WORLD motion image change=$change")
+        check(change < 0.01) { "The motion image changed the world by $change" }
+        // The game's own improved transparency fails validation.
+        if (!label.endsWith("-val")) {
+            val fancy = mc.options.improvedTransparency()
+            val oit = mc.gameRenderer.useImprovedTransparency()
+            fancy.set(!fancy.get())
+            yield(after(1500))
+            check(mc.gameRenderer.useImprovedTransparency() != oit)
+            suite("transparency", "Identity")
+            fancy.set(!fancy.get())
+            yield(after(1500))
+        }
+        // A program for terrain only: the pack draws it after the objects the game keeps.
+        val pack = Files.createTempFile(Path.of("."), "motion-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun shader(file: String, code: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$file"))
+                    zip.write(("#version 120\n" + code).toByteArray())
+                }
+                shader("gbuffers_terrain.vsh", "varying vec2 uv; varying vec4 tint; void main() { gl_Position = ftransform(); " +
+                    "uv = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy; tint = gl_Color; }")
+                shader("gbuffers_terrain.fsh", "uniform sampler2D texture; varying vec2 uv; varying vec4 tint; " +
+                    "void main() { gl_FragColor = texture2D(texture, uv) * tint; }")
+                shader("final.fsh", "uniform sampler2D colortex0; varying vec2 texcoord; " +
+                    "void main() { gl_FragColor = texture2D(colortex0, texcoord); }")
+            }
+            suite("pack", "zip:" + pack.toAbsolutePath().normalize())
+        } finally {
+            WorldEffects.choose("Off")
+            Files.deleteIfExists(pack)
+        }
+
+        if (!Client.timing) Client.toggle()
+        select("Sunlight")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        val resized = ArrayList<MotionFrame>()
+        yield { mc.window.width == 1100 && WorldEffects.renderedWidth == 1100 }
+        freshMotion("resize")
+        yield(after(800))
+        resized += motionFrames(2)
+        check(resized.all { it.valid && it.width == 1100 && it.height == 620 && it.longest == 0f })
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(800))
+        WorldEffects.reload()
+        yield { true }
+        check(WorldEffects.motionTexture == null)
+        yield { WorldEffects.motionTexture != null }
+        freshMotion("reload")
+        // Resuming must not reach back to the frame before the pause.
+        WorldEffects.pause()
+        look(0.5, 200.0, 0.5, 20f, 12f)
+        yield(after(300))
+        check(WorldEffects.motionTexture == null)
+        WorldEffects.pause()
+        yield { true }
+        freshMotion("pause")
+        follow("sunlight pan") { look(0.5, 200.0, 0.5, 21.5f, 12f) }
+        println("WORLD motion passes ${WorldEffects.passTimes().filter { it.first == "lv/motion" }}")
+        check(WorldEffects.passTimes().any { it.first == "lv/motion" })
+        Preferences.save("@fsr", "quality")
+        select("Sunlight")
+        motionFrames(2).forEach { check(it.valid && it.width < 1100 && it.longest == 0f && it.share > 0.8) }
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+        Motion.view = true
+        look(0.5, 200.0, 0.5, 0f, 12f)
+        yield(after(500))
+        shoot("view-still")
+        var yaw = 0f
+        repeat(4) { yaw += 0.4f; look(0.5, 200.0, 0.5, yaw, 12f); yield { true } }
+        shoot("view-pan")
+        Motion.view = false
+        Motion.enabled = false
+        select("Sunlight")
+        check(WorldEffects.motionTexture == null && WorldEffects.passTimes().none { it.first == "lv/motion" })
+        // Leave with the image alive, so shutdown releases it.
+        Motion.enabled = true
+        select("Sunlight")
+        ready = { false }
+        println("WORLD motion passed")
+        mc.stop()
+        yield { false }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.smaa() {

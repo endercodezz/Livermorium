@@ -128,7 +128,7 @@ Known gaps are line programs, geometry stages outside shadows, custom buffer siz
 - Cache pipelines by device and driver identity, shader digest, specialization, vertex layout, attachment formats and render state. Invalidate affected entries on reload. Avoid pipeline creation on the drawing thread.
 - Prepare immutable chunk snapshots asynchronously. Drop stale jobs by world and section revision. Cull bounds against the frustum, then use conservative depth-based occlusion with visibility recovery. Batch compatible materials and preserve transparency ordering.
 - Keep world color separate from the HUD. Record shadow, opaque geometry, deferred, translucent geometry, composite and final work around the actual game boundaries. Track ping-pong attachments and preserve depth conventions.
-- The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. No game image is bound yet. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
+- The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. The [motion image](#motion-image) exists, but nothing binds it yet. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
 - Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. No SDK or vendor DLL ships in this alpha.
 
 ## Compute programs
@@ -164,6 +164,15 @@ Two stages can exchange 16 vectors on every Vulkan device. Structures and, when 
 ## Performance shadows
 
 With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.
+
+## Motion image
+
+`Motion.kt` draws one RGBA16F image at render resolution at the end of the opaque half of the world. Red and green hold the way from the current pixel to the previous one, in render pixels and without jitter. The game stores rows from the bottom up, so positive green points up on screen. Blue is one where the motion is known. The image is off by default and costs nothing then.
+
+- Terrain does not move, so its motion follows from depth and two cameras. `Reprojection` subtracts world positions and combines the matrices in doubles, then hands the shader one matrix. View bobbing and nausea are part of it. A still camera gives exactly zero. The sky only follows rotation.
+- The game draws terrain and objects in one pass. While the image is on, the objects move to a second pass and the depth between the two is kept. A pixel is terrain when that depth is still in front at the end. A pack that draws terrain itself gets a copy before and after its own terrain program instead.
+- Mobs, block entities and everything else get the camera's motion with blue at zero, because they may have moved on their own. The game draws water, glass, particles and its hand later, so those pixels describe what is behind them. Water and glass drawn by a pack count as unknown.
+- After a resize, reload, dimension change, pause or a jump over 32 blocks, the first image is all zero and `motionValid` is false.
 
 ## XeGTAO
 
