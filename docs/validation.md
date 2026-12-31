@@ -346,6 +346,25 @@ The `walls` test uses the same crowd with 17 chests. It compares frozen frames w
 | Opening | 1.133 / 0.892 | 1.598 / 1.511 | 0 |
 | Identical poses | 1.063 / 1.026 | 1.734 / 1.447 | 0 |
 
+### Distant walk cycles
+
+Use `runClient -PgpuTest -PworldTest=poses -PrunSuffix=stride3` and repeat with `-PrunSuffix=stride4`. Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, no other mods, 1920×1080, distance 8, VSync off. The test removes the chests after the original frozen comparison and adds a pig to the 192 cows. It drives distinct walk cycles in place once per client tick, with speeds from 0.2 to 0.392. The camera moves from (0.5, 206, −10.5) to (0.5, 210, −42.5). Each five-second pair runs in one JVM with pose reuse off first.
+
+The extra hooks load only when the pose switch is available and enabled at startup. Each eligible animal stores two diagonal leg rotations and their animation inputs. The game resets the model and updates its head on every stride lookup. Reuse requires the same quarter of the animal's current tick and an estimated change of at most 0.035 radians. For a walk phase change Δp and speed change Δs, the estimate is `1.4 × (|Δs| + 0.6662 × previousSpeed × |Δp|)`. This follows from the maximum slope of cosine. A larger change refreshes the sample immediately. Only the standard cow and pig models at least 48 blocks away qualify. Babies, enlarged animals, stationary legs and fields of view below 60° bypass the stride cache.
+
+| Run | Distance | Median off / on (ms) | p99 off / on (ms) | Fresh / reused rotations with switch on |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Near | 1.146 / 1.032 | 3.362 / 2.742 | 0 / 0 |
+| 1 | Far | 1.015 / 1.000 | 2.223 / 2.133 | 77,586 / 807,636 |
+| 2 | Near | 1.027 / 0.968 | 2.587 / 2.288 | 0 / 0 |
+| 2 | Far | 0.966 / 0.942 | 2.120 / 1.959 | 77,586 / 868,164 |
+
+The distant runs reused 91.2% and 91.8% of the sampled leg poses. Frame times also fell in the near control where there was no stride reuse. The fixed order and JVM warm-up prevent attributing the small timing changes to this optimization.
+
+The test then freezes ticks, resizes to 1100×620 and reloads resources. It sets three known stride inputs and compares the same frame with reuse off and on. A small change of 0.01 should hold the initial pose, while a jump of 0.4 must produce the game's updated pose. The comparison counts pixels with a channel difference above one. The test checks leg poses in isolation. Motion through the world and custom models remain unmeasured.
+
+Both runs matched the initial and jumped frames exactly. The small change held the initial pose and differed from continuous animation at 36 of 682,000 pixels, with a maximum channel difference of 194. Both clients shut down normally.
+
 ### Shadows through a wall opening
 
 Run `runClient -PgpuTest -PworldTest=walls -PrunSuffix=shadow` in the README environment without other mods. Repeat with `-PrunSuffix=repeat`. Both runs used Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, view distance 8, VSync off and frozen ticks. Each five-second pair at 1920×1080 uses the same JVM with wall culling off first. The Sunlight scene retains the opening, 192 cows and 17 chests from the previous comparison.
