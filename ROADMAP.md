@@ -121,7 +121,7 @@ Built-in options that need neither RTX nor a shader pack. Take code only from th
 - [x] M: Add depth-based [XeGTAO](https://github.com/GameTechDev/XeGTAO) before translucent objects in Identity and Sunlight. Keep it off for ZIP packs and RTX. See [contact shading and GPU timings](docs/validation.md#xegtao).
 - [x] M: Add [SMAA](https://github.com/iryoku/smaa) at native resolution before sharpening and the HUD. See [image and GPU checks](docs/validation.md#smaa-1x).
 - [x] S: Add [standalone RCAS](docs/validation.md#standalone-rcas) at native resolution, off by default. Keep separate strength settings for native resolution and FSR 1 and sharpen only once.
-- [ ] S: Find out if HDR output is possible. Check which surface formats the game's Vulkan and Direct3D 12 outputs accept, and how the HUD and screenshots behave. Plan the feature only if this works.
+- [x] S: Check [HDR output feasibility](docs/validation.md#hdr-output). Both game presentation paths use 8-bit SDR. Revisit HDR if the game supports an HDR surface and preserves the scene's dynamic range through presentation.
 
 Record screenshots and GPU timings with each effect on and off in [validation](docs/validation.md). For HDR, record which output paths were tested and whether they can support HDR. Shipping HDR is outside this milestone.
 

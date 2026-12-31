@@ -461,6 +461,30 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
+## HDR output
+
+Both game presentation paths are limited to SDR in the versions checked. Livermorium keeps the game's surface and leaves HDR unavailable. Higher precision inside a shader pack cannot recover highlights after conversion to the 8-bit main target.
+
+On Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, Identity, 854×480 and eight chunks, run the following in the [build environment](../README.md#build).
+
+```powershell
+.\gradlew.bat --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=hdr -PrunSuffix=vulkan
+.\gradlew.bat --project-cache-dir .tmp/project runClient -PgpuTest -PworldTest=hdr -PrunSuffix=dxgi
+```
+
+| Output | Live `windowSurface().isDXGI` | Main color | PNG with and without HUD | Changed RGB pixels in central 17×17 |
+| --- | --- | --- | --- | ---: |
+| Vulkan | false | RGBA8_UNORM | 8-bit RGBA | 62 |
+| Direct3D 12 via DXGI | true | RGBA8_UNORM | 8-bit RGBA | 62 |
+
+The two runs use separate test directories. Compare `.tmp/shots/hdr-vulkan-hud.png` with `hdr-vulkan-world.png` and the corresponding `hdr-dxgi-*.png` files. The crosshair is already in the captured image. The probe reads the PNG header and calls the game's screenshot API on the main target. It does not measure monitor luminance, OS tone mapping or the physical signal.
+
+Surface constraints come from inspecting the local 26.4 and 26.4.1 client classes with `javap -c -p`. Only 26.4.1 was run for this check.
+
+- `VulkanGpuSurface.pickSwapchainSurfaceFormat` accepts [Vulkan formats](https://docs.vulkan.org/refpages/latest/refpages/source/VkFormat.html) 37 and 44 (RGBA8 and BGRA8 UNORM) in [color space](https://docs.vulkan.org/refpages/latest/refpages/source/VkColorSpaceKHR.html) 0 (sRGB nonlinear). Swapchain creation also specifies 0.
+- `D3D12GpuSurface.configure` uses [DXGI format](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format) 28 (RGBA8 UNORM) for the swapchain and shared resources, with Vulkan format 37 for the imported images. Neither [Windows HDR output option](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range) is selected.
+- `Minecraft.renderFrame` blits the main color view to the surface. `Screenshot.takeScreenshot` reads the target into a buffer and writes pixels through `NativeImage`. Revisit HDR only when scene precision, surface color space, HUD brightness and screenshot conversion can be handled together.
+
 ## XeGTAO
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=gtao -PrunSuffix=val` with the [Khronos synchronization checks](#vulkan-ray-query). The loader confirmed the device layer. Compare `.tmp/shots/gtao-val-ao-false.png`, `gtao-val-ao-true.png` and `gtao-val-control.png` in that order.

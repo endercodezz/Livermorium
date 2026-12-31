@@ -129,6 +129,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
 - `-PworldTest=kernels` writes 3D, integer and persistent images from several shader stages, samples raw volumes and checks the resulting screen pixels.
 - `-PworldTest=gtao` compares contact shading, open ground and sky with XeGTAO off and on, then checks resize, reload and effect changes.
+- `-PworldTest=hdr -PrunSuffix=vulkan` records the active output, main color format and screenshots with and without the HUD. Repeat with `-PrunSuffix=dxgi` on Windows. The test fails if the game falls back to another output. See [HDR output](docs/validation.md#hdr-output).
 - `-PworldTest=smaa` compares a world and a diagonal with SMAA off and on, then checks RCAS, resize, reload and the FSR 1 bypass.
 - `-PworldTest=fsr` checks each FSR 1 mode, standalone sharpening, upscaling without sharpening, resize and reload.
 - `-PworldTest=rays` compares Sunlight with and without Voxel RT beside slabs and full blocks, then combines it with FSR 1, resize and reload.
