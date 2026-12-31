@@ -69,6 +69,7 @@ object Client {
     private val log = LoggerFactory.getLogger("Livermorium")
     private val loader = FabricLoader.getInstance()
     private val config = loader.configDir.resolve("livermorium.properties")
+    val version: String = loader.getModContainer("livermorium").orElse(null)?.metadata?.version?.friendlyString ?: "?"
     private var active = false
     private var ready = false
     private var toggleHeld = false
@@ -95,7 +96,7 @@ object Client {
         if (ready) Preferences.restore()
         active = true
         if (!ready) result = ui("native")
-        log.info("Livermorium 0.2.0 | native={}", ready)
+        log.info("Livermorium {} | native={}", version, ready)
     }
 
     fun isReady() = ready
