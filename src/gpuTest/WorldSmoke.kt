@@ -253,6 +253,7 @@ object WorldSmoke {
             "packspeed" -> packSpeed()
             "fsr" -> fsr()
             "smaa" -> smaa()
+            "taa" -> taa()
             "motion" -> motion()
             "gtao" -> gtao()
             "hdr" -> hdr()
@@ -1866,6 +1867,161 @@ object WorldSmoke {
         Preferences.save("@smaa", "true")
         select("Identity")
         check(WorldEffects.passTimes().count { it.first.startsWith("lv/smaa") } == 3)
+    }
+
+    /** Average difference of the green channel and the share of pixels that differ by more than 24. */
+    private fun difference(a: MotionFrame, b: MotionFrame): Pair<Double, Double> {
+        val d = a.colors.indices.map { abs(a.green(it) - b.green(it)) }
+        return d.average() to d.count { it > 24 }.toDouble() / d.size
+    }
+
+    /** Pixels between a black and a white one above and below that are neither. */
+    private fun steps(frame: MotionFrame): Int {
+        val w = frame.width
+        return (w until frame.colors.size - w).count { i ->
+            val a = frame.green(i - w)
+            val b = frame.green(i + w)
+            minOf(a, b) < 45 && maxOf(a, b) > 120 && frame.green(i) in 50..115
+        }
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.taa() {
+        packScene()
+        command("tick unfreeze")
+        command("gamemode spectator @s")
+        command("fill -12 200 16 12 214 16 white_concrete")
+        command("fill -4 203 14 4 208 14 black_concrete")
+        command("fill -6 200 9 -6 206 9 iron_bars")
+        command("summon pig 2.5 200 6.5 {NoAI:1b,Silent:1b,Rotation:[90f,0f]}")
+        yield(after(1500))
+        command("tick freeze")
+        mc.gui.hud.toggle()
+        mc.options.bobView().set(false)
+        if (!Client.timing) Client.toggle()
+        suspend fun SequenceScope<() -> Boolean>.settle(effect: String, taa: Boolean) {
+            WorldEffects.choose(effect)
+            Preferences.save("@taa", taa.toString())
+            select(effect)
+            check(WorldEffects.passTimes().any { it.first == "lv/taa" } == taa) { WorldEffects.passTimes() }
+        }
+        suspend fun SequenceScope<() -> Boolean>.read(frames: Int = 0): MotionFrame {
+            repeat(frames) { yield { true } }
+            var result: MotionFrame? = null
+            readMotion { result = it }
+            yield { result != null }
+            return result!!
+        }
+        val yaw = 14f
+        look(0.5, 201.0, 0.5, yaw, -8f)
+        // The motion image is also the way to read a frame back, so keep it on for the run without antialiasing.
+        Motion.enabled = true
+        settle("Identity", false)
+        val raw = read(5)
+        shoot("off")
+        settle("Identity", true)
+        val still = read(60)
+        val next = read(1)
+        shoot("on")
+        println("WORLD TAA steps off=${steps(raw)} on=${steps(still)} flicker=${difference(still, next)} change=${difference(raw, still)} ${WorldEffects.passTimes()}")
+        check(steps(still) > 60 && steps(raw) * 4 < steps(still)) { "Edges stay hard" }
+        check(difference(still, next).let { it.first < 0.25 && it.second < 0.0005 }) { "A still image flickers" }
+
+        // While the camera turns, every frame has to look like the same view at rest.
+        for (i in 24 downTo 0) {
+            look(0.5, 201.0, 0.5, yaw + i * 0.7f, -8f)
+            yield { true }
+        }
+        val turning = read()
+        for (i in 24 downTo 0) {
+            look(0.5 + i * 0.05, 201.0, 0.5, yaw, -8f)
+            yield { true }
+        }
+        val walking = read()
+        println("WORLD TAA turning=${difference(turning, still)} walking=${difference(walking, still)}")
+        check(difference(turning, still).let { it.first < difference(raw, still).first * 1.6 && it.second < 0.03 }) { "Turning smears the image" }
+        check(difference(walking, still).let { it.first < difference(raw, still).first * 1.6 && it.second < 0.03 }) { "Walking smears the image" }
+
+        // A mob that leaves must not stay in the history.
+        val pig = mc.level!!.entitiesForRendering().filter { it is net.minecraft.world.entity.animal.pig.Pig }.minBy { it.distanceToSqr(2.5, 200.0, 6.5) }
+        pig.snapTo(-1.5, 200.0, 6.5, 90f, 0f)
+        val soon = read(8)
+        val late = read(80)
+        println("WORLD TAA trail=${difference(soon, late)} pig=${difference(still, late)}")
+        check(difference(still, late).second > 0.01 && difference(soon, late).second < 0.002) { "The mob leaves a trail" }
+
+        // No history after a jump: the first frame is the plain image.
+        look(0.5, 201.0, 60.5, yaw + 180, -8f)
+        yield { true }
+        val jumped = read()
+        look(0.5, 201.0, 0.5, yaw, -8f)
+        yield { true }
+        val back = read()
+        val settled = read(60)
+        println("WORLD TAA jump=${difference(back, settled)} away=${difference(jumped, settled)}")
+        check(difference(back, settled).second < 0.03) { "The jump kept old history" }
+
+        for (effect in listOf("Sunlight", Preferences.PACK)) {
+            settle(effect, false)
+            yield(after(2500))
+            shoot("$effect-off")
+            settle(effect, true)
+            yield(after(2500))
+            shoot("$effect-on")
+            println("WORLD TAA $effect ${WorldEffects.passTimes().filter { it.first.startsWith("lv/") }}")
+        }
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(1500))
+        check(WorldEffects.renderedWidth == 1100 && WorldEffects.passTimes().any { it.first == "lv/taa" })
+        shoot("resized")
+        Preferences.save("@fsr", "quality")
+        select(Preferences.PACK)
+        yield(after(1500))
+        check(WorldEffects.renderedWidth < 1100 && WorldEffects.passTimes().any { it.first == "lv/taa" })
+        shoot("fsr")
+        Preferences.save("@fsr", "Off")
+        settle("Identity", true)
+        WorldEffects.split = true
+        yield(after(600))
+        check(WorldEffects.passTimes().none { it.first == "lv/taa" })
+        WorldEffects.split = false
+        WorldEffects.pause()
+        yield(after(300))
+        WorldEffects.pause()
+        yield(after(600))
+        check(WorldEffects.passTimes().any { it.first == "lv/taa" } && WorldEffects.failure == null)
+        val amber = "zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize()
+        if (Files.exists(Path.of(amber.drop(4)))) {
+            WorldEffects.choose(amber)
+            Preferences.save("@taa", "true")
+            select(amber)
+            check(!WorldEffects.supportsTaa && WorldEffects.passTimes().none { it.first == "lv/taa" })
+        }
+        Motion.enabled = false
+        // The hand hangs on the camera, so turning must not smear it.
+        mc.gui.hud.toggle()
+        command("gamemode creative @s")
+        command("item replace entity @s weapon.mainhand with diamond_sword")
+        settle(Preferences.PACK, true)
+        yield(after(1500))
+        shoot("hand-still")
+        for (i in 0 until 24) {
+            look(0.5, 201.0, 0.5, yaw + i * 1.5f, -8f)
+            yield { true }
+        }
+        shoot("hand-turning")
+        mc.gui.setScreen(GraphicsSettings(PackSettings(Settings(null))))
+        yield(after(500))
+        shoot("menu")
+        mc.gui.setScreen(null)
+        ready = { false }
+        println("WORLD taa passed")
+        // Leave while it runs.
+        mc.stop()
+        yield { false }
     }
 
     private suspend fun SequenceScope<() -> Boolean>.fsr() {
