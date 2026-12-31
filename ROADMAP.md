@@ -131,7 +131,7 @@ Make the game itself faster, with or without shaders. The game can be slow befor
 
 These changes ship with the client. Local chunk delivery also runs on its integrated server for the host's in-memory connection. Mob behavior, redstone and world generation stay as they are. Each optimization has a switch and disables itself for known conflicting mods.
 
-See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All four experiments are opt-in.
+See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All five experiments are opt-in.
 
 Measure first:
 
@@ -152,6 +152,7 @@ Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast 
 - [x] S: Update distant animations less often. The opt-in pose switch [reuses leg rotations](docs/validation.md#distant-walk-cycles) for adult cows and pigs at least 48 blocks away, with early updates for rapid changes.
 - [x] M: Draw particles in batches and skip the ones outside the view. Verified the existing quad particle path with and without Sodium.
 - [x] M: Limit [local chunk delivery](docs/validation.md#local-chunk-delivery) before serialization. Verify the batch ceiling and coverage at distances 16 and 32.
+- [x] M: Build the [section grid](docs/validation.md#section-grid-rebuilds) around the camera and update only the columns that leave the view. Verify every section after movement.
 - [ ] M: Smooth out remaining stalls during chunk loading. Separate CPU render work during view changes from submission waits and GC. The [section budget](docs/validation.md#timed-section-budget) and smaller local batches still leave frames over 50 ms. Client packet pacing remains a [benchmark experiment](docs/validation.md#frame-stall-comparison).
 
 Decide after measuring:
