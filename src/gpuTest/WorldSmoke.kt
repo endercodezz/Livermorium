@@ -1659,10 +1659,53 @@ object WorldSmoke {
                 check(compare("$scene-false", "$scene-true").first <= 1)
             }
             select("Sunlight")
-            Walls.mobs = 0
-            Walls.blocks = 0
-            yield(after(500))
-            check(WorldEffects.casters > 0 && Walls.mobs == 0 && Walls.blocks == 0)
+            for (active in listOf(false, true)) {
+                Walls.enabled = active
+                Walls.mobs = 0
+                Walls.blocks = 0
+                yield(after(700))
+                shoot("sun-$active")
+                sample("sun-$active")
+                println("WORLD culled sun $active mobs=${Walls.mobs} blocks=${Walls.blocks}")
+                check(WorldEffects.casters > 0 && (Walls.mobs > 0) == active && (Walls.blocks > 0) == active)
+            }
+            check(compare("sun-false", "sun-true").first <= 1)
+
+            // Aim each hidden object's shadow through the opening onto the white floor.
+            command("tp @e[type=cow] 100 200 100")
+            command("fill -8 200 11 8 200 11 air")
+            command("time set 1500")
+            SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+            yield(after(1500))
+            var loaded = false
+            mc.reloadResourcePacks().thenRun { loaded = true }
+            yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+            yield(after(2000))
+            shoot("floor")
+            val angle = mc.gameRenderer.gameRenderState().levelRenderState.skyRenderState.sunAngle
+            val height = 200 + (6 / abs(kotlin.math.tan(angle))).toInt()
+            for (kind in listOf("chest", "cow")) {
+                if (kind == "chest") command("setblock 6 $height 12 chest")
+                else {
+                    command("setblock 6 $height 12 air")
+                    command("summon cow 6.5 $height 12.5 {NoAI:1b,Silent:1b}")
+                }
+                yield(after(1200))
+                for (active in listOf(false, true)) {
+                    Walls.enabled = active
+                    Walls.blocks = 0
+                    Walls.mobs = 0
+                    yield(after(500))
+                    shoot("$kind-$active")
+                    val skipped = if (kind == "chest") Walls.blocks else Walls.mobs
+                    val floor = shots.getValue("floor")
+                    val shaded = shots.getValue("$kind-$active")
+                    val dark = floor.indices.count { (floor[it] shr 8 and 255) - (shaded[it] shr 8 and 255) > 24 }
+                    println("WORLD hidden $kind $active height=$height skipped=$skipped shadow=$dark")
+                    check((skipped > 0) == active && dark > 100)
+                }
+                check(compare("$kind-false", "$kind-true").first <= 1)
+            }
             return
         }
         if (label.endsWith("-budget")) check(Optimizations.chunkBudget)
