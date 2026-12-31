@@ -54,34 +54,16 @@ void main() {
             Hit hit = seek(origin, way, 512.0, 0.002 + 0.001 * float(id == 6));
             vec3 light = vec3(0.0);
             float t = hit.t >= 0.0 ? hit.t : 512.0;
-            // Entities are not in the ray scene. Look for them along the ray on the screen.
-            bool found = false;
-            float pace = 0.12, along = 0.1;
-            for (int i = 0; i < 28 && along < min(t, 40.0); i++) {
-                vec3 s = screenAt(origin + way * along);
-                if (!inside(s.xy)) break;
-                ivec2 q = ivec2(s.xy * vec2(size));
-                if (materialAt(q) == 11) {
-                    float there = length(at(q)), here = length(origin + way * along);
-                    if (here > there && here < there + pace * 1.6 + 0.15) {
-                        light = texelFetch(colors, q, 0).rgb;
-                        found = true;
-                        t = along;
-                        break;
-                    }
-                }
-                along += pace;
-                pace *= 1.14;
-            }
-            if (!found && hit.t >= 0.0) {
+            if (hit.t >= 0.0) {
                 vec3 spot = origin + way * hit.t, s = screenAt(spot);
                 ivec2 q = ivec2(s.xy * vec2(size));
                 // The finished image already holds bounced light, so prefer it where it shows this point.
                 float there = length(spot);
-                if (inside(s.xy) && dot(hit.normal, spot) < 0.0 && abs(length(at(q)) - there) < 0.01 * there + 0.03 && materialAt(q) != 11)
+                if (inside(s.xy) && dot(hit.normal, spot) < 0.0 && abs(length(at(q)) - there) < 0.01 * there + 0.03 && (materialAt(q) == 11) == hit.object
+                    && texelFetch(fronts, q, 0).r >= 0.56) // Not behind the hand.
                     light = texelFetch(colors, q, 0).rgb;
                 else light = radiance(hit, spot, 1.0);
-            } else if (!found) {
+            } else {
                 float open = clear ? 1.0 : smoothstep(0.0, 0.5, level.y);
                 vec3 up = vec3(way.x, max(way.y, 0.0), way.z);
                 light = skyAt(up, day.xyz);
