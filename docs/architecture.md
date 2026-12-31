@@ -150,3 +150,26 @@ With Performance and vanilla terrain, sections centered more than 48 blocks away
 Sunlight's sources are in `shaderpacks/livermorium/shaders/` and are compiled into the native library. The Voxel RT switch defines `VOXEL_RT` and adds one 96³ `r32ui` image, cleared every frame. The shadow vertex program marks the cell of each solid terrain vertex. A vertex away from the corners of its block sets a second bit, so slabs, stairs and fences are not mistaken for full cubes. The deferred program walks the grid toward the light for up to 32 blocks and darkens a pixel when it meets a full cube. Leaves, partial blocks, entities and everything outside the grid rely on the shadow map, which always stays active. Only compiled sections that the shadow pass draws enter the grid.
 
 The switch needs image writes from vertex shaders and atomic operations on `R32_UINT` images. Without them the button is disabled and Sunlight uses the shadow map alone.
+
+## Ray traced effect
+
+RTX is a pack in `shaderpacks/rtx/shaders/`, compiled into the native library, plus compute programs in `src/main/resources/dev/livermorium/rt/`. They are written for this project and share `lib/sky.glsl`. The compute programs use ray queries on the game's own device. They are fixed client code, and packs cannot supply such programs.
+
+`scene.rs` owns the ray scene. It builds one bottom level structure per compiled terrain section from the section's own vertex buffer, and one top level structure per frame. `decode.comp` turns the vertices into faces with four corners, tint, light and material. Edits rebuild only their section, and old structures are freed once the GPU has finished with them. All of this is recorded into the game's command buffer on the render thread, with one JNI call per stage.
+
+`RayLights.kt` looks for lamps in the loaded sections around the camera, up to 512 of them. Rust sorts them into a grid of 16³ cells of 8 blocks with up to 15 lamps each, so a surface picks only from the lamps near it.
+
+Order within a frame:
+
+1. The terrain and entity programs write color, normals, light levels and a material number per pixel.
+2. `prepare` draws the sky into a small image and `prepare1` the clouds at half size.
+3. `lv/rays` runs `light.comp` (sun visibility, one bounce and one lamp per pixel, blended with the previous frames), four passes of `blur.comp` and `join.comp`.
+4. `deferred` lights the opaque surfaces. The shadow map holds entities only.
+5. Water and glass write their own normals. `lv/reflections` then runs `reflect.comp`.
+6. `composite` adds water, reflections and haze, `composite1` measures the exposure and `final` adds bloom and the film curve.
+
+History is dropped after a resize, a reload, a dimension change or a jump of the camera.
+
+## GPU overlay
+
+`gpu.rs` loads NVML, which the NVIDIA driver installs, from the system folder on Windows or as `libnvidia-ml.so.1` on Linux. Nothing is bundled. A daemon thread asks it twice a second while the overlay is open, because the driver can take milliseconds to answer. The card is matched by its device name, so with two identical cards the numbers belong to the first one.

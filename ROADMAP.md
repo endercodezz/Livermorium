@@ -91,7 +91,8 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - [x] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
 - [x] S: Show the measured frame time next to the current preset.
 - [x] L: Add an upscaling choice (Quality, Balanced, Performance, Off) with FSR 1. See [the checks](docs/validation.md#fsr-1-and-voxel-rt). Temporal upscalers stay in [0.5.0](#050--nvidia-rtx).
-- [x] L: Add a ray tracing switch. It traces sun shadows of full blocks through a voxel grid in Sunlight, whose sources live in `shaderpacks/livermorium/`. Hardware ray queries for the [reference pack](#060--livermorium-reference-shader-pack) are still open.
+- [x] L: Add a ray tracing switch. It traces sun shadows of full blocks through a voxel grid in Sunlight, whose sources live in `shaderpacks/livermorium/`. Hardware rays are a separate effect, RTX.
+- [x] S: Show GPU load, memory and temperature in an overlay (F7), and zoom with C.
 
 ## Performance and hardware
 
@@ -188,10 +189,13 @@ Very heavy packs at a comfortable frame rate. This is a main direction for the m
 
 Ray-traced light. The first steps are in [performance and hardware](#performance-and-hardware):
 
-- [ ] L: Sun shadows, ambient occlusion and reflections.
-- [ ] L: Light from torches, lava and other glowing blocks with RTXDI.
-- [ ] L: Bounced light with a radiance cache (SHaRC).
-- [ ] L: Clean up noise with NRD on any card, and with DLSS Ray Reconstruction on RTX.
+- [x] L: Sun shadows, ambient occlusion and reflections, in the built-in RTX effect. See [the checks](docs/validation.md#ray-traced-effect).
+- [ ] M: Put mobs and players into the ray scene.
+- [x] L: Colored light from torches and other lamps near the camera.
+- [ ] L: Many more lamps with RTXDI.
+- [x] M: One bounce of light with a history of past frames.
+- [ ] L: More bounces with a radiance cache (SHaRC).
+- [ ] L: Replace the simple noise filter with NRD on any card, and with DLSS Ray Reconstruction on RTX.
 - [ ] L: Path tracing as an experimental preset.
 
 Research, not promised:
