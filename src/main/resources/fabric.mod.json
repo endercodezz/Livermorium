@@ -5,6 +5,7 @@
   "name": "Livermorium",
   "description": "Vulkan world effects, fullscreen shader packs and GPU diagnostics for RenderPearl.",
   "license": "Apache-2.0",
+  "icon": "assets/livermorium/icon.png",
   "environment": "client",
   "entrypoints": {"client": ["dev.livermorium.Livermorium"]},
   "mixins": ["livermorium.mixins.json"],
