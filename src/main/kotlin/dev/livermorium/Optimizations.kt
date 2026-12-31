@@ -17,6 +17,7 @@ internal object Optimizations {
     private val vanillaChunks = listOf("sodium", "vulkanmod", "bobby", "c2me", "nvidium")
         .none(FabricLoader.getInstance()::isModLoaded)
     val sectionGrid = java.lang.Boolean.getBoolean("livermorium.sectionGrid") && vanillaChunks
+    val quietWorkers = java.lang.Boolean.getBoolean("livermorium.quietWorkers") && vanillaChunks
     val localChunks = java.lang.Boolean.getBoolean("livermorium.localChunks") && vanillaChunks
     val chunkBudget = java.lang.Boolean.getBoolean("livermorium.chunkBudget") && vanillaChunks
 }

@@ -229,6 +229,8 @@ object WorldSmoke {
             if (part == "life") {
                 check(Walls.supported == !sodium && Optimizations.poses == !sodium && Optimizations.chunkBudget == !sodium)
                 check(Optimizations.localChunks == !sodium && Optimizations.sectionGrid == !sodium)
+                val workers = Thread.getAllStackTraces().keys.filter { it.name.startsWith("Worker-Main") }.map { it.priority }
+                check(workers.isNotEmpty() && workers.all { it == if (sodium) 5 else 3 }) { "Worker priorities $workers" }
             }
         }
         when (part) {

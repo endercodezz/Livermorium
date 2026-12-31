@@ -12,6 +12,7 @@ public final class SodiumMixinGate implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         // Avoid adding fields and animation callbacks when pose reuse is disabled.
         if (mixin.startsWith("dev.livermorium.mixin.Stride")) return Optimizations.INSTANCE.getPoses();
+        if (mixin.equals("dev.livermorium.mixin.WorkerPriority")) return Optimizations.INSTANCE.getQuietWorkers();
         if (mixin.startsWith("dev.livermorium.mixin.LocalChunk")) return Optimizations.INSTANCE.getLocalChunks();
         if (mixin.startsWith("dev.livermorium.mixin.Grid") && !mixin.endsWith("Probe")) return Optimizations.INSTANCE.getSectionGrid();
         return !target.startsWith("net.caffeinemc.mods.sodium.") || SodiumSupport.INSTANCE.getCompatible();
