@@ -193,10 +193,22 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             reconstructed = Image(device, "lv-easu", format, w, h)
         }
         val intermediate = reconstructed!!.view
-        blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
-            input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
-        blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
-            w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+        phases[3].measure {
+            timed("lv/upscale") {
+                blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
+                    input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+            }
+            timed("lv/sharpen") {
+                blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
+                    w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+            }
+        }
+    }
+
+    /** The world is drawn at full size, so the last upscaling times no longer count. */
+    fun skipUpscale() {
+        phases[3].ms = 0f
+        listOf("lv/upscale", "lv/sharpen").forEach { passes[it]?.used = false }
     }
 
     private lateinit var depthPipeline: CompiledRenderPipeline
@@ -222,7 +234,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var snapshot: Image? = null
     private val owned = ArrayList<AutoCloseable>()
     private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f, source.itemIds)
-    private val phases = List(3) { GpuTimer() }
+    private val phases = List(4) { GpuTimer() }
     private val passes = linkedMapOf<String, GpuTimer>()
     private val uniforms = own(device.createBuffer({ "Livermorium uniforms" },
         GpuBuffer.USAGE_UNIFORM or GpuBuffer.USAGE_COPY_DST, 16384))

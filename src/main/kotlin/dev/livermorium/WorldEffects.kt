@@ -297,6 +297,7 @@ object WorldEffects {
         val ratio = active?.ratio ?: 1.0
         if (!running || split || consistentDepth || active == null || ratio <= 1.0 || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
+            active?.skipUpscale()
             draw()
             return
         }
