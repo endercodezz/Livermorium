@@ -60,6 +60,9 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
     private val source = WorldEffects.selected
     private var page = 0
     private var options = emptyList<List<String>>()
+    private val screens = mutableMapOf<String, List<String>>()
+    private val history = mutableListOf<Pair<String, Int>>()
+    private var screen = ""
     private var message = ui("reading").string
     private var load: CompletableFuture<String>? = CompletableFuture.supplyAsync {
         if (source.startsWith("zip:")) Native.plan("options:" + source.drop(4))
@@ -76,20 +79,60 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
             text.startsWith("Error:") -> ui("read_error").string
             text.isBlank() -> ui("empty").string
             else -> {
-                options = text.lines().map { it.split(' ') }
+                val (menus, values) = text.lines().map { it.split(' ') }.partition { it.first().startsWith('@') }
+                options = values.filter { it.size >= 3 }
+                menus.forEach { screens[it.first().drop(1)] = it.drop(1) }
                 ""
             }
         }
         rebuildWidgets()
     }
 
-    override fun onClose() = minecraft.gui.setScreen(parent)
+    override fun onClose() {
+        if (history.isEmpty()) return minecraft.gui.setScreen(parent)
+        val (previous, number) = history.removeLast()
+        screen = previous
+        page = number
+        rebuildWidgets()
+    }
+
+    private fun rows(): List<String> {
+        val all = options.map { it.first() }
+        val template = screens[screen] ?: return all
+        val assigned = screens.values.flatten().toSet()
+        val extra = all.filterNot { it in assigned }
+        val entries = template.toMutableList()
+        if (screen.isEmpty()) {
+            if (entries.none { it == "*" } && extra.isNotEmpty()) entries += "*"
+            if (screens.isNotEmpty()) entries += "[+]"
+        }
+        return buildList {
+            var expanded = false
+            for (entry in entries) when (entry) {
+                "*" -> if (!expanded) { addAll(extra); expanded = true }
+                else -> add(entry)
+            }
+        }
+    }
 
     override fun init() {
         val x = width / 2 - 110
         val y = height / 2 - 66
-        options.drop(page * 5).take(5).forEachIndexed { index, row ->
-            val name = row[0]
+        val rows = rows()
+        rows.drop(page * 5).take(5).forEachIndexed { index, name ->
+            if (name.startsWith("[")) {
+                val next = name.drop(1).dropLast(1)
+                val caption = if (next == "+") ui("all_options") else Component.literal(font.plainSubstrByWidth(next.replace('_', ' '), 185) + "  ›")
+                addRenderableWidget(Button.builder(caption) {
+                    history += screen to page
+                    screen = next
+                    page = 0
+                    rebuildWidgets()
+                }.bounds(x, y + 22 * index, 220, 20).build()).active =
+                    next != screen && history.none { it.first == next } && history.size < 16
+                return@forEachIndexed
+            }
+            val row = options.firstOrNull { it.first() == name } ?: return@forEachIndexed
             val domain = row.drop(2)
             val display = if (source in Preferences.builtIns && name == "strength") ui("strength").string else name
             fun label() = Component.literal(font.plainSubstrByWidth("$display = " + Preferences.read(name, row[1]), 212))
@@ -101,19 +144,23 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
                 it.message = label()
             }.bounds(x, y + 22 * index, 220, 20).build())
         }
-        if (options.size > 5) {
-            addRenderableWidget(Button.builder(ui("page", page + 1, (options.size+4)/5)) {
-                page = (page + 1) % ((options.size+4)/5)
+        if (rows.size > 5) {
+            addRenderableWidget(Button.builder(ui("page", page + 1, (rows.size+4)/5)) {
+                page = (page + 1) % ((rows.size+4)/5)
                 rebuildWidgets()
             }.bounds(x, y + 114, 220, 20).build())
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
+        addRenderableWidget(Button.builder(Component.translatable(if (history.isEmpty()) "gui.done" else "gui.back")) { onClose() }
             .bounds(x, y + 138, 220, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {
         super.extractRenderState(g)
-        g.centeredText(font, title, width/2, height/2-90, -1)
+        g.centeredText(font, when (screen) {
+            "" -> title
+            "+" -> ui("all_options")
+            else -> Component.literal(font.plainSubstrByWidth(screen.replace('_', ' '), 220))
+        }, width/2, height/2-90, -1)
         g.centeredText(font, message, width/2, height/2-16, -1)
     }
 }

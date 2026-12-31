@@ -62,6 +62,7 @@ pub fn plan(request: &str) -> Result<String, String> {
         if !profiles.is_empty() {
             lines.insert(0, format!("PROFILE none none {}", profiles.join(" ")));
         }
+        lines.extend(pipeline::screens(&files, &lines));
         return Ok(lines.join("\n"));
     }
     let mut parts = request.split('\x1f');
