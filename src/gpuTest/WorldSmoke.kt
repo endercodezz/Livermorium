@@ -53,7 +53,17 @@ object WorldSmoke {
     private val script by lazy { steps().iterator() }
 
     var largestBatch = 0
-    var draws = 0
+    data class DrawCounts(var calls: Int = 0, var indices: Int = 0) {
+        fun add(count: Int) {
+            calls++
+            indices += count
+        }
+
+        override fun toString() = "$calls/$indices"
+    }
+
+    var prepared = DrawCounts()
+    var replayed = DrawCounts()
     var objects = 0
 
     fun tick(mc: Minecraft) {
@@ -262,25 +272,77 @@ object WorldSmoke {
         select("Off")
     }
 
+    private suspend fun SequenceScope<() -> Boolean>.checkBatches(effect: String) {
+        val types = listOf("chest", "oak_sign", "ender_chest", "red_shulker_box", "white_banner", "bell", "decorated_pot")
+        for (scene in types.map { listOf(it) } + listOf(types)) {
+            var single = DrawCounts()
+            var replay = DrawCounts()
+            for (size in listOf(1, 13)) {
+                command("fill -6 200 11 6 200 23 air")
+                for ((row, type) in scene.withIndex()) {
+                    val z = 11 + row * 2
+                    // Sign boards belong to terrain. Only the glyphs go through the dispatcher.
+                    val block = if (type == "oak_sign")
+                        """oak_sign[rotation=8]{front_text:{messages:["BATCH","","",""]}}""" else type
+                    command("fill -6 200 $z ${size - 7} 200 $z $block")
+                }
+                yield(after(900))
+                objects = 0
+                prepared = DrawCounts()
+                replayed = DrawCounts()
+                yield { true }
+                val sample = "$effect ${scene.joinToString()} size=$size objects=$objects prepared=$prepared replayed=$replayed"
+                println("WORLD batches $sample")
+                check(objects == scene.size * size && prepared.indices > 0) { sample }
+                // Text stays with the game. The pack has no shadow pass and Sunlight has no block program.
+                val expectReplay = effect != "Off" && scene.any { it != "oak_sign" }
+                check((replayed.indices > 0) == expectReplay) { sample }
+                if (size == 1) {
+                    single = prepared.copy()
+                    replay = replayed.copy()
+                } else {
+                    check(prepared.calls == single.calls && prepared.indices == single.indices * size) { sample }
+                    check(replayed.calls == replay.calls && replayed.indices == replay.indices * size) { sample }
+                }
+            }
+        }
+    }
+
     /** Check the game's grouping and frustum rejection before considering a second batcher. */
     private suspend fun SequenceScope<() -> Boolean>.batches() {
         select("Off")
         command("gamemode spectator @s")
         command("tp @s 0.5 206 0.5 0 15")
         yield(after(2000))
-        val counts = mutableListOf<Int>()
-        for (size in listOf(1, 13)) {
-            command("fill -6 200 11 ${size - 7} 200 11 chest")
-            command("fill -6 200 15 ${size - 7} 200 15 oak_sign")
-            yield(after(1500))
-            objects = 0
-            draws = 0
-            yield { true }
-            check(objects >= size * 2) { "Only $objects block entities" }
-            counts += draws
-            println("WORLD batches objects=$objects draws=$draws")
+        mc.gui.hud.toggle()
+        checkBatches("Off")
+        select("Sunlight")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1000))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        checkBatches("Sunlight")
+        val pack = Files.createTempFile(Path.of("."), "batches-", ".zip")
+        try {
+            ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+                fun file(name: String, code: String) {
+                    zip.putNextEntry(ZipEntry("shaders/$name"))
+                    zip.write(code.toByteArray())
+                }
+                file("gbuffers_terrain.vsh", "#version 120\nvoid main(){gl_Position=ftransform();}")
+                file("gbuffers_terrain.fsh", "#version 120\nvoid main(){gl_FragColor=vec4(0.5);}")
+                file("gbuffers_block.vsh", "#version 120\nvoid main(){gl_Position=ftransform();}")
+                file("gbuffers_block.fsh", "#version 120\nvoid main(){gl_FragColor=vec4(0.,1.,0.,1.);}")
+                file("final.fsh", "#version 120\nuniform sampler2D colortex0; varying vec2 texcoord; " +
+                    "void main(){gl_FragColor=texture2D(colortex0,texcoord);}")
+            }
+            select("zip:" + pack.toAbsolutePath().normalize())
+            checkBatches("Pack")
+            select("Off")
+        } finally {
+            Files.deleteIfExists(pack)
         }
-        check(counts[0] > 0 && counts[1] < counts[0] + 8)
         mc.particleEngine.clearParticles()
         largestBatch = 0
         for (z in listOf(-14.0, 14.0)) repeat(512) {
