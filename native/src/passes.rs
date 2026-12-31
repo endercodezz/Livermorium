@@ -13,8 +13,10 @@ static LAYOUTS: Mutex<Option<(i64, HashMap<i64, Layout>)>> = Mutex::new(None);
 const GAIN: &str = "SCENE_GAIN";
 
 fn builtin(name: &str, mode: &str) -> Option<Sources> {
-    if name == "RTX" {
-        return Some(rtx());
+    match name {
+        "Livermorium" => return Some(livermorium()),
+        "RTX" => return Some(rtx()),
+        _ => {}
     }
     let rays = mode == "true";
     let prefix = if rays { "#define VOXEL_RT\n" } else { "" };
@@ -75,23 +77,110 @@ fn builtin(name: &str, mode: &str) -> Option<Sources> {
     )
 }
 
+/// Vertex and fragment program of everything with geometry.
+type Drawn<'a> = &'a [(&'a str, (&'a str, &'a str))];
+
+/// Writes each program for the overworld and, with a define, for the other two dimensions.
+fn worlds(files: &mut Sources, drawn: Drawn, screen: &[(&str, &str)]) {
+    for (folder, define) in [("", ""), ("world-1/", "NETHER"), ("world1/", "END")] {
+        let mut add = |name: String, text: &str| {
+            let text = match text.split_once('\n') {
+                Some((version, rest)) if !define.is_empty() => {
+                    format!("{version}\n#define {define}\n{rest}")
+                }
+                _ => text.to_owned(),
+            };
+            files.insert(format!("{folder}{name}"), text);
+        };
+        for (name, (vertex, fragment)) in drawn {
+            add(format!("{name}.vsh"), vertex);
+            add(format!("{name}.fsh"), fragment);
+        }
+        for (name, text) in screen {
+            add((*name).into(), text);
+        }
+    }
+}
+
+fn table(files: &[(&str, &str)]) -> Sources {
+    files
+        .iter()
+        .map(|(name, text)| ((*name).into(), (*text).into()))
+        .collect()
+}
+
+macro_rules! own {
+    ($name:literal) => {
+        include_str!(concat!("../../shaderpacks/livermorium/shaders/", $name))
+    };
+}
+
+/// The reference pack. It needs no ray tracing.
+fn livermorium() -> Sources {
+    let mut files = table(&[
+        ("lib/clouds.glsl", own!("lib/clouds.glsl")),
+        ("lib/common.glsl", own!("lib/common.glsl")),
+        ("lib/lamps.glsl", own!("lib/lamps.glsl")),
+        ("lib/night.glsl", own!("lib/night.glsl")),
+        ("lib/reflect.glsl", own!("lib/reflect.glsl")),
+        ("lib/settings.glsl", own!("lib/settings.glsl")),
+        ("lib/shadow.glsl", own!("lib/shadow.glsl")),
+        ("lib/sky.glsl", own!("lib/sky.glsl")),
+        ("lib/wind.glsl", own!("lib/wind.glsl")),
+        ("shaders.properties", own!("shaders.properties")),
+        ("block.properties", own!("block.properties")),
+    ]);
+    let terrain = own!("gbuffers_terrain.vsh");
+    let entities = (own!("gbuffers_entities.vsh"), own!("gbuffers_entities.fsh"));
+    let blended = (own!("gbuffers_textured.vsh"), own!("gbuffers_textured.fsh"));
+    let bright = (blended.0, own!("gbuffers_spidereyes.fsh"));
+    let weather = (blended.0, own!("gbuffers_weather.fsh"));
+    let drawn = [
+        ("shadow", (own!("shadow.vsh"), own!("shadow.fsh"))),
+        ("gbuffers_terrain", (terrain, own!("gbuffers_terrain.fsh"))),
+        ("gbuffers_water", (terrain, own!("gbuffers_water.fsh"))),
+        ("gbuffers_entities", entities),
+        ("gbuffers_block", entities),
+        ("gbuffers_hand", entities),
+        ("gbuffers_textured", blended),
+        ("gbuffers_weather", weather),
+        ("gbuffers_entities_translucent", blended),
+        ("gbuffers_block_translucent", blended),
+        ("gbuffers_hand_water", blended),
+        ("gbuffers_spidereyes", bright),
+        ("gbuffers_beaconbeam", bright),
+        ("gbuffers_lightning", bright),
+    ];
+    let screen = [
+        ("shadowcomp.csh", own!("shadowcomp.csh")),
+        ("prepare.fsh", own!("prepare.fsh")),
+        ("prepare1.fsh", own!("prepare1.fsh")),
+        ("deferred.fsh", own!("deferred.fsh")),
+        ("deferred1.fsh", own!("deferred1.fsh")),
+        ("composite.fsh", own!("composite.fsh")),
+        ("composite1.fsh", own!("composite1.fsh")),
+        ("composite2.fsh", own!("composite2.fsh")),
+        ("final.fsh", own!("final.fsh")),
+    ];
+    worlds(&mut files, &drawn, &screen);
+    files
+}
+
 /// The full renderer. Its light comes from the client's ray programs, so it only runs with them.
+/// It shares the sky, the clouds and the exposure of the reference pack.
 fn rtx() -> Sources {
     macro_rules! file {
         ($name:literal) => {
             include_str!(concat!("../../shaderpacks/rtx/shaders/", $name))
         };
     }
-    let mut files = Sources::new();
-    let shared = [
+    let mut files = table(&[
         ("lib/common.glsl", file!("lib/common.glsl")),
-        ("lib/sky.glsl", file!("lib/sky.glsl")),
+        ("lib/sky.glsl", own!("lib/sky.glsl")),
+        ("lib/clouds.glsl", own!("lib/clouds.glsl")),
         ("shaders.properties", file!("shaders.properties")),
         ("block.properties", file!("block.properties")),
-    ];
-    for (name, text) in shared {
-        files.insert(name.into(), text.into());
-    }
+    ]);
     let entities = (
         file!("gbuffers_entities.vsh"),
         file!("gbuffers_entities.fsh"),
@@ -123,50 +212,46 @@ fn rtx() -> Sources {
         ("gbuffers_lightning", bright),
     ];
     let screen = [
-        ("prepare", file!("prepare.fsh")),
-        ("prepare1", file!("prepare1.fsh")),
-        ("deferred", file!("deferred.fsh")),
-        ("composite", file!("composite.fsh")),
-        ("composite1", file!("composite1.fsh")),
-        ("final", file!("final.fsh")),
+        ("prepare.fsh", own!("prepare.fsh")),
+        ("prepare1.fsh", own!("prepare1.fsh")),
+        ("deferred.fsh", file!("deferred.fsh")),
+        ("composite.fsh", file!("composite.fsh")),
+        ("composite1.fsh", own!("composite2.fsh")),
+        ("final.fsh", file!("final.fsh")),
     ];
-    for (folder, define) in [("", ""), ("world-1/", "NETHER"), ("world1/", "END")] {
-        let mut add = |name: String, text: &str| {
-            let text = match text.split_once('\n') {
-                Some((version, rest)) if !define.is_empty() => {
-                    format!("{version}\n#define {define}\n{rest}")
-                }
-                _ => text.to_owned(),
-            };
-            files.insert(format!("{folder}{name}"), text);
-        };
-        for (name, (vertex, fragment)) in drawn {
-            add(format!("{name}.vsh"), vertex);
-            add(format!("{name}.fsh"), fragment);
-        }
-        for (name, fragment) in screen {
-            add(format!("{name}.fsh"), fragment);
-        }
-    }
+    worlds(&mut files, &drawn, &screen);
     files
 }
 
-/// "name", "zip:path" or "options:path", then unit-separated dimension and key=value settings.
+/// "name", "zip:path", "options:path" or "options:builtin:name", then unit-separated dimension and key=value settings.
 pub fn plan(request: &str) -> Result<String, String> {
     if request == "schema" {
         return Ok(crate::uniforms::schema());
     }
     if let Some(path) = request.strip_prefix("options:") {
-        let files = shaderpack::load(path)?;
+        let own = path.strip_prefix("builtin:");
+        let files = match own {
+            // The options are in the library. Defines of single programs are not choices.
+            Some(name) => builtin(name, "")
+                .ok_or("Unknown effect")?
+                .into_iter()
+                .filter(|(file, _)| file.starts_with("lib/") || file == "shaders.properties")
+                .collect(),
+            None => shaderpack::load(path)?,
+        };
         let mut lines: Vec<_> = pipeline::options(&files)
             .into_iter()
             .take(1024)
             .map(|(name, (default, values))| format!("{name} {default} {}", values.join(" ")))
             .collect();
-        lines.insert(0, format!("{GAIN} 1.0 0.5 0.75 1.0 1.25 1.5"));
+        if own.is_none() {
+            lines.insert(0, format!("{GAIN} 1.0 0.5 0.75 1.0 1.25 1.5"));
+        }
         let profiles = pipeline::profiles(&files);
         if !profiles.is_empty() {
-            lines.insert(0, format!("PROFILE none none {}", profiles.join(" ")));
+            // The options of a built-in pack start at its HIGH profile. Nobody promises that for a ZIP.
+            let first = if own.is_some() { "HIGH" } else { "none none" };
+            lines.insert(0, format!("PROFILE {first} {}", profiles.join(" ")));
         }
         lines.extend(pipeline::screens(&files, &lines));
         return Ok(lines.join("\n"));
@@ -390,6 +475,49 @@ mod tests {
             );
             assert!(!text.contains("\"terrain\":null") && !text.contains("\"water\":null"));
             assert!(text.matches("RGBA16_FLOAT").count() >= passes);
+        }
+    }
+
+    fn planned(request: &str) -> String {
+        let text = plan(request).unwrap();
+        release(text[6..].split(',').next().unwrap().parse().unwrap());
+        text
+    }
+
+    #[test]
+    fn the_reference_pack_plans_every_dimension_and_profile() {
+        for world in ["overworld", "the_nether", "the_end"] {
+            for profile in ["LOW", "MEDIUM", "HIGH", "ULTRA"] {
+                let text = planned(&format!(
+                    "Livermorium\x1fminecraft:{world}\x1fPROFILE={profile}"
+                ));
+                let notes = &text[text.rfind("\"notes\":").unwrap()..];
+                assert_eq!(notes, "\"notes\":[]}", "{world} {profile}");
+                assert!(!text.contains("\"terrain\":null") && !text.contains("\"water\":null"));
+                let lamps = !matches!(profile, "LOW" | "MEDIUM");
+                assert_eq!(text.contains("lampGrid"), lamps, "{world} {profile}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_defaults_of_the_reference_pack_are_its_high_profile() {
+        let shape = |request: &str| planned(request).split_once(',').unwrap().1.to_owned();
+        assert_eq!(
+            shape("Livermorium"),
+            shape("Livermorium\x1fminecraft:overworld\x1fPROFILE=HIGH")
+        );
+    }
+
+    #[test]
+    fn the_reference_pack_lists_every_option_in_its_menu() {
+        let options = plan("options:builtin:Livermorium").unwrap();
+        assert!(options.starts_with("PROFILE HIGH LOW MEDIUM HIGH ULTRA\n"));
+        assert!(!options.contains("NETHER") && !options.contains(GAIN));
+        let (pages, names): (Vec<_>, Vec<_>) = options.lines().partition(|l| l.starts_with('@'));
+        for name in names.iter().filter_map(|l| l.split(' ').next()) {
+            let shown = pages.iter().any(|p| p.split(' ').any(|w| w == name));
+            assert!(shown, "{name} is on no page of the menu");
         }
     }
 }

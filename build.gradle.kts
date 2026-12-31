@@ -69,8 +69,8 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
-    // The ray programs share the sky and the water of the RTX effect.
-    from("shaderpacks/rtx/shaders/lib/sky.glsl") { into("dev/livermorium/rt") }
+    // The ray programs share the sky and the water of the Livermorium pack.
+    from("shaderpacks/livermorium/shaders/lib/sky.glsl") { into("dev/livermorium/rt") }
     val probes = when (worldTest) {
         "batches" -> ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\", \"FeatureProbe\""
         "bench", "grid" -> ", \"GridProbe\", \"TrackerProbe\""
