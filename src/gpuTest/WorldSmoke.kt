@@ -248,6 +248,9 @@ object WorldSmoke {
             "rtx" -> rtx()
             "rtxload" -> rtxLoad()
             "rtxlook" -> rtxLook()
+            "pack" -> pack()
+            "packlook" -> packLook()
+            "packspeed" -> packSpeed()
             "fsr" -> fsr()
             "smaa" -> smaa()
             "motion" -> motion()
@@ -1073,7 +1076,7 @@ object WorldSmoke {
     }
 
     /** Scenes to judge by eye at 1920x1080: a room, a pond at noon and sunset, a night camp and generated land. */
-    private suspend fun SequenceScope<() -> Boolean>.rtxLook() {
+    private suspend fun SequenceScope<() -> Boolean>.showcase() {
         mc.options.renderDistance().set(12)
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
         if (!mc.gui.hud.isHidden) mc.gui.hud.toggle()
@@ -1105,15 +1108,20 @@ object WorldSmoke {
         command("setblock 3 200 -23 soul_torch")
         command("fill 4 200 -26 8 202 -26 oak_planks")
         if (!Client.timing) Client.toggle()
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.view(name: String, time: Int, place: String, wait: Long = 2600) {
+        command("time set $time")
+        command("tp @s $place")
+        yield(after(wait))
+        shoot(name)
+        println("WORLD look $name gpu=${WorldEffects.gpuMs}ms ${WorldEffects.passTimes()}")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.rtxLook() {
+        showcase()
         select("RTX")
         println("WORLD look notes=${WorldEffects.notes}")
-        suspend fun SequenceScope<() -> Boolean>.view(name: String, time: Int, place: String, wait: Long = 2600) {
-            command("time set $time")
-            command("tp @s $place")
-            yield(after(wait))
-            shoot(name)
-            println("WORLD look $name gpu=${WorldEffects.gpuMs}ms sections=${WorldEffects.raySections} lamps=${WorldEffects.rayLamps} ${WorldEffects.passTimes()}")
-        }
         view("trees", 1500, "0.5 200 0.5 0 5")
         view("pond", 3000, "-10.5 201 -1.5 160 12")
         view("sunset", 12100, "4.5 201 -16.5 100 4")
@@ -1131,6 +1139,178 @@ object WorldSmoke {
             yield(after(6000))
             command("execute positioned ${at.first} 0 ${at.second} positioned over motion_blocking run tp @s ~ ~5 ~ 45 10")
             view("wild$i", 2000, "~ ~ ~ ${60 + i * 90} 10")
+        }
+        check(WorldEffects.failure == null)
+    }
+
+    /** Red, green and blue of the pixel that shows a point of the floor. */
+    private fun floor(shot: String, x: Double, z: Double) = shots.getValue(shot)[index(x, 200.0, z)]
+        .let { listOf(it shr 16 and 255, it shr 8 and 255, it and 255) }
+
+    /** The reference pack: every profile, shadows, tinted light, lamp colors, resize, reload and leaving the world with it on. */
+    private suspend fun SequenceScope<() -> Boolean>.pack() {
+        val pack = Preferences.PACK
+        if (!Client.timing) Client.toggle()
+        if (!mc.gui.hud.isHidden) mc.gui.hud.toggle()
+        command("tick unfreeze")
+        command("time set 2000")
+        command("fill -8 200 1 8 212 12 air")
+        command("fill 4 199 4 8 199 8 white_concrete")
+        command("fill 1 200 3 1 203 8 stone")
+        yield(after(1500))
+        for (profile in listOf("LOW", "MEDIUM", "HIGH", "ULTRA")) {
+            // Settings belong to the selected effect.
+            WorldEffects.choose(pack)
+            Preferences.save("PROFILE", profile)
+            select(pack)
+            check(WorldEffects.notes.isEmpty()) { WorldEffects.notes }
+            yield(after(1200))
+            shoot("profile-$profile")
+            val dark = floor("profile-$profile", 0.0, 5.5)
+            val lit = floor("profile-$profile", 2.5, 2.2)
+            println("WORLD pack $profile dark=$dark lit=$lit gpu=${WorldEffects.gpuMs} ${WorldEffects.passTimes()}")
+            check(dark.sum() * 1.3 < lit.sum()) { "No shadow with $profile: $dark $lit" }
+            check(WorldEffects.passTimes().any { it.first == "shadowcomp.csh" } == (profile == "HIGH" || profile == "ULTRA"))
+        }
+        Preferences.save("PROFILE", "HIGH")
+        // A cloud over the floor would hide the tint.
+        Preferences.save("CLOUD_SHADOWS", "false")
+        select(pack)
+
+        command("fill 1 200 3 1 203 8 air")
+        command("time set 6000")
+        yield(after(1500))
+        shoot("clear")
+        command("fill -8 212 -8 8 212 16 red_stained_glass")
+        yield(after(1500))
+        shoot("glass")
+        val plain = floor("clear", 0.0, 4.5)
+        val tinted = floor("glass", 0.0, 4.5)
+        println("WORLD pack glass $plain $tinted")
+        check(tinted[0] > tinted[1] * 1.3 && plain[0] < plain[1] * 1.1) { "Glass does not color the light" }
+        command("fill -8 212 -8 8 212 16 air")
+
+        command("time set 18000")
+        for ((lamp, strong, weak) in listOf(Triple("verdant_froglight", 1, 0), Triple("soul_lantern", 2, 0), Triple("lantern", 0, 2))) {
+            command("setblock 0 200 5 $lamp")
+            yield(after(1800))
+            shoot("lamp-$lamp")
+            val light = floor("lamp-$lamp", 1.6, 4.5)
+            println("WORLD pack $lamp $light")
+            check(light[strong] > light[weak] * 1.15) { "$lamp gives $light" }
+        }
+
+        shoot("before")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        check(WorldEffects.renderedWidth == 1100)
+        shoot("resized")
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(2000))
+        shoot("reloaded")
+        // The color of the lamp has to come back too, so this also checks that the grid fills again.
+        val light = floor("reloaded", 1.6, 4.5)
+        println("WORLD pack reloaded $light")
+        check(light[0] > light[2] * 1.15 && WorldEffects.failure == null) { "After the reload $light" }
+        val settings = PackSettings(Settings(null))
+        mc.gui.setScreen(settings)
+        yield(after(1200))
+        shoot("menu")
+        mc.gui.setScreen(null)
+        ready = { false }
+        println("WORLD pack passed")
+        // Leave while the pack draws.
+        mc.stop()
+        yield { false }
+    }
+
+    /** Frame and pass times of the reference pack in the view of the "speed" test. Runs alone. */
+    private suspend fun SequenceScope<() -> Boolean>.packSpeed() {
+        command("tick unfreeze")
+        overlook(1500, -1500)
+        yield(after(15_000))
+        command("tick freeze")
+        yield { mc.levelRenderer.hasRenderedAllSections() }
+        if (Client.timing) Client.toggle()
+        measure("warm-up")
+        repeat(2) { round ->
+            for (profile in listOf("Off", "LOW", "MEDIUM", "HIGH", "ULTRA")) {
+                if (profile == "Off") select("Off") else {
+                    WorldEffects.choose(Preferences.PACK)
+                    Preferences.save("PROFILE", profile)
+                    select(Preferences.PACK)
+                }
+                measure("$profile round $round")
+            }
+        }
+        Client.toggle()
+        for (profile in listOf("LOW", "MEDIUM", "HIGH", "ULTRA")) {
+            Preferences.save("PROFILE", profile)
+            select(Preferences.PACK)
+            yield(after(2500))
+            println("WORLD packspeed $profile gpu=${WorldEffects.gpuMs} ${WorldEffects.passTimes()}")
+            shoot(profile)
+        }
+        Client.toggle()
+        Preferences.save("PROFILE", "HIGH")
+    }
+
+    /** The reference pack in the scenes of its documentation. "-PrunSuffix=day", "night", "wild" and "worlds" split the work. */
+    private suspend fun SequenceScope<() -> Boolean>.packLook() {
+        showcase()
+        // Ordinary torches next to colored lamps, a lamp behind a wall and leaves over a path.
+        command("fill 4 200 -30 10 203 -30 stone_bricks")
+        val group = label.substringAfterLast('-')
+        select("Livermorium")
+        println("WORLD look notes=${WorldEffects.notes}")
+        if ("day" in group) {
+            view("trees", 1500, "0.5 200 0.5 0 5")
+            view("pond", 3000, "-10.5 201 -1.5 160 12")
+            view("glass", 3000, "24.5 200.2 -9.5 -60 12")
+            view("sunset", 12100, "4.5 201 -16.5 100 4")
+            view("room", 6000, "16.5 200.2 -4.5 -125 8")
+        }
+        if ("night" in group) {
+            view("night", 18000, "3.5 201 -14.5 170 8")
+            view("roomnight", 18000, "16.5 200.2 -4.5 -125 8")
+            view("aurora", 18000, "-10.5 201 -1.5 160 -22", 3500)
+            view("moon", 15000, "0.5 201 -1.5 -90 -20")
+        }
+        if ("wild" in group) {
+            command("gamemode spectator @s")
+            for ((i, at) in listOf(1000 to 1000, -900 to 300, 300 to -1400, -2500 to -1800).withIndex()) {
+                command("tp @s ${at.first} 160 ${at.second}")
+                yield(after(6000))
+                command("execute positioned ${at.first} 0 ${at.second} positioned over motion_blocking run tp @s ~ ~7 ~ 45 10")
+                view("wild$i", listOf(2200, 2000, 11900, 23300)[i], "~ ~ ~ ${60 + i * 90} 8")
+                view("late$i", listOf(12300, 6000, 4000, 1000)[i], "~ ~ ~ ${150 + i * 90} 8")
+            }
+        }
+        if ("under" in group) {
+            command("gamemode spectator @s")
+            command("tp @s 1000 160 1000")
+            yield(after(6000))
+            view("under", 4000, "1000 56 1000 45 -12")
+            view("abyss", 6000, "1000 50 1000 130 10")
+        }
+        if ("rain" in group) {
+            command("tick unfreeze")
+            command("weather rain")
+            view("rain", 4000, "4.5 201 -16.5 100 14", 9000)
+            command("weather clear")
+            yield(after(4500))
+            view("rainbow", 1300, "0.5 201 -10.5 90 -8", 300)
+        }
+        if ("worlds" in group) {
+            command("gamemode spectator @s")
+            for ((world, place) in listOf("the_nether" to "8 70 8 40 10", "the_end" to "60 75 0 90 8")) {
+                command("execute in minecraft:$world run tp @s $place")
+                yield(after(9000))
+                check(WorldEffects.failure == null) { WorldEffects.status }
+                view(world, 6000, "~ ~ ~ ~ ~", 2500)
+            }
         }
         check(WorldEffects.failure == null)
     }

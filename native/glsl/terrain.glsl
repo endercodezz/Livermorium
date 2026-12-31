@@ -1,13 +1,14 @@
 // Decode the game's packed terrain faces, matching core/terrain.vsh in 26.4 and 26.4.1.
 layout(set=0, binding=1) uniform usamplerBuffer lvFaces;
-// Pack block id for every block state, or -1. The client writes the state into a spare face word.
+// Pack block id for every block state, or -1, with the block's light level in the top byte.
+// The client writes the state into a spare face word.
 layout(set=0, binding=2) uniform isamplerBuffer lvBlocks;
 layout(push_constant) uniform LvDraw { ivec4 block; vec4 offset; } lvDraw;
 layout(location=0) in ivec3 lvChunk;
 layout(location=2) in ivec2 lvStart;
 
 struct LvTerrain {
-    vec3 position; vec3 normal; vec4 tangent; vec4 color; vec2 uv; vec2 center; vec2 light; vec3 middle; int block;
+    vec3 position; vec3 normal; vec4 tangent; vec4 color; vec2 uv; vec2 center; vec2 light; vec3 middle; int block; int glow;
 };
 
 vec4 lvCorner(int face, int corner, out float v) {
@@ -89,7 +90,9 @@ LvTerrain lvTerrain() {
     t.light = vec2(light & 0xFFu, (light >> 8) & 0xFFu);
     // Models can be shifted inside their block by less than half a block.
     t.middle = floor(origin + 0.5) + 0.5 - origin - data[corner].xyz;
-    t.block = state >= 0 && state < textureSize(lvBlocks) ? texelFetch(lvBlocks, state).r : -1;
+    int entry = state >= 0 && state < textureSize(lvBlocks) ? texelFetch(lvBlocks, state).r : 0xFFFFFF;
+    t.block = (entry << 8) >> 8;
+    t.glow = (entry >> 24) & 15;
     if (lvStart.y < 0) {
         vec3 center = 0.25 * (data[0].xyz + data[1].xyz + data[2].xyz + data[3].xyz);
         t.middle = floor(center - t.normal * 0.001) + 0.5 - data[corner].xyz;

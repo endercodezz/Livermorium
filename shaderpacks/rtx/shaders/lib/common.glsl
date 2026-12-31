@@ -6,6 +6,10 @@ uniform float nightVision, blindness, darknessFactor;
 uniform ivec2 eyeBrightnessSmooth, atlasSize;
 uniform int isEyeInWater, frameCounter;
 uniform sampler2D noisetex, colortex9;
+#define CLOUD_QUALITY 2
+#define WEATHER rainStrength
+#define EVENING vec3(1.3, 0.74, 0.62)
+#define MOONLIGHT 0.05
 #define LUT colortex9
 #define NOISE noisetex
 #include "/lib/sky.glsl"

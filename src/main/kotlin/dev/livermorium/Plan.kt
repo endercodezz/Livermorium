@@ -88,6 +88,10 @@ internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?,
         if (rays) for (i in ids.indices) ids[i] = maxOf(ids[i], 0) or ((Block.stateById(i).lightEmission) shl 8)
         ids
     }
+    /** What the terrain shaders read: the id in the low 24 bits, the block's own light level above. */
+    val blockTable by lazy {
+        IntArray(blockIds.size) { (blockIds[it] and 0xffffff) or (Block.stateById(it).lightEmission shl 24) }
+    }
     val itemIds by lazy {
         plan.items?.let { entries ->
             val ids = HashMap<Item, Int>()

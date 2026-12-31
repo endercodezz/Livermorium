@@ -434,7 +434,7 @@ object WorldEffects {
                     file?.start()
                     val plan = prepare(request)
                     try {
-                        plan.blockIds
+                        plan.blockTable
                         plan.itemIds
                         plan.entityIds
                         plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,

@@ -65,7 +65,7 @@ vec3 sky(vec3 dir, vec3 sun) {
 #else
     vec3 day = scatter(dir, sun) * 20.0 * 5.0;
     // Blue noon and a warm evening, a little stronger than the plain model.
-    day *= mix(vec3(1.3, 0.74, 0.62), vec3(0.86, 0.97, 1.12), smoothstep(0.02, 0.35, sun.y));
+    day *= mix(EVENING, vec3(0.86, 0.97, 1.12), smoothstep(0.02, 0.35, sun.y));
     // Keep the noon horizon blue instead of white.
     float low = (1.0 - smoothstep(0.0, 0.4, abs(dir.y))) * smoothstep(0.1, 0.45, sun.y);
     day *= mix(vec3(1.0), vec3(0.42, 0.54, 0.70), low);
@@ -88,7 +88,7 @@ void main() {
 #elif defined END
         result.rgb = vec3(0.42, 0.30, 0.62) * 0.7;
 #else
-        result.rgb = (reaching(sun) * mix(vec3(1.2, 0.62, 0.34), vec3(1.0, 0.91, 0.78), smoothstep(0.0, 0.35, sun.y)) * 10.0 + reaching(-sun) * vec3(0.55, 0.75, 1.1) * 0.05)
+        result.rgb = (reaching(sun) * mix(vec3(1.2, 0.62, 0.34), vec3(1.0, 0.91, 0.78), smoothstep(0.0, 0.35, sun.y)) * 10.0 + reaching(-sun) * vec3(0.55, 0.75, 1.1) * MOONLIGHT)
             * mix(1.0, 0.08, rainStrength);
 #endif
     } else if (gl_FragCoord.x < 2.0) {

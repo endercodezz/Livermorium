@@ -197,13 +197,29 @@ At native resolution, RCAS reads a copy of the finished world so it never sample
 
 ## Voxel shadows in Sunlight
 
-Sunlight's sources are in `shaderpacks/livermorium/shaders/` and are compiled into the native library. The Voxel RT switch defines `VOXEL_RT` and adds one 96³ `r32ui` image, cleared every frame. The shadow vertex program marks the cell of each solid terrain vertex. A vertex away from the corners of its block sets a second bit, so slabs, stairs and fences are not mistaken for full cubes. The deferred program walks the grid toward the light for up to 32 blocks and darkens a pixel when it meets a full cube. Leaves, partial blocks, entities and everything outside the grid rely on the shadow map, which always stays active. Only compiled sections that the shadow pass draws enter the grid.
+Sunlight's sources are in `shaderpacks/sunlight/shaders/` and are compiled into the native library. The Voxel RT switch defines `VOXEL_RT` and adds one 96³ `r32ui` image, cleared every frame. The shadow vertex program marks the cell of each solid terrain vertex. A vertex away from the corners of its block sets a second bit, so slabs, stairs and fences are not mistaken for full cubes. The deferred program walks the grid toward the light for up to 32 blocks and darkens a pixel when it meets a full cube. Leaves, partial blocks, entities and everything outside the grid rely on the shadow map, which always stays active. Only compiled sections that the shadow pass draws enter the grid.
 
 The switch needs image writes from vertex shaders and atomic operations on `R32_UINT` images. Without them the button is disabled and Sunlight uses the shadow map alone.
 
+## Livermorium shader pack
+
+The pack lives in `shaderpacks/livermorium/shaders/` and is compiled into the native library. It goes through the same planning, translation and checks as a ZIP. `passes.rs` adds the dimension folders and fills in the lists of sources. Every option is in `lib/settings.glsl`, and the defaults equal the High profile, which a test enforces.
+
+Order within a frame:
+
+1. `shadow` draws the shadow map, squeezed so that texels are smaller near the camera. With colored light it also writes each lamp's color into a 128×64×128 grid.
+2. `shadowcomp` spreads that light by one block per frame between two 3D images. The grid sets only the hue. Brightness still comes from the game's light level, so light never leaks through walls.
+3. The terrain and entity programs write color, normals, light levels and a material.
+4. `prepare` draws the sky into a small image and `prepare1` the clouds at half size. `deferred` finds shaded corners at half size.
+5. `deferred1` lights the opaque surfaces and adds the stars and aurora.
+6. `composite` collects light shafts at half size. `composite1` shades water and adds reflections, puddles, haze and the rainbow.
+7. `composite2` measures the exposure and `final` adds bloom, edge smoothing and the film curve.
+
+For all packs, `at_midBlock.w` holds the light a block gives off, from 0 to 15. The block table keeps it next to the id, so terrain needs no extra lookup.
+
 ## Ray traced effect
 
-RTX is a pack in `shaderpacks/rtx/shaders/`, compiled into the native library, plus compute programs in `src/main/resources/dev/livermorium/rt/`. They are written for this project and share `lib/sky.glsl`. The compute programs use ray queries on the game's own device. They are fixed client code, and packs cannot supply such programs.
+RTX is a pack in `shaderpacks/rtx/shaders/`, compiled into the native library, plus compute programs in `src/main/resources/dev/livermorium/rt/`. They are written for this project. The sky, clouds and exposure come from the [Livermorium pack](#livermorium-shader-pack). The compute programs use ray queries on the game's own device. They are fixed client code, and packs cannot supply such programs.
 
 `scene.rs` owns the ray scene. It builds one bottom level structure per compiled terrain section from the section's own vertex buffer, and one top level structure per frame. `decode.comp` turns the vertices into faces with four corners, tint, light and material. Edits rebuild only their section, and old structures are freed once the GPU has finished with them. All of this is recorded into the game's command buffer on the render thread, with one JNI call per stage.
 

@@ -1,68 +1,38 @@
-varying vec2 texcoord;
-uniform sampler2D colortex0, depthtex0;
-uniform sampler2DShadow shadowtex0;
-uniform mat4 gbufferProjectionInverse, gbufferModelViewInverse, shadowModelView, shadowProjection;
-uniform vec3 shadowLightPosition;
-uniform float strength, rainStrength;
-const int shadowMapResolution = 2048;
-const float shadowDistance = 96.0;
-
-// Camera-relative world position.
-vec3 worldAt(vec2 uv) {
-    vec4 view = gbufferProjectionInverse * vec4(vec3(uv, texture2D(depthtex0, uv).r) * 2.0 - 1.0, 1.0);
-    return (gbufferModelViewInverse * vec4(view.xyz / view.w, 1.0)).xyz;
-}
-
-#ifdef VOXEL_RT
-uniform usampler3D sunGrid;
-uniform vec3 cameraPosition;
-
-// Traverse the camera-centered grid one block boundary at a time.
-// Only full cubes (exactly 1) block the ray. Skip the receiver cell and step all tied axes together at corners.
-bool blocked(vec3 world, vec3 dir) {
-    vec3 origin = world + fract(cameraPosition) + vec3(48.0);
-    ivec3 cell = ivec3(floor(origin));
-    vec3 delta = 1.0 / max(abs(dir), vec3(1e-6));
-    vec3 edge = mix(fract(origin), 1.0 - fract(origin), step(vec3(0.0), dir)) * delta;
-    for (int i = 0; i < 64; ++i) {
-        float t = min(edge.x, min(edge.y, edge.z));
-        if (t > 32.0) break;
-        bvec3 advance = lessThanEqual(edge, vec3(t));
-        cell += ivec3(sign(dir)) * ivec3(advance);
-        edge += vec3(advance) * delta;
-        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(96)))) break;
-        if (texelFetch(sunGrid, cell, 0).r == 1u) return true;
-    }
-    return false;
-}
-#endif
+#version 330 compatibility
+// Contact shading at half size: how much of the sky the nearby surfaces hide.
+#include "/lib/common.glsl"
+/* RENDERTARGETS: 5 */
+in vec2 texcoord;
+uniform sampler2D colortex2, depthtex0;
+layout(location = 0) out vec4 result;
 
 void main() {
-    vec4 base = texture2D(colortex0, texcoord);
-    float depth = texture2D(depthtex0, texcoord).r;
-    vec3 world = worldAt(texcoord);
-    vec3 normal = cross(dFdx(world), dFdy(world));
-    normal /= max(length(normal), 1e-6);
-    if (dot(normal, world) > 0.0) normal = -normal;
-    vec3 sun = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
-    float facing = dot(normal, sun);
-
-    // Offset along the normal by about two shadow texels to avoid self-shadowing.
-    vec4 position = shadowProjection * (shadowModelView * vec4(world + normal * 0.2, 1.0));
-    vec3 p = position.xyz * 0.5 + 0.5;
-    float visible = 0.0;
-    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
-        visible += shadow2D(shadowtex0, vec3(p.xy + vec2(x, y) / 2048.0, p.z - 0.0002)).x;
-    }
-    visible = visible / 9.0 * smoothstep(0.0, 0.1, facing);
-    float edge = max(abs(p.x - 0.5), abs(p.y - 0.5));
-    visible = mix(visible, 1.0, smoothstep(0.42, 0.5, edge));
-#ifdef VOXEL_RT
-    if (depth < 1.0 && facing > 0.0 && sun.y > 0.02 && blocked(world + normal * 0.02, sun))
-        visible = 0.0;
+    float depth = texture(depthtex0, texcoord).r;
+    if (depth >= 1.0 || depth < 0.56) { result = vec4(1.0, 0.0, 0.0, 1.0); return; }
+    vec3 world = worldAt(texcoord, depth);
+    float reach = straight(depth);
+    vec3 n = unpackNormal(texelFetch(colortex2, ivec2(texcoord * vec2(viewWidth, viewHeight)), 0).xy);
+    world += n * reach * 0.002;
+#if AO_QUALITY == 1
+    const int COUNT = 6;
+#elif AO_QUALITY == 2
+    const int COUNT = 10;
+#else
+    const int COUNT = 20;
 #endif
-    float light = mix(0.6, 1.05, visible);
-    float weight = depth < 1.0 ? strength * smoothstep(0.02, 0.15, sun.y) * (1.0 - rainStrength) : 0.0;
-    light = mix(1.0, light, weight);
-    gl_FragColor = vec4(base.rgb * light, base.a);
+    // Samples lie on a spiral on the screen, up to a block and a half around the point.
+    vec2 size = vec2(gbufferProjection[0][0], gbufferProjection[1][1]) * 0.5 * 1.5 / max(reach, 1.0);
+    float turn = dither(gl_FragCoord.xy) * 2.0 * PI, start = fract(dither(gl_FragCoord.yx + 17.3));
+    float hidden = 0.0;
+    for (int i = 0; i < COUNT; i++) {
+        float r = (float(i) + start) / float(COUNT), a = turn + float(i) * 2.399963;
+        vec2 uv = texcoord + vec2(cos(a), sin(a)) * r * size;
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) continue;
+        float there = texture(depthtex0, uv).r;
+        if (there < 0.56) continue;
+        vec3 to = worldAt(uv, there) - world;
+        float far2 = dot(to, to);
+        hidden += max(dot(to, n) / sqrt(far2 + 1e-4) - 0.08, 0.0) * smoothstep(3.0, 0.6, far2);
+    }
+    result = vec4(pow(saturate1(1.0 - hidden / float(COUNT) * 1.9), 1.35), reach, 0.0, 1.0);
 }
