@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Per custom uniform. A chain of operators nests one level per operator, and every level needs stack.
+const MAX_TOKENS: usize = 2048;
+
 /// Values the client supplies each frame, in this order, as consecutive floats.
 /// Integers are passed as floats because every one of them fits in 24 bits.
 pub const SCHEMA: &[(&str, &str)] = &[
@@ -151,8 +154,13 @@ impl Layout {
                 notes.push("custom uniforms after the first 256".into());
                 break;
             }
+            let tokens: Vec<_> = tokenize(value).into_iter().filter(|t| t != " ").collect();
+            if tokens.len() > MAX_TOKENS {
+                notes.push(format!("custom uniform {name}"));
+                continue;
+            }
             let mut parser = Parser {
-                tokens: tokenize(value).into_iter().filter(|t| t != " ").collect(),
+                tokens,
                 at: 0,
                 states: &mut layout.state,
             };
@@ -732,5 +740,25 @@ mod tests {
         assert_eq!(sample(0.0), 0.0);
         assert_eq!(sample(1.0), 0.5);
         assert_eq!(sample(1.0), 0.75);
+    }
+
+    #[test]
+    fn a_long_expression_is_refused_instead_of_overflowing_the_stack() {
+        for link in ["+1", "*frameTime"] {
+            let mut notes = Vec::new();
+            let long = format!("1{}", link.repeat(200_000));
+            let short = format!("1{}", link.repeat(500));
+            let mut layout = Layout::with_custom(
+                [
+                    ("uniform.float.long", long.as_str()),
+                    ("uniform.float.short", short.as_str()),
+                ]
+                .into_iter(),
+                &mut notes,
+            );
+            assert_eq!(notes, ["custom uniform long"]);
+            layout.declare("short", "float").unwrap();
+            layout.write(&client(&[("frameTime", 1.0)])).unwrap();
+        }
     }
 }
