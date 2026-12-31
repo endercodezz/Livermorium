@@ -9,6 +9,7 @@
     "ItemHooks", "BlockModelHooks", "CustomHooks",
     "BatchHooks", "GroupHooks", "DrawHooks", "PipelineHooks", "NormalHooks", "HandAccess", "HandHooks", "ExtractHooks",
     "GraphAccess", "MeshAccess", "VisibilityHooks", "WallHooks", "ChunkHooks", "AnimationHooks",
-    "StrideStorage", "StrideExtraction", "StrideHooks", "LocalChunkTiming", "LocalChunkSender"],
+    "StrideStorage", "StrideExtraction", "StrideHooks", "LocalChunkTiming", "LocalChunkSender",
+    "GridFactory", "GridSection", "GridMovement"],
   "injectors": {"defaultRequire": 1}
 }

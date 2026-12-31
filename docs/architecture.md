@@ -8,6 +8,12 @@ RenderPearl owns presentation and frame rendering. DeviceInfo supplies backend, 
 
 The basic module probe compiles built-in GLSL 450 with Minecraft's LWJGL shaderc binding. Kotlin releases compiler and result objects in finally blocks. It passes copied SPIR-V, two borrowed handles and three dispatch addresses from the same live LWJGL device to Rust in one call. Rust uses ash Vulkan types, queries heap sizes and creates a VkShaderModule. The module never enters a pipeline or submission, so it is destroyed immediately. No device, queue, instance or swapchain is created. Raw pointers are trusted only for this synchronous call. A bad pointer or driver fault cannot be recovered by catching a panic.
 
+## Terrain section grid
+
+On the client thread, `sectionGrid` maps each initial X/Z slot to the congruent world column within the camera radius. The game still calls its normal first reposition, including when the camera moved during construction. Newly constructed render sections have no previous bounds, tasks or allocations. They skip that first reset. Later resets still cancel tasks and use the dispatcher's copy lock. Only the shared, allocation-free EMPTY and UNCOMPILED markers skip buffer removal.
+
+When the center moves by at most one section on each horizontal axis, the incoming columns reuse the outgoing slots. An X strip includes the corner and the Z strip excludes it. The old center stays valid for lookups until the last node has moved. Each changed node still goes through the game's setter. Dirty flags, live mesh release and occlusion graph invalidation remain under game control. Initial placement, larger teleports and unfamiliar storage types use the original scan.
+
 ## Local chunk delivery
 
 The optional `localChunks` switch applies to the integrated server's in-memory connection. The client thread measures full chunk handling after the network handoff. Every eight chunks it publishes an immutable pair of elapsed time and completion timestamp. A level clear or a one-second gap resets the sample. The server never reads the client world, packet queue or render state.

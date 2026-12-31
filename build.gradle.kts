@@ -71,8 +71,11 @@ val notices = tasks.register("nativeNotices") {
 tasks.processResources {
     // The ray programs share the sky and the water of the RTX effect.
     from("shaderpacks/rtx/shaders/lib/sky.glsl") { into("dev/livermorium/rt") }
-    val probes = if (worldTest == "batches")
-        ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\", \"FeatureProbe\"" else ""
+    val probes = when (worldTest) {
+        "batches" -> ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\", \"FeatureProbe\""
+        "bench", "grid" -> ", \"GridProbe\", \"TrackerProbe\""
+        else -> ""
+    }
     val irisProbe = if (worldTest == "speed" && providers.gradleProperty("runSuffix").orNull?.startsWith("iris-") == true)
         ", \"TerrainProbe\", \"CompositeProbe\", \"FinalProbe\"" else ""
     val pacing = if (packetBudget)
@@ -133,7 +136,7 @@ loom {
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true",
-                "-Dlivermorium.chunkBudget=true", "-Dlivermorium.localChunks=true")
+                "-Dlivermorium.chunkBudget=true", "-Dlivermorium.localChunks=true", "-Dlivermorium.sectionGrid=true")
         }
         if (packetBudget) {
             val mode = providers.gradleProperty("packetBudget").get().ifEmpty { "two" }
@@ -144,6 +147,7 @@ loom {
         if (gpuTest && providers.gradleProperty("stallProfile").isPresent) jvmArguments.add("-Dlv.stallProfile=true")
         if (gpuTest && providers.gradleProperty("chunkBudget").isPresent) jvmArguments.add("-Dlivermorium.chunkBudget=true")
         if (gpuTest && providers.gradleProperty("localChunks").isPresent) jvmArguments.add("-Dlivermorium.localChunks=true")
+        if (gpuTest && providers.gradleProperty("sectionGrid").isPresent) jvmArguments.add("-Dlivermorium.sectionGrid=true")
         if (gpuTest && worldTest == "poses") jvmArguments.add("-Dlivermorium.poses=true")
         if (gpuTest && worldTest == "walls") jvmArguments.add("-Dlivermorium.walls=true")
         if (gpuTest && worldTest != null) jvmArguments.add("-Dlv.worldTest=$worldTest")

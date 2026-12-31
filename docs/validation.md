@@ -379,6 +379,48 @@ All four stationary views reached 1,057 and 3,725 chunks. Limited 2 also checked
 
 The paired `life` clients requested all four experimental switches. The base run enabled local delivery and the Sodium 0.9.4+mc26.4 run checked that it stayed disabled. Both completed three resizes, three resource reloads, a Nether round trip and shutdown. The hidden client skipped minimize and fullscreen. No remote player joined during testing.
 
+### Section grid rebuilds
+
+Creating and placing the 32-chunk grid took 25.0 and 27.9 ms in the controls and 10.3 and 9.1 ms with `sectionGrid`. Overall frame times did not improve consistently, and one run with the switch on had a 62.5 ms frame. Keep this option off by default.
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 1920×1080, VSync and effects off, no other mods. Four fresh directories used the seed and route of the [client workloads](#client-workloads-at-16-and-32-chunks), with the section budget, local chunk delivery and JFR on in every run. The order was control, grid, grid, control. The second pair ran at commit 111ce34 through `./scripts/weak-pc.ps1 -GridOnly`. The first used the working tree before that commit:
+
+```powershell
+$common = "-PgpuTest", "-PworldTest=bench", "-PchunkBudget", "-PlocalChunks", "-PstallProfile"
+.\gradlew.bat --project-cache-dir .tmp/project runClient @common -PrunSuffix=gridbase
+.\gradlew.bat --project-cache-dir .tmp/project runClient @common -PrunSuffix=gridon -PsectionGrid
+```
+
+The columns split one rebuild after the render distance changes, in ms. Only creation and placement use the new code. Clearing releases the previous grid and varies between runs.
+
+| Distance | Run | Clear | Create | Graph | Place | Total |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 16 | Control 1 | 2.16 | 6.86 | 0.03 | 4.83 | 13.89 |
+| 16 | Grid 1 | 2.29 | 5.25 | 0.04 | 0.59 | 8.17 |
+| 16 | Grid 2 | 1.90 | 4.64 | 0.04 | 0.63 | 7.20 |
+| 16 | Control 2 | 2.20 | 6.75 | 0.03 | 3.54 | 12.52 |
+| 32 | Control 1 | 12.54 | 14.47 | 0.08 | 10.49 | 37.57 |
+| 32 | Grid 1 | 5.91 | 8.65 | 0.05 | 1.70 | 16.31 |
+| 32 | Grid 2 | 19.32 | 7.31 | 0.06 | 1.79 | 28.48 |
+| 32 | Control 2 | 6.80 | 15.98 | 0.05 | 11.88 | 34.70 |
+
+The separate update tracker took 2.9 and 3.1 ms in the controls and 3.9 and 3.8 ms with the grid at distance 32. That gives back about 1 ms of the saving.
+
+Whole frames at distance 32 are below, in ms.
+
+| Run | Load p99 | Load longest | Load >16.67 / >50 ms | Flight p99 | Flight longest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 7.140 | 46.540 | 12 / 0 | 6.600 | 30.324 |
+| Grid 1 | 5.224 | 38.783 | 9 / 0 | 5.330 | 26.130 |
+| Grid 2 | 5.812 | 62.458 | 12 / 1 | 6.008 | 31.895 |
+| Control 2 | 5.068 | 42.680 | 10 / 0 | 24.180 | 48.882 |
+
+In both controls the longest load frame was CPU rendering, at 45.2 and 41.5 ms. With the grid it moved to submission, at 33.1 and 55.7 ms. Control 2 was also about twice as slow at the median in the stationary view and flight at distance 32. The cause is unknown, so its flight result is not evidence for the grid. Every run reached 1,057 and 3,725 chunks with no missing positions.
+
+`-PworldTest=grid` moves the camera one section at a time along X, along Z and diagonally, across positive and negative coordinates. It then teleports away and back. With the switch off and on, all 6,936 sections had the right position and lookup at each of eight stops. Frames after the return matched the first frame exactly within each run. A block edit appeared afterwards. Add `-PsectionGrid -PrunSuffix=on` for the second client. JVM tests compare the moved columns with a full reposition at radii 2, 8, 16 and 32.
+
+The paired `life` clients requested all five switches. The base run enabled the grid and the Sodium 0.9.4+mc26.4 run checked that it stayed off. Both completed three resizes, three resource reloads, a Nether round trip and shutdown. The hidden client skipped minimize and fullscreen. The cost of a single one-section move was not timed separately, and no weak PC has been tested.
+
 ### Object visibility and animation
 
 [EntityCulling](https://github.com/tr7zw/EntityCulling) already checks visibility asynchronously. [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) batches immediate rendering, including particles and block entities. The switches in the README skip overlapping work when these mods are present. Only Sodium was tested here.
