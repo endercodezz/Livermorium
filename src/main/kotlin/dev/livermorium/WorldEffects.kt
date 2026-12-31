@@ -300,14 +300,14 @@ object WorldEffects {
         val ratio = active?.ratio ?: 1.0
         if (!running || split || consistentDepth || active == null || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
-            active?.skipUpscale()
+            active?.skipPost()
             draw()
             return
         }
         if (ratio == 1.0) {
             renderedWidth = output.width
             draw()
-            if (chain === active && active.nativeSharpen) {
+            if (chain === active && active.nativePost) {
                 try { active.resolveWorld(output, output) } catch (e: Exception) { fail(e) }
             }
             return
@@ -391,6 +391,7 @@ object WorldEffects {
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val sharpness = Fsr.strength(ratio > 1.0)
+                val smaa = ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
@@ -405,7 +406,7 @@ object WorldEffects {
                         plan.itemIds
                         plan.entityIds
                         plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,
-                            if (traced) RayShaders() else null)
+                            if (traced) RayShaders() else null, if (smaa) Smaa else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e

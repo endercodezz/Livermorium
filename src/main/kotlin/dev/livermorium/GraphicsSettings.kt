@@ -22,7 +22,7 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
 
     override fun init() {
         val x = width / 2 - 110
-        val y = height / 2 - 64
+        val y = height / 2 - 76
         val quality = Preferences.read("@quality", "custom")
         val choices = listOf("custom", "performance", "balanced", "ultra")
         addRenderableWidget(Button.builder(ui("preset", ui(quality))) {
@@ -55,6 +55,14 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             override fun updateMessage() { message = ui("sharpness", (value * 100).roundToInt()) }
             override fun applyValue() { pending[upscale] = (value * 100).roundToInt() }
         }).active = WorldEffects.selected != "Off" && !WorldEffects.split
+        val smaa = Preferences.read("@smaa", "false") == "true"
+        val aa = if (upscale) ui("smaa_native") else ui("smaa", Component.translatable(
+            if (smaa) "options.on" else "options.off"))
+        addRenderableWidget(Button.builder(aa) {
+            Preferences.save("@smaa", (!smaa).toString())
+            WorldEffects.reload()
+            rebuildWidgets()
+        }.bounds(x, y + 120, 220, 20).build()).active = !upscale && WorldEffects.selected != "Off" && !WorldEffects.split
         val sunlight = WorldEffects.selected == "Sunlight"
         val kinds = WorldEffects.rayModes
         val enabled = sunlight && kinds.size > 1
@@ -71,16 +79,16 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             Preferences.save("@rays", kinds[(kinds.indexOf(rays) + 1) % kinds.size])
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 120, 220, 20).build()).active = enabled
+        }.bounds(x, y + 144, 220, 20).build()).active = enabled
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(x, y + 152, 220, 20).build())
+            .bounds(x, y + 170, 220, 20).build())
     }
 
     override fun extractRenderState(g: GuiGraphicsExtractor) {
         super.extractRenderState(g)
-        g.centeredText(font, title, width / 2, height / 2 - 98, -1)
+        g.centeredText(font, title, width / 2, height / 2 - 108, -1)
         val time = Client.frameMs
         val text = if (time > 0) ui("interval", "%.2f".format(time)) else ui("no_samples")
-        g.centeredText(font, text, width / 2, height / 2 - 80, 0xff77e8ce.toInt())
+        g.centeredText(font, text, width / 2, height / 2 - 92, 0xff77e8ce.toInt())
     }
 }

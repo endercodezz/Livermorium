@@ -88,7 +88,7 @@ void main() {
 }"""
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
-internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null) {
+internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -185,36 +185,83 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private lateinit var rcas: CompiledRenderPipeline
     private var reconstructed: Image? = null
 
-    val nativeSharpen get() = ratio == 1.0 && utilities.fsr != null
+    val nativePost get() = ratio == 1.0 && (utilities.fsr != null || utilities.smaa != null)
+    private lateinit var edgePipeline: CompiledRenderPipeline
+    private lateinit var weightPipeline: CompiledRenderPipeline
+    private lateinit var blendPipeline: CompiledRenderPipeline
+    private lateinit var area: Image
+    private lateinit var search: Image
+    private var edges: Image? = null
+    private var weights: Image? = null
 
-    fun resolveWorld(input: RenderTarget, output: RenderTarget) {
-        val fsr = checkNotNull(utilities.fsr)
-        val w = output.width
-        val h = output.height
-        if (fsr.strength > 0 && (reconstructed?.width != w || reconstructed?.height != h)) {
-            reconstructed?.close()
-            reconstructed = Image(device, "lv-rcas-input", format, w, h)
-        }
-        phases[3].measure {
-            if (!nativeSharpen) timed("lv/upscale") {
-                blit("EASU", easu, reconstructed?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, nearest,
-                    input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+    private fun smooth(main: RenderTarget, result: Image, copyBack: Boolean) {
+        val w = main.width
+        val h = main.height
+        val edge = checkNotNull(edges)
+        val weight = checkNotNull(weights)
+        val color = main.colorTextureView!!
+        MemoryStack.stackPush().use { stack ->
+            val metrics = stack.malloc(16).putFloat(1f / w).putFloat(1f / h).putFloat(w.toFloat()).putFloat(h.toFloat()).flip()
+            timed("lv/smaa edges") {
+                fullscreen("edges", edgePipeline, RenderPassLayout.simple("edges", GpuFormat.RG8_UNORM, 1), listOf(edge.view)) {
+                    it.setUniform("source", color, linear)
+                    it.pushConstants(metrics.rewind())
+                }
             }
-            if (fsr.strength > 0) timed("lv/sharpen") {
-                val source = checkNotNull(reconstructed)
-                // At native size the world is already in the destination. Never sample the active attachment.
-                if (nativeSharpen) device.createCommandEncoder().copyTextureToTexture(
-                    input.colorTexture!!, source.texture, 0, 0, 0, 0, 0, w, h)
-                blit("RCAS", rcas, output.colorTextureView!!, format, source.view, nearest,
-                    fsr.stops, 0f, 0f, 0f)
+            timed("lv/smaa weights") {
+                fullscreen("weights", weightPipeline, RenderPassLayout.simple("weights", GpuFormat.RGBA8_UNORM, 1), listOf(weight.view)) {
+                    it.setUniform("source", edge.view, linear)
+                    it.setUniform("area", area.view, linear)
+                    it.setUniform("search", search.view, linear)
+                    it.pushConstants(metrics.rewind())
+                }
+            }
+            timed("lv/smaa blend") {
+                fullscreen("blend", blendPipeline, RenderPassLayout.simple("blend", format, 1), listOf(result.view)) {
+                    it.setUniform("source", color, linear)
+                    it.setUniform("weights", weight.view, linear)
+                    it.pushConstants(metrics.rewind())
+                }
+                if (copyBack) device.createCommandEncoder().copyTextureToTexture(
+                    result.texture, main.colorTexture!!, 0, 0, 0, 0, 0, w, h)
             }
         }
     }
 
-    /** Both post-processing passes are bypassed for this frame. */
-    fun skipUpscale() {
+    fun resolveWorld(input: RenderTarget, output: RenderTarget) {
+        val fsr = utilities.fsr
+        val w = output.width
+        val h = output.height
+        val sharpen = fsr?.takeIf { it.strength > 0 }
+        if ((utilities.smaa != null || sharpen != null) && (reconstructed?.width != w || reconstructed?.height != h)) {
+            releasePostTargets()
+            reconstructed = Image(device, "lv-post", format, w, h)
+            if (utilities.smaa != null) {
+                edges = Image(device, "lv-edges", GpuFormat.RG8_UNORM, w, h)
+                weights = Image(device, "lv-weights", GpuFormat.RGBA8_UNORM, w, h)
+            }
+        }
+        phases[3].measure {
+            if (utilities.smaa != null) smooth(input, checkNotNull(reconstructed), sharpen == null)
+            if (!nativePost) timed("lv/upscale") {
+                blit("EASU", easu, reconstructed?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, nearest,
+                    input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+            }
+            if (sharpen != null) timed("lv/sharpen") {
+                val source = checkNotNull(reconstructed)
+                // At native size the world is already in the destination. Never sample the active attachment.
+                if (nativePost && utilities.smaa == null) device.createCommandEncoder().copyTextureToTexture(
+                    input.colorTexture!!, source.texture, 0, 0, 0, 0, 0, w, h)
+                blit("RCAS", rcas, output.colorTextureView!!, format, source.view, nearest,
+                    sharpen.stops, 0f, 0f, 0f)
+            }
+        }
+    }
+
+    /** The world bypasses all post-processing passes for this frame. */
+    fun skipPost() {
         phases[3].ms = 0f
-        listOf("lv/upscale", "lv/sharpen").forEach { passes[it]?.used = false }
+        listOf("lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend").forEach { passes[it]?.used = false }
     }
 
     private val sharp = HashMap<Int, GpuSampler>()
@@ -434,6 +481,24 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         batches.firstOrNull()?.let {
             featurePipelines[it] = compile(it)
             return batches.size
+        }
+        utilities.smaa?.let {
+            if (!::edgePipeline.isInitialized) {
+                edgePipeline = own(utility("edges", it.edges, GpuFormat.RG8_UNORM))
+                return 3
+            }
+            if (!::weightPipeline.isInitialized) {
+                area = own(Image(device, "lv-area", GpuFormat.RG8_UNORM, 160, 560))
+                search = own(Image(device, "lv-search", GpuFormat.R8_UNORM, 64, 16))
+                upload(area, it.area)
+                upload(search, it.search)
+                weightPipeline = own(utility("weights", it.weights, GpuFormat.RGBA8_UNORM, samplers = listOf("source", "area", "search")))
+                return 2
+            }
+            if (!::blendPipeline.isInitialized) {
+                blendPipeline = own(utility("blend", it.blend, format, samplers = listOf("source", "weights")))
+                return 1
+            }
         }
         if (!::depthPipeline.isInitialized) {
             utilities.fsr?.let {
@@ -1219,9 +1284,17 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun releaseTargets() {
+    private fun releasePostTargets() {
+        edges?.close()
+        edges = null
+        weights?.close()
+        weights = null
         reconstructed?.close()
         reconstructed = null
+    }
+
+    private fun releaseTargets() {
+        releasePostTargets()
         comparison?.close()
         comparison = null
         previousVanilla = null
