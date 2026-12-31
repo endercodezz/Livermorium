@@ -680,7 +680,8 @@ object WorldSmoke {
 
     private suspend fun SequenceScope<() -> Boolean>.image() {
         if (!Client.timing) Client.toggle()
-        for (improved in listOf(false, true)) {
+        // The game's improved transparency does not pass validation by itself.
+        for (improved in listOfNotNull(false, true.takeIf { System.getenv("VK_INSTANCE_LAYERS") == null })) {
             mc.options.improvedTransparency().set(improved)
             val mode = if (improved) "oit" else "classic"
             yield(after(1500))
