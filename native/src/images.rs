@@ -158,7 +158,7 @@ impl Image {
     }
 }
 
-/// One "texture.<stage>.<sampler>" entry with raw 3D data.
+/// One "texture.<stage>.<sampler>" entry with raw 2D or 3D data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Volume {
     prefix: String,
@@ -174,8 +174,14 @@ pub struct Volume {
 impl Volume {
     fn parse(prefix: &str, sampler: &str, spec: &str, files: &Sources) -> Result<Self> {
         let words: Vec<_> = spec.split_whitespace().collect();
-        let [path, "TEXTURE_3D", internal, x, y, z, channels, ty] = words.as_slice() else {
-            return Err("malformed TEXTURE_3D".into());
+        let (path, internal, x, y, depth, channels, ty) = match words.as_slice() {
+            [path, "TEXTURE_3D", internal, x, y, z, channels, ty] => {
+                (path, internal, x, y, dimension(z)?, channels, ty)
+            }
+            [path, "TEXTURE_2D", internal, x, y, channels, ty] => {
+                (path, internal, x, y, 0, channels, ty)
+            }
+            _ => return Err("malformed raw texture".into()),
         };
         let format = match (*internal, *channels, *ty) {
             ("R8", "RED", "UNSIGNED_BYTE") => "R8_UNORM",
@@ -184,9 +190,10 @@ impl Volume {
             ("RGB16F", "RGB", "HALF_FLOAT") => "RGB16_FLOAT",
             _ => return Err("unsupported raw volume format".into()),
         };
-        let size = [dimension(x)?, dimension(y)?, dimension(z)?];
-        let texels: u64 = size.iter().map(|n| u64::from(*n)).product();
-        if size.iter().any(|n| *n > 256) || texels > 2 << 20 {
+        let size = [dimension(x)?, dimension(y)?, depth];
+        let texels: u64 = size.iter().map(|n| u64::from((*n).max(1))).product();
+        let limit = if depth == 0 { 4096 } else { 256 };
+        if size.iter().any(|n| *n > limit) || texels > 2 << 20 {
             return Err("volume exceeds the texture budget".into());
         }
         let options: String = files
@@ -256,14 +263,20 @@ impl Images {
                 }
             } else if let Some((prefix, name)) =
                 key.strip_prefix("texture.").and_then(|s| s.split_once('.'))
-                && spec.split_whitespace().nth(1) == Some("TEXTURE_3D")
+                && matches!(
+                    spec.split_whitespace().nth(1),
+                    Some("TEXTURE_2D" | "TEXTURE_3D")
+                )
             {
                 // Packs append ".1" to declare a volume beside a 2D texture of the same name.
                 let sampler = name.split_once('.').map_or(name, |(base, _)| base);
                 match Volume::parse(prefix, sampler, spec, files) {
                     Ok(volume) => {
-                        all.volumes
-                            .retain(|v| v.prefix != prefix || v.sampler != sampler);
+                        all.volumes.retain(|v| {
+                            v.prefix != prefix
+                                || v.sampler != sampler
+                                || (v.size[2] == 0) != (volume.size[2] == 0)
+                        });
                         all.volumes.push(volume);
                     }
                     Err(reason) => {
@@ -324,11 +337,12 @@ impl Scope<'_> {
             image.check(ty)?;
             return Ok(Some(image.resource()));
         }
-        if ty == Some(("", true)) {
-            let volume = all
-                .volumes
-                .iter()
-                .rposition(|v| v.sampler == name && self.program.starts_with(&v.prefix));
+        if let Some(("", volume_sampler)) = ty {
+            let volume = all.volumes.iter().rposition(|v| {
+                v.sampler == name
+                    && (v.size[2] != 0) == volume_sampler
+                    && self.program.starts_with(&v.prefix)
+            });
             if let Some(index) = volume {
                 return Ok(Some(format!("volume{index}")));
             }
@@ -502,6 +516,35 @@ mod tests {
         ]);
         assert!(Images::check_budget(all.images[..4].iter()).is_ok());
         assert!(Images::check_budget(all.images.iter()).is_err());
+    }
+
+    #[test]
+    fn raw_textures_share_a_name_across_dimensions() {
+        let all = parse(&[
+            (
+                "texture.composite.lut",
+                "a.dat TEXTURE_2D R8 1024 32 RED UNSIGNED_BYTE",
+            ),
+            (
+                "texture.composite.lut.1",
+                "b.dat TEXTURE_3D R8 8 8 8 RED UNSIGNED_BYTE",
+            ),
+        ]);
+        let scope = all.scope("composite2");
+        assert_eq!(
+            scope.sampler("lut", "sampler2D").unwrap().as_deref(),
+            Some("volume0")
+        );
+        assert_eq!(
+            scope.sampler("lut", "sampler3D").unwrap().as_deref(),
+            Some("volume1")
+        );
+        assert_eq!(all.volumes[0].size, [1024, 32, 0]);
+        let big = parse(&[(
+            "texture.composite.lut",
+            "a.dat TEXTURE_2D R8 4096 4096 RED UNSIGNED_BYTE",
+        )]);
+        assert!(big.scope("composite").sampler("lut", "sampler2D").is_err());
     }
 
     #[test]

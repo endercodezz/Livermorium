@@ -1146,7 +1146,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 path: value.clone(),
                 volume: None,
             });
-        } else if value.split_whitespace().nth(1) == Some("TEXTURE_3D") {
+        } else if matches!(
+            value.split_whitespace().nth(1),
+            Some("TEXTURE_2D" | "TEXTURE_3D")
+        ) {
             continue;
         } else {
             notes.push(format!("texture {}", clip(value)));

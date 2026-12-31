@@ -543,6 +543,7 @@ object WorldSmoke {
                     image.field = density rgba rgba8 unsigned_byte true false 8 8 8
                     image.ids = id_sampler red_integer r8ui unsigned_byte true false 4 5 6
                     image.table = table_sampler rgba rgba16f half_float false false 3 2
+                    texture.composite.ramp2d = ramp.dat TEXTURE_2D R8 4 2 RED UNSIGNED_BYTE
                     texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE
                     texture.composite.colortex6.1 = edge.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE
                     size.buffer.colortex2 = 0.5 0.25
@@ -591,7 +592,7 @@ object WorldSmoke {
                     uniform sampler3D colortex5;
                     uniform sampler3D colortex6;
                     uniform usampler3D id_sampler;
-                    uniform sampler2D table_sampler;
+                    uniform sampler2D table_sampler, ramp2d;
                     uniform sampler2D colortex2, colortex3;
                     uniform float viewWidth, viewHeight;
                     void main() {
@@ -608,6 +609,7 @@ object WorldSmoke {
                         if (texture(colortex6, vec3(0.5,0.5,0.45)).r > 0.01) bad |= 32;
                         ivec2 part = ivec2(viewWidth * 0.5, viewHeight * 0.25);
                         if (textureSize(colortex2, 0) != part || textureSize(colortex3, 0) != ivec2(40, 30)) bad |= 64;
+                        if (abs(texelFetch(ramp2d, ivec2(1,1), 0).r - 0.502) > 0.01) bad |= 128;
                         if (bad != 0) v = vec4(0.0, 0.0, float(bad) / 255.0, 1.0);
                         imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),v);
                     }

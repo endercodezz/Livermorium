@@ -52,7 +52,7 @@ internal class TexturePlan(val resource: String, val prefix: String, val path: S
             "RGBA16_FLOAT" -> 8
             else -> error("Unknown volume format")
         }
-        val count = width * height * depth
+        val count = width * height * maxOf(1, depth)
         require(bytes.size == count * stride) { "Wrong byte count for $path" }
         if (stride != 6) return bytes
         // RenderPearl uses RGBA for an RGB half-float texture. Fill alpha with 1.0.
