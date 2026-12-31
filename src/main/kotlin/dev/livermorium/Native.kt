@@ -22,10 +22,12 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 7)
+        check(abi() == 8)
     }
 
     external fun abi(): Int
+    /** One decision per local send batch. Zero keeps the game's selection. */
+    external fun chunkLimit(credit: Float, outstanding: Int, previous: Int, elapsed: Long, age: Long): Int
     external fun plan(source: String): String
     /** Pack one frame of schema-ordered values into the plan's std140 block. */
     external fun uniforms(id: Long, values: FloatArray): ByteArray

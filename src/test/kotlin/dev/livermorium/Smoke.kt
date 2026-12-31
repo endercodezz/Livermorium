@@ -16,6 +16,8 @@ class Smoke {
         val temp = Path.of(".tmp").toAbsolutePath()
         Native.load(temp)
         try {
+            check(Native.chunkLimit(64f, 0, 32, 2_000_000, 0) == 16)
+            check(Native.chunkLimit(Float.NaN, 0, 32, 0, 0) == 0)
             check("p95 1.00" in Native.submit(800, 600, true, LongArray(60) { 1_000_000 }))
             check("gen 2 | 0 frames" in Native.submit(801, 600, false, longArrayOf()))
             check(Native.probe(LongArray(5), byteArrayOf()).startsWith("Error:"))

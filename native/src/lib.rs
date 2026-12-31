@@ -1,3 +1,4 @@
+mod chunks;
 mod core;
 mod dispatch;
 mod glsl;
@@ -40,7 +41,20 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    7
+    8
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_chunkLimit(
+    _: JNIEnv,
+    _: JObject,
+    credit: f32,
+    outstanding: i32,
+    previous: i32,
+    elapsed: i64,
+    age: i64,
+) -> i32 {
+    catch_unwind(|| chunks::limit(credit, outstanding, previous, elapsed, age)).unwrap_or(0)
 }
 
 /// Byte results have no room for a message, so failures raise a Java exception.

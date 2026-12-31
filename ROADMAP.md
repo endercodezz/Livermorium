@@ -129,9 +129,9 @@ Record screenshots and GPU timings with each effect on and off in [validation](d
 
 Make the game itself faster, with or without shaders. The game can be slow before any shader runs, so fast shaders alone are not enough.
 
-Only the client changes. Mob behavior, redstone and world generation stay as they are. Every optimization has a switch, and turns itself off when another mod already does the same job.
+These changes ship with the client. Local chunk delivery also runs on its integrated server for the host's in-memory connection. Mob behavior, redstone and world generation stay as they are. Each optimization has a switch and disables itself for known conflicting mods.
 
-See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All three experiments are opt-in.
+See [measurements and test conditions](docs/validation.md#client-workloads-at-16-and-32-chunks). All four experiments are opt-in.
 
 Measure first:
 
@@ -151,7 +151,8 @@ Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast 
 - [x] M: Draw chests, signs and other block entities in batches. [Paired GPU tests](docs/validation.md#block-entity-batches) verify existing grouping for seven types, including sign text, Sunlight shadows and a ZIP pack.
 - [x] S: Update distant animations less often. The opt-in pose switch [reuses leg rotations](docs/validation.md#distant-walk-cycles) for adult cows and pigs at least 48 blocks away, with early updates for rapid changes.
 - [x] M: Draw particles in batches and skip the ones outside the view. Verified the existing quad particle path with and without Sodium.
-- [ ] M: Smooth out stutter while chunks load. The [timed budget](docs/validation.md#timed-section-budget) improved 32-chunk load p99 in two runs, but frames over 50 ms remain. [Frame traces](docs/validation.md#frame-stall-comparison) show delays during chunk handling, command submission and GC. Packet pacing remains a test experiment.
+- [x] M: Limit [local chunk delivery](docs/validation.md#local-chunk-delivery) before serialization. Verify the batch ceiling and coverage at distances 16 and 32.
+- [ ] M: Smooth out remaining stalls during chunk loading. Separate CPU render work during view changes from submission waits and GC. The [section budget](docs/validation.md#timed-section-budget) and smaller local batches still leave frames over 50 ms. Client packet pacing remains a [benchmark experiment](docs/validation.md#frame-stall-comparison).
 
 Decide after measuring:
 

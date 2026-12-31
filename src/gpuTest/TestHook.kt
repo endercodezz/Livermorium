@@ -107,6 +107,11 @@ abstract class ObjectProbe {
 
 @Mixin(net.minecraft.client.multiplayer.ClientPacketListener::class)
 abstract class ChunkProbe {
+    @Inject(method = ["handleChunkBatchFinished"], at = [At("HEAD")])
+    private fun batch(packet: net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket, ci: CallbackInfo) {
+        WorldSmoke.batchSizes.accumulateAndGet(packet.batchSize(), ::maxOf)
+    }
+
     // The network thread exits at ensureRunningOnSameThread before reaching the first coordinate.
     @Inject(method = ["handleLevelChunkWithLight"], at = [At("INVOKE", target =
         "Lnet/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket;x()I", ordinal = 0)])
