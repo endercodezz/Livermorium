@@ -8,6 +8,14 @@ RenderPearl owns presentation and frame rendering. DeviceInfo supplies backend, 
 
 The basic module probe compiles built-in GLSL 450 with Minecraft's LWJGL shaderc binding. Kotlin releases compiler and result objects in finally blocks. It passes copied SPIR-V, two borrowed handles and three dispatch addresses from the same live LWJGL device to Rust in one call. Rust uses ash Vulkan types, queries heap sizes and creates a VkShaderModule. The module never enters a pipeline or submission, so it is destroyed immediately. No device, queue, instance or swapchain is created. Raw pointers are trusted only for this synchronous call. A bad pointer or driver fault cannot be recovered by catching a panic.
 
+## Local chunk delivery
+
+The optional `localChunks` switch applies to the integrated server's in-memory connection. The client thread measures full chunk handling after the network handoff. Every eight chunks it publishes an immutable pair of elapsed time and completion timestamp. A level clear or a one-second gap resets the sample. The server never reads the client world, packet queue or render state.
+
+The sender calls Rust once per nonempty ready list. It supplies vanilla send credit, outstanding batch count, the previous ceiling and the latest sample. The scheduler targets 4 ms of handler work, starts with a target of 16 chunks when timing is unavailable, and caps growth at four chunks per batch. The maximum is 32, 16, 10 or 8 chunks with zero, one, two or at least three outstanding batches. The game's credit can reduce this further. A stale sample expires after one second. Invalid credit or a native panic leaves the original selection intact.
+
+Minecraft orders ready chunks by distance. The hook shortens that list before the game removes entries from its pending set. Deferred positions stay in the game's ownership and can still be dropped or reprioritized when the player moves. Serialization, packet order within the selected prefix, acknowledgements and disconnect handling stay with the game. Multiple batches can reach one frame. The controller cannot interrupt a running handler.
+
 ## Vulkan ray diagnostic
 
 Before device creation, RayFeatureHooks adds one optional RenderPearl feature set. It groups KHR ray queries, acceleration structures, deferred host operations and the core Vulkan 1.2 buffer device address feature. The Vulkan 1.2 structure is shared with the game. No ray tracing pipeline or shader binding table is required. The menu compares physical support with the feature set selected by the live device and distinguishes unknown, unsupported, supported but disabled, and enabled. Only the test confirms execution.

@@ -333,6 +333,52 @@ In the G1 repeat, the two intervals before the peak handled 15 and 18 chunks in 
 
 Other stalls have different causes. In the G1 run without pacing, 39.86 ms of a 42.79 ms interval went to submission with no measured GC overlap. On the 32-chunk flight, six of seven slow G1 intervals overlapped GC. ZGC without pacing had one slow flight interval and no such overlap. These are short samples with variable worker completion and chunk delivery. The runs reached 3,725 chunks in the stationary 32-chunk view. Neither pacing policy consistently improved load p99. Keep them in the benchmark and measure submission waits separately before changing the renderer.
 
+### Local chunk delivery
+
+The largest 32-chunk load burst took 29.5–32.8 ms in the controls and 4.3–5.5 ms with local delivery limits. The 16-chunk load p99 rose in both pairs. Keep this option off by default. The 32-chunk runs still had frames over 50 ms.
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 1920×1080, VSync and effects off, no other mods. The same seed and route as the [client workloads](#client-workloads-at-16-and-32-chunks) ran in four fresh directories. Both settings used the section budget and JFR. The client packet pacing experiment stayed disabled.
+
+Run the following from the README environment. The order reverses in the second pair.
+
+```powershell
+foreach ($variant in "streambase", "stream1", "stream2", "streambase2") {
+    $options = @("-PgpuTest", "-PworldTest=bench", "-PchunkBudget", "-PstallProfile", "-PrunSuffix=$variant")
+    if ($variant -in "stream1", "stream2") { $options += "-PlocalChunks" }
+    .\gradlew.bat --project-cache-dir .tmp/project runClient @options
+    if ($LASTEXITCODE) { throw "Failed $variant" }
+}
+$files = foreach ($variant in "streambase", "stream1", "stream2", "streambase2") {
+    foreach ($scene in "load-16", "flight-16", "load-32", "flight-32") {
+        ".tmp/gpu-run-bench-$variant/$scene.csv"
+    }
+}
+cargo run --locked --example chunk_stalls -- $files
+```
+
+Each row covers the first five seconds of loading at distance 32. The peak column gives the most cumulative client chunk handling time in one frame interval. Counts above 16.67 and 50 ms refer to whole intervals. The final column is the GC overlap of the longest interval.
+
+| Run | Total handled | Max per interval | Peak (ms) | p99 (ms) | >16.67 / >50 ms | Longest (ms) | GC (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,315 | 252 | 32.830 | 5.190 | 9 / 1 | 63.955 | 4.412 |
+| Limited 1 | 1,189 | 32 | 4.297 | 5.037 | 9 / 1 | 71.948 | 0.000 |
+| Limited 2 | 1,163 | 43 | 5.483 | 6.734 | 11 / 2 | 79.970 | 13.600 |
+| Control 2 | 1,186 | 265 | 29.529 | 7.714 | 11 / 2 | 91.906 | 18.239 |
+
+The longest interval in each row spent most of its time in CPU rendering. In Limited 1 that phase took 68.013 ms, with no measured GC or thread wait overlap. The trace cannot isolate the cause within that phase. The largest individual batch in both limited runs was 32 chunks. Several batches can arrive between frames. Smaller batches can postpone distant terrain, and fewer chunks arrived in the first five seconds of both limited runs.
+
+The remaining measurements are p99 frame intervals in ms.
+
+| Scene | Control 1 | Limited 1 | Limited 2 | Control 2 |
+| --- | ---: | ---: | ---: | ---: |
+| Load 16 | 2.479 | 3.475 | 3.828 | 3.641 |
+| Flight 16 | 2.242 | 4.211 | 3.528 | 3.279 |
+| Flight 32 | 6.781 | 8.803 | 6.531 | 6.942 |
+
+All four stationary views reached 1,057 and 3,725 chunks. Limited 2 also checked every coordinate in the game's tracking view after the stationary sample and found zero missing positions at both distances. The check reads only already loaded chunks. A separate Rust test suite for the CSV reader runs with `cargo test --locked --example chunk_stalls`. It checks the frame time sum, handles traces with and without JFR, and rejects incomplete rows.
+
+The paired `life` clients requested all four experimental switches. The base run enabled local delivery and the Sodium 0.9.4+mc26.4 run checked that it stayed disabled. Both completed three resizes, three resource reloads, a Nether round trip and shutdown. The hidden client skipped minimize and fullscreen. No remote player joined during testing.
+
 ### Object visibility and animation
 
 [EntityCulling](https://github.com/tr7zw/EntityCulling) already checks visibility asynchronously. [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) batches immediate rendering, including particles and block entities. The switches in the README skip overlapping work when these mods are present. Only Sodium was tested here.
