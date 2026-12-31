@@ -227,6 +227,7 @@ object WorldSmoke {
             "compute" -> compute()
             "kernels" -> kernels()
             "lights" -> lights()
+            "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
             "terrain" -> terrain()
@@ -854,9 +855,9 @@ object WorldSmoke {
     }
 
     /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */
-    private suspend fun SequenceScope<() -> Boolean>.lights() {
-        val pack = Path.of("../packs/photon-shader.zip")
-        check(Files.exists(pack)) { "Place photon-shader.zip in .tmp/packs" }
+    private suspend fun SequenceScope<() -> Boolean>.lights(voxels: Boolean = false) {
+        val pack = Path.of(if (voxels) "../packs/rethinking-voxels.zip" else "../packs/photon-shader.zip")
+        check(Files.exists(pack)) { "Place ${pack.fileName} in .tmp/packs" }
         val source = "zip:" + pack.toAbsolutePath().normalize()
         if (!Client.timing) Client.toggle()
         packScene()
@@ -876,18 +877,29 @@ object WorldSmoke {
         command("setblock -4 200 6 redstone_torch")
         command("setblock 4 200 6 soul_lantern")
         yield(after(1500))
-        val tint = listOf("false", "true").map { colored ->
-            Preferences.save("COLORED_LIGHTS", colored)
-            WorldEffects.choose(source)
-            healthy("colored lights $colored")
-            shootScene("night-$colored")
-            // Packs replace the frame with a message when they miss a feature. The sky above stays dark otherwise.
-            val sky = shots.getValue("night-$colored")[shotWidth / 2 + shotWidth * 20].let { it and 255 }
-            check(sky < 160) { "The night sky is $sky bright" }
-            // How much redder the floor is beside the red torch than beside the blue lantern.
-            fun red(x: Double) = shots.getValue("night-$colored")[index(x, 200.0, 5.0)].let {
+        // Compare the red-to-blue ratio beside each light on the same white floor.
+        fun tint(shot: String): Double {
+            fun red(x: Double) = shots.getValue(shot)[index(x, 200.0, 5.0)].let {
                 (it shr 16 and 255).toDouble() / maxOf(1, it and 255) }
-            (red(-3.5) / red(4.5)).also { println("WORLD tint $colored $it") }
+            return (red(-3.5) / red(4.5)).also { println("WORLD tint $shot $it") }
+        }
+        if (voxels) {
+            healthy("night")
+            shootScene("night")
+            check(WorldEffects.casters > 0)
+            check(tint("night") > 1.5) { "Missing voxel lighting" }
+        } else {
+            val ratios = listOf("false", "true").map { colored ->
+                Preferences.save("COLORED_LIGHTS", colored)
+                WorldEffects.choose(source)
+                healthy("colored lights $colored")
+                shootScene("night-$colored")
+                // Packs replace the frame with a message when they miss a feature.
+                val sky = shots.getValue("night-$colored")[shotWidth / 2 + shotWidth * 20].let { it and 255 }
+                check(sky < 160) { "The night sky is $sky bright" }
+                tint("night-$colored")
+            }
+            check(ratios[1] > ratios[0] * 1.2) { "Lights have no color of their own: $ratios" }
         }
         for ((w, h) in listOf(1100 to 620, 854 to 480)) {
             SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
@@ -904,7 +916,6 @@ object WorldSmoke {
             healthy(dimension)
             shoot(dimension)
         }
-        check(tint[1] > tint[0] * 1.2) { "Lights have no color of their own: $tint" }
     }
 
     /** Resize, reload, both dimensions and shutdown with packs that own terrain passes. */

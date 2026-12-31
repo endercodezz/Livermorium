@@ -417,10 +417,18 @@ Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan at 854×480, hid
 - `compute`, `features` and `uniforms` passed under validation. `terrain`, `life`, `image`, `sky` and `packs` passed without it.
 - With `IS_IRIS` defined, the ground differed from Iris by a mean of 2.35 to 2.59 in BSL and 1.80 to 1.87 in Complementary Reimagined over two runs. The [earlier values](#image) were 2.70 and 2.33.
 
-Photon has not been compared with Iris. At the time of this Photon run, `currentRenderedItemId` still read zero. Lightning, AMD and Intel GPUs and devices without the optional features were not tested. Rethinking Voxels stops at its geometry shader for shadows.
+Photon has not been compared with Iris. At the time of this Photon run, `currentRenderedItemId` still read zero. Lightning, AMD and Intel GPUs and devices without the optional features were not tested. At that point Rethinking Voxels stopped at its geometry shader for shadows.
 
 ## Rendered item IDs
 
 On Windows with Minecraft 26.4.1, Vulkan, RTX 5060 Ti and driver 610.88, run the hidden client with `-PgpuTest -PworldTest=features -PrunSuffix=renderid`. At 854×480 the test pack colored 34,986 pixels blue for a held diamond sword (item 31) and 3,078 magenta for dropped stone (item 32). The stone also had to retain entity ID 13. The pig, slime, armor stand, chest and map checks passed. This run used vanilla geometry without Sodium or validation layers.
 
 The `life` run passed at 640×480, 1100×620 and 854×480, including resource reload and shutdown. Both runs used a hidden window, so minimize and fullscreen were skipped. Photon was not retested with these IDs.
+
+## Rethinking Voxels in a world
+
+Windows 11, RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, hidden 854×480 window, vanilla terrain. Put Rethinking Voxels r0.1-beta9 in `.tmp/packs/rethinking-voxels.zip` and run `runClient -PgpuTest -PworldTest=voxels` with the README build environment and the default pack settings. The tested ZIP had SHA-256 `a8cd9d4338c7d3d1fffecc4525348a31ea3d219ef31382c51d5ddc3b4b0114e1`.
+
+The client ran 22 passes. The day shot showed tree shadows and water reflections. At night the red-to-blue ratio on white concrete beside the redstone torch was 2.96 times the ratio beside the soul lantern. The test requires a ratio above 1.5 and a nonempty shadow caster list. The pack stayed active at 1100×620, back at 854×480, after resource reload and through the Nether, End and Overworld. The loader confirmed the Khronos device layer. Synchronization validation was enabled and no Vulkan validation errors were reported through shutdown.
+
+Support remains partial. The client listed the Distant Horizons programs, glowing entities and lines as unsupported. It also reported zero values for some camera and object uniforms, including `currentRenderedItemId` outside tagged geometry. These checks do not measure parity with Iris. Sodium, other GPU vendors and Minecraft 26.4 were not tested in this run.

@@ -113,8 +113,8 @@ impl Image {
             [x, y, z] => [dimension(x)?, dimension(y)?, dimension(z)?],
             _ => return Err("expected two or three dimensions".into()),
         };
-        // Every Vulkan device allows this much for 2D and 3D images.
-        let limit = if size[2] == 0 { 4096 } else { 256 };
+        // The client checks volumes against the device limit before allocation.
+        let limit = if size[2] == 0 { 4096 } else { 512 };
         if size.iter().any(|n| *n > limit) {
             return Err(format!("larger than {limit} texels on one side"));
         }
@@ -281,6 +281,7 @@ impl Images {
 
     pub fn scope<'a>(&'a self, program: &'a str) -> Scope<'a> {
         Scope {
+            props: &[],
             images: Some(self),
             program,
         }
@@ -303,6 +304,7 @@ impl Images {
 /// The images one program can name.
 #[derive(Clone, Copy, Default)]
 pub struct Scope<'a> {
+    pub props: &'a [(String, String)],
     images: Option<&'a Images>,
     program: &'a str,
 }
@@ -348,6 +350,26 @@ impl Scope<'_> {
         binding: u32,
     ) -> Result<(String, String)> {
         let all = self.images.ok_or("Storage images are unsupported")?;
+        if let Some(index) = name
+            .strip_prefix("colorimg")
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|n| *n < 32)
+        {
+            let format = match (ty, written) {
+                ("uimage2D", Some("r32ui")) => "R32_UINT",
+                ("image2D", Some("rgba8")) => "RGBA8_UNORM",
+                ("image2D", Some("rgba16f")) => "RGBA16_FLOAT",
+                _ => return Err(format!("Unsupported format for {name}")),
+            };
+            return Ok((
+                format!("colorimg{index}.{format}"),
+                format!(
+                    "layout({},set=0,binding={binding}) {} uniform {ty} {name};\n",
+                    written.unwrap(),
+                    memory.join(" ")
+                ),
+            ));
+        }
         let image = all.images.iter().find(|i| i.name == name);
         let image = image.ok_or_else(|| {
             let reason = all.refused.get(name).cloned();
@@ -443,7 +465,7 @@ mod tests {
     fn unusable_images_only_fail_where_they_are_used() {
         for spec in [
             "field rgba rgba8 unsigned_byte true false 0 8 8",
-            "field rgba rgba8 unsigned_byte true false 8 1 257",
+            "field rgba rgba8 unsigned_byte true false 8 1 513",
             "field rgba rgba8 unsigned_byte true false 8",
             "field rgba rgba8 unsigned_byte true true 1.0 1.0",
             "field rgba r8ui unsigned_byte true false 8 8 8",

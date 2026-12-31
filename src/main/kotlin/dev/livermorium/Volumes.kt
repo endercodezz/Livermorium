@@ -26,6 +26,14 @@ internal object Volumes {
         "fragmentStoresAndAtomics", "shaderStorageImageExtendedFormats", "shaderStorageImageWriteWithoutFormat")
         .map { VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, it) }.toSet())
 
+    @JvmField val geometry = FeatureSet("Livermorium shadow geometry", setOf(),
+        setOf(VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "geometryShader")))
+
+    /** Only set during synchronous compilation of one pack pipeline on the render thread. */
+    @JvmField val middle = ThreadLocal<com.mojang.renderpearl.api.pipeline.SpvModule>()
+    @JvmField val bounded = ThreadLocal.withInitial { false }
+    const val BUFFER = "storage:"
+
     /** Different blending for the targets of one program. */
     @JvmField val blending = FeatureSet("Livermorium blending", setOf(),
         setOf(VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "independentBlend")))
@@ -45,7 +53,11 @@ internal object Volumes {
     @JvmStatic fun own(info: CompiledRenderPipeline.CreateInfo) = info.name().startsWith("livermorium/")
 
     @JvmStatic fun descriptor(type: Int, uniform: CompiledRenderPipeline.CreateInfo.Uniform) =
-        if (type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && uniform.name().startsWith(STORE)) VK_DESCRIPTOR_TYPE_STORAGE_IMAGE else type
+        when {
+            type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && uniform.name().startsWith(STORE) -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+            type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && uniform.name().startsWith(BUFFER) -> VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+            else -> type
+        }
 
     fun <T> of(size: Int, block: () -> T): T {
         val old = depth.get()
@@ -55,6 +67,22 @@ internal object Volumes {
 
     fun supports(device: GpuDevice, set: FeatureSet) =
         ((device as DeviceAccess).livermoriumBackend() as RayDeviceAccess).livermoriumFeatures().contains(set)
+
+    fun checkLimits(device: GpuDevice, programs: List<Stage>) = MemoryStack.stackPush().use { stack ->
+        val backend = (device as DeviceAccess).livermoriumBackend() as VulkanDevice
+        val props = VkPhysicalDeviceProperties.malloc(stack)
+        vkGetPhysicalDeviceProperties(backend.vkDevice().physicalDevice, props)
+        val limits = props.limits()
+        for (stage in programs) {
+            val pass = stage.plan
+            if (pass.dispatch != null) continue
+            require(pass.targets.size <= limits.maxColorAttachments() &&
+                pass.images.size <= limits.maxPerStageDescriptorStorageImages() &&
+                pass.storage.size <= limits.maxPerStageDescriptorStorageBuffers() &&
+                (pass.targets.size + pass.images.size + pass.storage.size).toUInt() <= limits.maxFragmentCombinedOutputResources().toUInt()) {
+                "${pass.name}: too many attachments or storage resources for this GPU" }
+        }
+    }
 
     /** Make image writes of a finished render pass visible to everything after it. */
     fun sync(device: GpuDevice) = MemoryStack.stackPush().use { Compute.sync(commands(device), it) }
@@ -81,6 +109,11 @@ internal class PackImage(private val device: GpuDevice, label: String, format: G
         val integer = format.name.endsWith("INT")
         var smooth = blur && !integer
         MemoryStack.stackPush().use { stack ->
+            if (depth > 256 || depth > 0 && maxOf(width, height) > 256) {
+                val props = VkPhysicalDeviceProperties.malloc(stack)
+                vkGetPhysicalDeviceProperties(backend.vkDevice().physicalDevice, props)
+                require(maxOf(width, height, depth) <= props.limits().maxImageDimension3D()) { "Volume too large for this GPU" }
+            }
             val properties = VkFormatProperties.malloc(stack)
             vkGetPhysicalDeviceFormatProperties(backend.vkDevice().physicalDevice, VulkanConst.toVk(format), properties)
             val features = properties.optimalTilingFeatures()

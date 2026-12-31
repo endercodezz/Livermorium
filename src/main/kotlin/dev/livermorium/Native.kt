@@ -32,6 +32,7 @@ object Native {
     external fun asset(path: String, name: String): ByteArray
     /** [limits] holds the workgroup dimensions, then binding and byte size of each storage buffer. Returns "valid" and the bytes of shared memory. */
     external fun validateCompute(code: ByteArray, bindings: Long, limits: IntArray): String
+    external fun validateRaster(code: ByteArray, bindings: Long, model: Int, sizes: IntArray): String
     external fun validate(code: ByteArray, bindings: Long): String
     external fun release(id: Long)
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String

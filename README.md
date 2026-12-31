@@ -50,7 +50,7 @@ Livermorium runs a pack's shadow, terrain, water, sky, entity, block entity, han
 | Complementary Reimagined and Unbound r5.10.1 | Run, partial |
 | Solas 3.10 | Runs, partial. Some geometry, samplers and uniforms are missing |
 | Bliss 2.1.2 | Refused. The deferred vertex shader has a conflicting `tanh` declaration |
-| Rethinking Voxels r0.1-beta9 | Refused. Has a geometry shader for shadows |
+| Rethinking Voxels r0.1-beta9 | Runs, partial. [Shadows and colored lights tested](docs/validation.md#rethinking-voxels-in-a-world) |
 | Photon 1.4 | Runs, partial. Colored lights work. Items get no material of their own |
 
 Compute programs run on the game's Vulkan device with storage buffers, shared memory, barriers and atomics. They can write the pack's color buffers. Storage buffers need a driver with `VK_EXT_pipeline_robustness`. Packs can also declare their own 2D and 3D images, including integer ones, and raw 3D textures. See [compute programs](docs/architecture.md#compute-programs) and [custom images](docs/architecture.md#custom-images) for formats and restrictions.
@@ -111,6 +111,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=compute` checks shared memory, storage buffers, atomics and setup programs across resize and reload.
 - `-PworldTest=kernels` writes 3D, integer and persistent images from several shader stages, samples raw volumes and checks the resulting screen pixels.
 - `-PworldTest=lights` runs Photon with and without colored lights, then repeats resize, reload and dimension changes. Put `photon-shader.zip` in `.tmp/packs/`.
+- `-PworldTest=voxels` runs Rethinking Voxels and checks colored lighting, resize, reload and dimension changes. Put `rethinking-voxels.zip` in `.tmp/packs/`.
 - `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.

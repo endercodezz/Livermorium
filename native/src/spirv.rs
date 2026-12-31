@@ -126,17 +126,46 @@ impl Memory {
 
 /// Check structure, capabilities and resources. "bindings" is a mask of allowed bindings in set 0.
 pub fn validate(bytes: &[u8], bindings: u64) -> Result<(), String> {
-    check(bytes, bindings, None).map(|_| ())
+    check(bytes, bindings, None, None).map(|_| ())
 }
 
 /// Like [validate], for one compute entry point that may write images and storage buffers.
 /// Returns the bytes of workgroup memory it needs.
 pub fn compute(bytes: &[u8], bindings: u64, kernel: &Kernel) -> Result<u64, String> {
-    check(bytes, bindings, Some(kernel))
+    check(bytes, bindings, Some(kernel), None)
 }
 
-fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, String> {
-    let local = kernel.map(|k| k.local);
+/// Graphics programs share the compute buffer bounds but have a different execution model.
+pub fn raster(
+    bytes: &[u8],
+    bindings: u64,
+    model: u32,
+    buffers: BTreeMap<u32, u64>,
+) -> Result<(), String> {
+    if !matches!(model, 0 | 3 | 4) {
+        return Err("Invalid raster stage".into());
+    }
+    check(
+        bytes,
+        bindings,
+        Some(&Kernel {
+            local: [0; 3],
+            buffers,
+        }),
+        Some(model),
+    )
+    .map(|_| ())
+}
+
+fn check(
+    bytes: &[u8],
+    bindings: u64,
+    kernel: Option<&Kernel>,
+    model: Option<u32>,
+) -> Result<u64, String> {
+    let local = kernel.filter(|_| model.is_none()).map(|k| k.local);
+    let geometry = model == Some(3);
+    let mut modes = 0u8;
     // Raster programs only get the bindings of the pack's own images, see images.rs.
     let slots = if local.is_some() {
         0xffff << 32
@@ -167,6 +196,16 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, St
             memory.read(instruction, kernel)?;
         }
         match opcode {
+            17 if geometry && operand(1)? == 2 => (),
+            16 if geometry => {
+                modes |= match operand(2)? {
+                    0 if operand(3)? == 1 => 0,
+                    22 => 1,
+                    29 => 2,
+                    26 if (1..=12).contains(&operand(3)?) => 4,
+                    _ => return Err("Invalid geometry mode".into()),
+                };
+            }
             17 if images && IMAGE_CAPABILITIES.contains(&operand(1)?) => (),
             17 if !CAPABILITIES.contains(&operand(1)?) => {
                 return Err(format!("Forbidden shader capability {}", operand(1)?));
@@ -176,6 +215,11 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, St
                 if local.is_some() && operand(1)? != 5 {
                     return Err("Expected compute entry point".into());
                 }
+                if let Some(stage) = model
+                    && operand(1)? != stage
+                {
+                    return Err("Wrong raster stage".into());
+                }
                 entries += 1;
             }
             16 if local.is_some() && operand(2)? == 17 => {
@@ -184,7 +228,8 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, St
                 }
                 sizes += 1;
             }
-            59 if local.is_some() && matches!(operand(3)?, 4 | 12) => (),
+            59 if kernel.is_some() && operand(3)? == 12 => (),
+            59 if local.is_some() && operand(3)? == 4 => (),
             59 if local.is_some() && operand(3)? == 9 => {
                 return Err("Compute push constants are not allowed".into());
             }
@@ -203,6 +248,9 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, St
                 return Err("Forbidden storage class".into());
             }
             99 if images => (),
+            229..=242
+                if model.is_some() && (images || kernel.is_some_and(|k| !k.buffers.is_empty())) => {
+            }
             // Image writes, atomics and barriers.
             99 | 224 | 225 | 227..=242 if local.is_none() => {
                 return Err("Forbidden shader operation".into());
@@ -213,6 +261,9 @@ fn check(bytes: &[u8], bindings: u64, kernel: Option<&Kernel>) -> Result<u64, St
     }
     if local.is_some() && sizes != 1 {
         return Err("Expected one local size".into());
+    }
+    if geometry && modes != 7 {
+        return Err("Incomplete geometry modes".into());
     }
     if entries != 1 {
         return Err("Expected one shader entry point".into());
@@ -257,6 +308,25 @@ mod tests {
         truncated.extend(0x0004_0011u32.to_le_bytes());
         assert!(validate(&truncated, 0).is_err());
         assert!(validate(&[1, 2, 3], 0).is_err());
+    }
+
+    #[test]
+    fn limits_shadow_geometry_to_one_triangle_invocation() {
+        let run = |vertices, model, count| {
+            let code = module(&[
+                &[17, 2],
+                &[15, 3, 1, 0x6e69_616d, 0],
+                &[16, 1, 22],
+                &[16, 1, 29],
+                &[16, 1, 26, vertices],
+                &[16, 1, 0, count],
+            ]);
+            raster(&code, 0, model, BTreeMap::new())
+        };
+        assert!(run(6, 3, 1).is_ok());
+        assert!(run(13, 3, 1).is_err());
+        assert!(run(6, 4, 1).is_err());
+        assert!(run(6, 3, 2).is_err());
     }
 
     #[test]

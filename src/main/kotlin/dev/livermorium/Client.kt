@@ -26,15 +26,14 @@ internal fun compileShader(name: String, stage: Int, source: String): ByteArray 
     val compiler = shaderc_compiler_initialize()
     check(compiler != 0L)
     // Whole programs can exceed the native stack that string arguments are copied to.
-    val options = if (stage == shaderc_compute_shader) shaderc_compile_options_initialize() else 0L
+    val options = shaderc_compile_options_initialize()
     val text = MemoryUtil.memUTF8(source, false)
     val label = MemoryUtil.memUTF8(name)
     val entry = MemoryUtil.memUTF8("main")
     try {
-        if (stage == shaderc_compute_shader) {
-            check(options != 0L)
-            shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2)
-        }
+        check(options != 0L)
+        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan,
+            if (stage == shaderc_compute_shader) shaderc_env_version_vulkan_1_2 else shaderc_env_version_vulkan_1_1)
         val spv = shaderc_compile_into_spv(compiler, text, stage, label, entry, options)
         check(spv != 0L)
         try {

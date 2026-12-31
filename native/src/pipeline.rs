@@ -15,7 +15,7 @@ const MAX_PASSES: usize = 64;
 /// Runs after the compute programs with the same number, whose slots end at 26 for "_z".
 const FRAGMENT: u8 = 27;
 /// RenderPearl accepts four color attachments per subpass.
-const MAX_ATTACHMENTS: usize = 4;
+const MAX_ATTACHMENTS: usize = 5;
 /// Values of "renderStage". Only sky programs receive it, but packs name the others too.
 const STAGES: [(&str, &str); 24] = [
     ("MC_RENDER_STAGE_NONE", "0"),
@@ -45,6 +45,8 @@ const STAGES: [(&str, &str); 24] = [
 ];
 
 pub struct Pass {
+    pub geometry: String,
+    pub storage: Vec<(u32, u32)>,
     pub dispatch: Option<crate::dispatch::Dispatch>,
     pub name: String,
     pub vertex: String,
@@ -348,6 +350,8 @@ fn format(name: &str) -> Option<&'static str> {
         "RGB16" | "RGBA16" => "RGBA16_UNORM",
         "R16F" => "R16_FLOAT",
         "RG16F" => "RG16_FLOAT",
+        "RGBA16I" => "RGBA16_SINT",
+        "R32UI" => "R32_UINT",
         "RGB16F" | "RGBA16F" | "RGB9_E5" => "RGBA16_FLOAT",
         "R32F" => "R32_FLOAT",
         "RG32F" => "RG32_FLOAT",
@@ -433,6 +437,11 @@ fn blending(value: &str) -> Option<String> {
         _ => words,
     };
     (words.len() == 4 && words.iter().all(|w| FACTORS.contains(w))).then(|| words.join(" "))
+}
+
+fn color_store(name: &str) -> Option<(u8, &str)> {
+    let (slot, format) = name.strip_prefix("colorimg")?.split_once('.')?;
+    Some((slot.parse().ok()?, format))
 }
 
 pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -> Result<Plan> {
@@ -543,7 +552,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                     return Err("Duplicate compute stage".into());
                 }
             }
-            "gsh" if rank(stem).is_some() || stem == "shadow" => {
+            "gsh" if rank(stem).is_some() => {
                 return Err(format!("Geometry stage {} is unsupported", clip(stem)));
             }
             "fsh" if stem == "shadow" => shadow_program = enabled(stem)?,
@@ -591,7 +600,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
     };
     let mut build = |stem: &str, kind: Kind, layout: &mut Layout| -> Result<Pass> {
         let kernel = stem.strip_suffix(".csh");
-        let scope = declared.scope(stem);
+        let mut scope = declared.scope(stem);
+        scope.props = &props;
         let fragment = if let Some(base) = kernel {
             let mut output =
                 stage(&format!("{dir}{base}.csh"))?.ok_or("Missing compute program")?;
@@ -642,13 +652,28 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
             None if kind == Kind::Terrain => None,
             None => Some(0.1),
         };
+        let geometry_stage = if kind.shadow() {
+            stage(&format!("{dir}{stem}.gsh"))?
+        } else {
+            None
+        };
         let shape = Geometry {
+            shader: geometry_stage.as_ref().map(|g| g.code.as_str()),
             keep_shade: property("oldLighting") == Some("true"),
             separate_ao: property("separateAo") == Some("true"),
             alpha_test,
         };
+
         let linked = glsl::link(&code, &fragment.code, kind, shape, layout, &scope)?;
         let mut targets = Vec::new();
+        if kind != Kind::Fullscreen
+            && linked
+                .images
+                .iter()
+                .any(|(name, _)| color_store(name).is_some())
+        {
+            return Err("Color image loads and stores require a fullscreen program".into());
+        }
         if kind.shadow() {
             // Shadow maps have two color images. Outputs meant for others are dropped.
             targets = fragment.targets.unwrap_or_else(|| vec![0, 1]);
@@ -713,6 +738,8 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         Ok(Pass {
             dispatch: None,
             name: stem.to_owned(),
+            geometry: linked.geometry,
+            storage: linked.storage,
             vertex: linked.vertex,
             fragment: linked.fragment,
             samplers: linked.samplers,
@@ -729,6 +756,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         let stem = if *slot == FRAGMENT { *name } else { &kernel };
         passes
             .push(build(stem, Kind::Fullscreen, &mut layout).map_err(|e| format!("{stem}: {e}"))?);
+    }
+    passes.retain(|p| !p.dispatch.as_ref().is_some_and(|d| d.empty));
+    if passes.is_empty() {
+        return Err("No active passes".into());
     }
     let chain = |stems: &[&'static str]| stems.iter().copied().find(|s| geometry.contains(s));
     let solid = [
@@ -922,6 +953,11 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .chain(&sky_textured)
         .chain(features.iter().map(|f| &f.pass))
     {
+        used.extend(
+            pass.images
+                .iter()
+                .filter_map(|(s, _)| color_store(s).map(|(i, _)| i)),
+        );
         used.extend(&pass.targets);
         used.extend(&pass.flips);
         used.extend(
@@ -973,11 +1009,17 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         }
     }
     let mut storage_formats = BTreeMap::new();
-    for kernel in passes.iter().filter_map(|p| p.dispatch.as_ref()) {
-        for (index, fmt) in &kernel.images {
+    for pass in &passes {
+        let stores = pass
+            .images
+            .iter()
+            .filter_map(|(name, _)| color_store(name))
+            .map(|(slot, fmt)| (slot, fmt.to_string()))
+            .collect::<Vec<_>>();
+        for (index, fmt) in pass.dispatch.iter().flat_map(|d| &d.images).chain(&stores) {
             if storage_formats
-                .insert(*index, fmt)
-                .is_some_and(|old| old != fmt)
+                .insert(*index, fmt.clone())
+                .is_some_and(|old| old != *fmt)
             {
                 return Err("Inconsistent storage image formats".into());
             }
@@ -986,6 +1028,11 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 return Err("Storage image format mismatch".into());
             }
             b.format = fmt.clone();
+        }
+    }
+    for (index, buffer) in &buffers {
+        if buffer.format.ends_with("INT") && !storage_formats.contains_key(index) {
+            return Err("Integer targets require a storage image".into());
         }
     }
     // Every other use of a color buffer reads or writes floating-point values.
@@ -1006,7 +1053,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                     .any(|(s, _)| glsl::color_index(s) == Some(*index))
             {
                 return Err(format!(
-                    "Integer image colorimg{index} is only available to compute programs"
+                    "Integer image colorimg{index} is only available through storage bindings"
                 ));
             }
         }
@@ -1151,6 +1198,11 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 .iter()
                 .filter_map(|(s, _)| glsl::color_index(s))
         })
+        .chain(passes.iter().flat_map(|p| {
+            p.images
+                .iter()
+                .filter_map(|(s, _)| color_store(s).map(|(i, _)| i))
+        }))
         // Compute programs can also load from the images they declare.
         .chain(
             passes
@@ -1161,6 +1213,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .collect();
     passes.retain(|p| {
         p.dispatch.is_some()
+            || !p.storage.is_empty()
             || !p.images.is_empty()
             || p.targets.is_empty()
             || p.flips != p.targets
@@ -1626,6 +1679,62 @@ mod tests {
             "", "192", "0 8", "9000 8", "0.0 1.0", "3.0 1.0", "NaN. 1.0", "-1 5",
         ] {
             assert_eq!(buffer_size(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn preserves_fragment_storage_passes_without_color_outputs() {
+        let mut files = sources(&[
+            (
+                "prepare.fsh",
+                "layout(r32ui) uniform uimage2D colorimg9; void main(){imageAtomicMin(colorimg9,ivec2(0),1u);}",
+            ),
+            ("final.fsh", "void main(){gl_FragColor=vec4(1.0);}"),
+        ]);
+        let planned = plan(&files, "minecraft:overworld", &BTreeMap::new()).unwrap();
+        assert_eq!(planned.buffers[&9].format, "R32_UINT");
+        assert_eq!(planned.passes[0].name, "prepare");
+        assert!(planned.passes[0].targets.is_empty() && planned.passes[0].flips.is_empty());
+        files.insert("prepare1.fsh".into(),"layout(rgba8) uniform image2D colorimg9; void main(){imageStore(colorimg9,ivec2(0),vec4(0));}".into());
+        assert!(plan(&files, "minecraft:overworld", &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn links_triangle_shadows_and_shares_storage() {
+        let shader="layout(triangles) in; layout(triangle_strip,max_vertices=6) out;
+            in vec2 uv[3]; out vec2 coord; layout(std430,binding=0) buffer Data { uint count; };
+            void main(){atomicAdd(count,1u);for(int i=0;i<3;i++){coord=uv[i]; gl_Position=gl_in[i].gl_Position;EmitVertex();}EndPrimitive();}";
+        let mut files = sources(&[
+            ("shaders.properties", "bufferObject.0=64"),
+            (
+                "shadow.vsh",
+                "out vec2 uv; void main(){uv=gl_MultiTexCoord0.xy;gl_Position=ftransform();}",
+            ),
+            ("shadow.gsh", shader),
+            (
+                "shadow.fsh",
+                "in vec2 coord; void main(){gl_FragColor=vec4(coord,0,1);}",
+            ),
+            (
+                "final.fsh",
+                "uniform sampler2D shadowtex0; void main(){gl_FragColor=texture2D(shadowtex0,vec2(0));}",
+            ),
+        ]);
+        let build = |files: &Sources| plan(files, "minecraft:overworld", &BTreeMap::new());
+        let pass = build(&files).unwrap().shadow.unwrap().pass;
+        assert_eq!(pass.storage, [(0, 64)]);
+        assert!(pass.geometry.contains("in vec2 uv[3]"));
+        assert!(pass.geometry.contains("binding=48"));
+        assert!(pass.geometry.contains("gl_Position.z + gl_Position.w"));
+        assert!(!pass.vertex.contains("gl_Position.z + gl_Position.w"));
+        for (from, to) in [
+            ("triangles", "points"),
+            ("=6", "=99"),
+            ("vec2 uv", "vec3 uv"),
+            ("binding=0", "binding=1"),
+        ] {
+            files.insert("shadow.gsh".into(), shader.replace(from, to));
+            assert!(build(&files).is_err(), "{to}");
         }
     }
 

@@ -25,7 +25,7 @@ internal class StoragePlan(val slot: Int, val bytes: Int)
 /** Fixed [groups], or zeros and a [scale] of the screen. */
 internal class DispatchPlan(val local: IntArray, val groups: IntArray, val scale: FloatArray, val buffers: List<StoragePlan>)
 /** With a [dispatch], [fragment] holds a compute program and [targets] the images it writes in place. */
-internal class PassPlan(val dispatch: DispatchPlan?, val name: String, val vertex: String, val fragment: String, val samplers: List<SamplerPlan>,
+internal class PassPlan(val geometry: String, val storage: List<StoragePlan>, val dispatch: DispatchPlan?, val name: String, val vertex: String, val fragment: String, val samplers: List<SamplerPlan>,
     val images: List<SamplerPlan>, val targets: List<Int>, val mipmaps: List<Int>, val flips: List<Int>,
     val blend: List<String>)
 internal class ShadowPlan(val pass: PassPlan, val size: Int, val distance: Float)
@@ -72,7 +72,7 @@ internal class Plan(val id: Long, val gain: Float, val shadow: ShadowPlan?, val 
     val notes: List<String>)
 
 /** Validated SPIR-V. Compute programs also need [shared] bytes of workgroup memory. */
-internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: ByteArray, val shared: Int = 0)
+internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: ByteArray, val shared: Int = 0, val geometry: ByteArray? = null)
 
 /** A plan with validated SPIR-V. Owns the native uniform layout until [close]. */
 internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?,
@@ -120,17 +120,28 @@ private fun stage(pass: PassPlan, terrain: Boolean): Stage {
         check(verdict.startsWith("valid ")) { "${pass.name}: ${verdict.removePrefix("Error: ")}" }
         return Stage(pass, byteArrayOf(), code, verdict.removePrefix("valid ").toInt())
     }
+    val sizes = IntArray(8)
+    for (buffer in pass.storage) {
+        sizes[buffer.slot] = buffer.bytes
+        fragment = fragment or (1L shl (48 + buffer.slot))
+    }
     // A sampler may appear in either stage, terrain data only in vertex stages that decode it.
     val vertex = if (terrain) fragment or (1L shl TERRAIN_BINDING) or (1L shl BLOCK_BINDING) else fragment
     fun compile(extension: String, kind: Int, source: String, bindings: Long): ByteArray {
         val name = "${pass.name}.$extension"
         val code = compileShader(name, kind, source)
-        val verdict = Native.validate(code, bindings)
+        val model = when (kind) {
+            shaderc_vertex_shader -> 0
+            shaderc_geometry_shader -> 3
+            else -> 4
+        }
+        val verdict = Native.validateRaster(code, bindings, model, sizes)
         check(verdict == "valid") { "$name: ${verdict.removePrefix("Error: ")}" }
         return code
     }
     return Stage(pass, compile("vert", shaderc_vertex_shader, pass.vertex, vertex),
-        compile("frag", shaderc_fragment_shader, pass.fragment, fragment))
+        compile("frag", shaderc_fragment_shader, pass.fragment, fragment),
+        geometry = pass.geometry.takeIf { it.isNotEmpty() }?.let { compile("geom", shaderc_geometry_shader, it, fragment) })
 }
 
 /** Bound the decoded size before any image decoder sees pack bytes. */

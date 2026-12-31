@@ -123,6 +123,30 @@ extern "system" fn Java_dev_livermorium_Native_validateCompute(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_validateRaster(
+    env: JNIEnv,
+    _: JObject,
+    code: JByteArray,
+    bindings: i64,
+    model: i32,
+    sizes: JIntArray,
+) -> jstring {
+    response(env, |env| {
+        let mut bytes = [0; 8];
+        env.get_int_array_region(&sizes, 0, &mut bytes)
+            .map_err(|e| e.to_string())?;
+        let buffers = bytes
+            .into_iter()
+            .enumerate()
+            .filter(|(_, n)| *n > 0)
+            .map(|(i, n)| (48 + i as u32, n as u64))
+            .collect();
+        let code = env.convert_byte_array(&code).map_err(|e| e.to_string())?;
+        spirv::raster(&code, bindings as u64, model as u32, buffers).map(|()| "valid".into())
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_validate(
     env: JNIEnv,
     _: JObject,

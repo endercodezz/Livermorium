@@ -156,9 +156,13 @@ fn pass(p: &Pass) -> String {
     };
     let numbers = |v: &[u8]| list(v, ToString::to_string);
     format!(
-        r#"{{"dispatch":{dispatch},"name":{},"vertex":{},"fragment":{},"samplers":{},"images":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
+        r#"{{"dispatch":{dispatch},"name":{},"vertex":{},"geometry":{},"storage":{},"fragment":{},"samplers":{},"images":{},"targets":{},"mipmaps":{},"flips":{},"blend":{}}}"#,
         quote(&p.name),
         quote(&p.vertex),
+        quote(&p.geometry),
+        list(&p.storage, |(id, size)| format!(
+            r#"{{"slot":{id},"bytes":{size}}}"#
+        )),
         quote(&p.fragment),
         bound(&p.samplers),
         bound(&p.images),

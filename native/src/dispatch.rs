@@ -16,6 +16,8 @@ const MAX_INVOCATIONS: u64 = 64 << 20;
 
 #[derive(Default)]
 pub struct Dispatch {
+    /// Disabled profiles may leave an empty compute entry point.
+    pub empty: bool,
     pub local: [u32; 3],
     pub groups: [u32; 3],
     pub scale: [f32; 2],
@@ -118,6 +120,26 @@ fn image(tokens: &[String]) -> Option<(Declared<'_>, usize)> {
     ))
 }
 
+pub fn storage(args: &str, props: &[(String, String)]) -> Result<(u32, u32)> {
+    let parts: Vec<_> = args.split(',').collect();
+    if parts.len() != 2 || !parts.contains(&"std430") {
+        return Err("Invalid storage block".into());
+    }
+    let slot = parts
+        .iter()
+        .find_map(|s| s.strip_prefix("binding=")?.parse::<u32>().ok())
+        .filter(|n| *n < 8)
+        .ok_or("Invalid storage slot")?;
+    let bytes = props
+        .iter()
+        .rev()
+        .find(|(k, _)| k == &format!("bufferObject.{slot}"))
+        .and_then(|(_, v)| v.parse::<u32>().ok())
+        .filter(|n| *n > 0 && *n <= 16 << 20 && n % 4 == 0)
+        .ok_or("Storage buffer needs a bounded byte size")?;
+    Ok((slot, bytes))
+}
+
 pub fn compile(
     name: &str,
     code: &str,
@@ -128,6 +150,7 @@ pub fn compile(
     if code.len() > 2 << 20 {
         return Err("Compute source too large".into());
     }
+
     let tokens: Vec<_> = tokenize(code).into_iter().filter(|x| x != " ").collect();
     if tokens.iter().any(|t| {
         !t.is_ascii()
@@ -144,11 +167,29 @@ pub fn compile(
     }) {
         return Err("Invalid compute token".into());
     }
+    let mut mentions = BTreeMap::new();
+    for token in &tokens {
+        *mentions.entry(token.as_str()).or_insert(0usize) += 1;
+    }
     let mut body = String::new();
     let mut uniforms = BTreeMap::new();
+    if mentions.contains_key("gl_Fog") {
+        for (name, ty) in [
+            ("fogColor", "vec3"),
+            ("fogStart", "float"),
+            ("fogEnd", "float"),
+        ] {
+            let offset = layout.declare(name, ty)?;
+            uniforms.insert(offset, format!("layout(offset={offset}) {ty} {name};"));
+        }
+        body.push_str(glsl::FOG);
+    }
     let mut samplers: Vec<(String, u32)> = Vec::new();
     let mut images: Vec<(String, u32)> = Vec::new();
-    let mut dispatch = Dispatch::default();
+    let mut dispatch = Dispatch {
+        empty: tokens.ends_with(&["void", "main", "(", ")", "{", "}"].map(String::from)),
+        ..Dispatch::default()
+    };
     let mut i = 0;
     let mut depth = 0usize;
     let mut domain = false;
@@ -160,6 +201,10 @@ pub fn compile(
             && let Some((declared, used)) = image(t)
             && declared.name.strip_prefix("colorimg").is_none()
         {
+            if mentions.get(declared.name) == Some(&1) {
+                i += used;
+                continue;
+            }
             let binding = images::BINDING + images.len() as u32;
             if images.len() == images::MAX_BOUND {
                 return Err("Too many storage images".into());
@@ -221,22 +266,7 @@ pub fn compile(
                 continue;
             }
             if args.contains("std430") {
-                let parts: Vec<_> = args.split(',').collect();
-                if parts.len() != 2 || !parts.contains(&"std430") {
-                    return Err("Invalid storage block".into());
-                }
-                let slot = parts
-                    .iter()
-                    .find_map(|s| s.strip_prefix("binding=")?.parse::<u32>().ok())
-                    .filter(|n| *n < 8)
-                    .ok_or("Invalid storage slot")?;
-                let bytes = props
-                    .iter()
-                    .rev()
-                    .find(|(k, _)| k == &format!("bufferObject.{slot}"))
-                    .and_then(|(_, v)| v.parse::<u32>().ok())
-                    .filter(|n| *n > 0 && *n <= 16 << 20 && n % 4 == 0)
-                    .ok_or("Storage buffer needs a bounded byte size")?;
+                let (slot, bytes) = storage(&args, props)?;
                 if dispatch.buffers.iter().any(|(id, _)| *id == slot) || dispatch.buffers.len() >= 4
                 {
                     return Err("Duplicate or excessive SSBO".into());
@@ -266,6 +296,7 @@ pub fn compile(
             let format = match args.as_str() {
                 "rgba8" => "RGBA8_UNORM",
                 "rgba16f" => "RGBA16_FLOAT",
+                "rgba16i" => "RGBA16_SINT",
                 "rgba32f" => "RGBA32_FLOAT",
                 "r32f" => "R32_FLOAT",
                 "r32ui" => "R32_UINT",
@@ -286,7 +317,7 @@ pub fn compile(
                 .ok_or_else(|| format!("Unbound compute image {id}"))?;
             let expected = match args.as_str() {
                 "r32ui" => "uimage2D",
-                "r32i" => "iimage2D",
+                "r32i" | "rgba16i" => "iimage2D",
                 _ => "image2D",
             };
             if ty != expected
@@ -350,8 +381,30 @@ pub fn compile(
                 .position(|s| s == ";")
                 .filter(|p| *p >= 3)
                 .ok_or("Invalid uniform")?;
-            let ty = &t[1];
+            let ty = if t[1] == "sampler2DShadow" {
+                "sampler2D"
+            } else {
+                &t[1]
+            };
             for field in t[2..end].split(|s| s == ",") {
+                if let Some(id) = field.first()
+                    && mentions.get(id.as_str()) == Some(&1)
+                {
+                    continue;
+                }
+                if let [id, eq, values @ ..] = field
+                    && identifier(id)
+                    && eq == "="
+                    && matches!(ty, "int" | "float" | "ivec3" | "vec3" | "bool")
+                    && values.iter().all(|v| {
+                        v == ty
+                            || matches!(v.as_str(), "(" | ")" | "+" | "-" | "true" | "false")
+                            || v.parse::<f32>().is_ok_and(f32::is_finite)
+                    })
+                {
+                    body.push_str(&format!("{ty} {id} = {};\n", values.join(" ")));
+                    continue;
+                }
                 let [id] = field else {
                     return Err("Complex compute uniform".into());
                 };
@@ -390,6 +443,9 @@ pub fn compile(
             depth = depth.checked_sub(1).ok_or("Unbalanced compute braces")?
         }
         body.push_str(match word {
+            "texture2DLod" | "texture3DLod" => "textureLod",
+            "gl_Fog" => "lvFog",
+            "shadow2D" => "lvShadow2D",
             "texture2D" | "texture3D" => "texture",
             "texelFetch2D" | "texelFetch3D" => "texelFetch",
             _ => word,
@@ -400,7 +456,10 @@ pub fn compile(
     if !domain
         || dispatch.local[0] == 0
         || depth != 0
-        || dispatch.images.is_empty() && images.is_empty() && dispatch.buffers.is_empty()
+        || dispatch.images.is_empty()
+            && images.is_empty()
+            && dispatch.buffers.is_empty()
+            && !dispatch.empty
     {
         return Err("Incomplete compute program".into());
     }
@@ -417,10 +476,15 @@ pub fn compile(
         }
         source.push_str("};\n");
     }
+    if body.contains("lvShadow2D") {
+        source.push_str(glsl::LIBRARY);
+    }
     source.push_str(&body);
     let targets = dispatch.images.iter().map(|(i, _)| *i).collect();
     Ok(Pass {
         name: name.into(),
+        geometry: String::new(),
+        storage: vec![],
         vertex: String::new(),
         fragment: source,
         samplers,
@@ -444,7 +508,7 @@ mod tests {
         uniform sampler2D colortex1, depthtex0;
         uniform float viewWidth;
         shared uint total;
-        void main() { barrier(); value[0] = uint(viewWidth); }";
+        void main() { barrier(); value[0] = uint(viewWidth); imageStore(colorimg4,ivec2(0),texture(colortex1,vec2(0))+texture(depthtex0,vec2(0))); }";
 
     fn run(code: &str) -> Result<Pass> {
         let mut layout = Layout::with_custom(std::iter::empty(), &mut Vec::new());
@@ -496,6 +560,17 @@ mod tests {
     }
 
     #[test]
+    fn skips_disabled_kernels_and_unused_pack_resources() {
+        let empty = "layout(local_size_x=1) in; const ivec3 workGroups=ivec3(1,1,1); void main(){}";
+        assert!(run(empty).unwrap().dispatch.unwrap().empty);
+        let source = format!("uniform sampler2D unused; uniform float radius=1.5; {CODE}")
+            .replace("uint(viewWidth)", "uint(viewWidth * radius)");
+        let pass = run(&source).unwrap();
+        assert_eq!(pass.samplers.len(), 2);
+        assert!(pass.fragment.contains("float radius = 1.5;"));
+    }
+
+    #[test]
     fn refuses_unbounded_or_foreign_resources() {
         for (from, to) in [
             ("binding=2", "binding=3"),
@@ -521,10 +596,10 @@ mod tests {
                 "buffer Other { float viewWidth; };",
             ),
             ("value[0]", "lv_value[0]"),
-            ("barrier(); value[0] = uint(viewWidth); }", "barrier();"),
+            ("void main() {", "void main() {{"),
         ] {
             assert!(CODE.contains(from));
-            assert!(run(&CODE.replacen(from, to, 1)).is_err(), "{from} -> {to}");
+            assert!(run(&CODE.replace(from, to)).is_err(), "{from} -> {to}");
         }
     }
 }

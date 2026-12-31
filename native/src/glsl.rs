@@ -58,7 +58,8 @@ impl Kind {
 
 /// How terrain vertices and the fixed-function alpha test behave.
 #[derive(Clone, Copy)]
-pub struct Geometry {
+pub struct Geometry<'a> {
+    pub shader: Option<&'a str>,
     /// Keep the game's fixed brightness per face direction.
     pub keep_shade: bool,
     /// Pass ambient occlusion in the vertex color's alpha.
@@ -69,9 +70,10 @@ pub struct Geometry {
     pub alpha_test: Option<f32>,
 }
 
-impl Default for Geometry {
+impl Default for Geometry<'_> {
     fn default() -> Self {
         Self {
+            shader: None,
             keep_shade: false,
             separate_ao: false,
             alpha_test: Some(0.1),
@@ -81,6 +83,8 @@ impl Default for Geometry {
 
 #[derive(Debug)]
 pub struct Linked {
+    pub geometry: String,
+    pub storage: Vec<(u32, u32)>,
     pub vertex: String,
     pub fragment: String,
     /// Sampler resource names in binding order, starting at SAMPLER_BINDING.
@@ -184,7 +188,7 @@ float lvFragDepth() {
 const FEATURES: &str = include_str!("../glsl/feature.glsl");
 const CLOUDS: &str = include_str!("../glsl/clouds.glsl");
 
-const LIBRARY: &str = "
+pub const LIBRARY: &str = "
 float lvShadowTexture(sampler2D s, vec3 p) {
     vec4 lit = step(vec4(p.z), textureGather(s, p.xy));
     vec2 f = fract(p.xy * vec2(textureSize(s, 0)) - 0.5);
@@ -196,7 +200,7 @@ vec4 lvShadow2D(sampler2D s, vec3 p) { return vec4(lvShadowTexture(s, p)); }
 vec4 lvShadow2D(sampler2D s, vec3 p, float lod) { return vec4(lvShadowTexture(s, p)); }
 ";
 
-const FOG: &str = "
+pub const FOG: &str = "
 struct LvFog { vec4 color; float density; float start; float end; float scale; };
 #define lvFog LvFog(vec4(fogColor, 1.0), 0.0, fogStart, fogEnd, 1.0 / max(fogEnd - fogStart, 1e-4))
 ";
@@ -304,6 +308,7 @@ struct StorageImage {
 
 #[derive(Default)]
 struct Stage {
+    buffers: BTreeMap<u32, u32>,
     body: String,
     uniforms: Vec<(String, String)>,
     /// Name, resource and type.
@@ -311,6 +316,9 @@ struct Stage {
     /// Name, type, memory qualifiers and format of images the pack writes.
     images: Vec<StorageImage>,
     varyings: BTreeMap<String, Varying>,
+    inputs: BTreeMap<String, Varying>,
+    max_vertices: usize,
+    triangles: bool,
     /// Name, type and explicit location.
     outputs: Vec<(String, String, Option<usize>)>,
     fragments: usize,
@@ -455,7 +463,13 @@ fn slots(kind: &str, array: &str) -> Result<usize> {
     Ok(base * count)
 }
 
-fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Result<Stage> {
+fn parse(
+    source: &str,
+    vertex: bool,
+    geometry: bool,
+    budget: &mut usize,
+    scope: &Scope,
+) -> Result<Stage> {
     let raw: Vec<String> = tokenize(source).into_iter().filter(|t| t != " ").collect();
     *budget = budget.checked_sub(raw.len()).ok_or("Shader too large")?;
     if raw.iter().any(|t| {
@@ -525,6 +539,29 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
             emit(&mut stage.body, words);
             continue;
         }
+        if geometry {
+            let layout = words
+                .iter()
+                .take(14)
+                .map(String::as_str)
+                .collect::<String>();
+            if layout == "layout(triangles)in;" {
+                stage.triangles = true;
+                continue;
+            }
+            if let Some(count) = layout
+                .strip_prefix("layout(triangle_strip,max_vertices=")
+                .and_then(|s| s.strip_suffix(")out;"))
+            {
+                stage.max_vertices = count
+                    .parse()
+                    .ok()
+                    .filter(|v| (1..=12).contains(v))
+                    .ok_or("Invalid geometry output limit")?;
+                continue;
+            }
+        }
+        let mut buffer = None;
         let mut location = None;
         let mut format = None;
         let mut memory: Vec<String> = Vec::new();
@@ -537,6 +574,9 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
                         .iter()
                         .position(|t| t == ")")
                         .ok_or("Invalid layout")?;
+                    if words[..end].iter().any(|w| w == "std430") {
+                        buffer = Some(words[2..end].join(""));
+                    }
                     location = words[..end]
                         .windows(3)
                         .find(|w| w[0] == "location")
@@ -555,6 +595,11 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
                 "readonly" | "writeonly" | "coherent" | "restrict" | "volatile" => {
                     memory.push(word.clone());
                 }
+                "lv_buffer" if buffer.is_some() && storage.is_none() => {
+                    storage = Some("buffer");
+                    words = &words[1..];
+                    break;
+                }
                 "lv_buffer" | "lv_shared" => {
                     return Err("Storage resources are unsupported".into());
                 }
@@ -571,6 +616,27 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
             emit(&mut stage.body, statement.tokens);
             continue;
         };
+        if storage == "buffer" {
+            let args = buffer.unwrap();
+            let (slot, bytes) = crate::dispatch::storage(&args, scope.props)?;
+            if words.get(1).is_none_or(|w| w != "{")
+                || words
+                    .iter()
+                    .any(|w| matches!(w.as_str(), "layout" | "lv_buffer" | "uniform"))
+            {
+                return Err("Invalid storage block".into());
+            }
+            if stage.buffers.insert(slot, bytes).is_some() || stage.buffers.len() > 4 {
+                return Err("Duplicate or excessive storage buffer".into());
+            }
+            stage.body.push_str(&format!(
+                "layout(std430,set=0,binding={}) {} buffer ",
+                48 + slot,
+                memory.join(" ")
+            ));
+            emit(&mut stage.body, words);
+            continue;
+        }
         if storage == "precision" || words.first().is_none_or(|t| t == ";") {
             continue;
         }
@@ -643,8 +709,13 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
                     // Assigned again once the vertex has been decoded.
                     stage.outputs.push((name, kind.into(), None));
                 }
-                "out" if !vertex => stage.outputs.push((name, kind.into(), location)),
+                "out" if !vertex && !geometry => stage.outputs.push((name, kind.into(), location)),
                 "varying" | "in" | "out" => {
+                    let input = geometry && storage == "in";
+                    if input && !matches!(array.as_str(), "[ ]" | "[ 3 ]") {
+                        return Err("Expected triangle input array".into());
+                    }
+                    let array = if input { String::new() } else { array };
                     let parts = match structures.get(kind) {
                         Some(parts) if array.is_empty() => parts.clone(),
                         _ => Vec::new(),
@@ -656,7 +727,12 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
                         stage.body.push_str(&format!("{kind} {name};\n"));
                         parts.len().div_ceil(4)
                     };
-                    stage.varyings.insert(
+                    let varyings = if input {
+                        &mut stage.inputs
+                    } else {
+                        &mut stage.varyings
+                    };
+                    varyings.insert(
                         name,
                         Varying {
                             qualifiers: qualifiers.join(" "),
@@ -689,6 +765,9 @@ fn parse(source: &str, vertex: bool, budget: &mut usize, scope: &Scope) -> Resul
     if let Some((name, kind)) = unsupported.iter().find(|(n, _)| used(n)) {
         return Err(format!("Unsupported resource {kind} {name}"));
     }
+    stage
+        .inputs
+        .retain(|n, _| mentions.get(n.as_str()).copied().unwrap_or(0) > 1);
     stage.samplers.retain(|(n, ..)| used(n));
     stage.images.retain(|i| used(&i.name));
     stage.uniforms.retain(|(n, _)| used(n));
@@ -763,9 +842,14 @@ pub fn link(
     scope: &Scope,
 ) -> Result<Linked> {
     let mut budget = MAX_TOKENS;
-    let mut vs = parse(vertex, true, &mut budget, scope).map_err(|e| format!("vertex: {e}"))?;
+    let mut vs =
+        parse(vertex, true, false, &mut budget, scope).map_err(|e| format!("vertex: {e}"))?;
     let mut fs =
-        parse(fragment, false, &mut budget, scope).map_err(|e| format!("fragment: {e}"))?;
+        parse(fragment, false, false, &mut budget, scope).map_err(|e| format!("fragment: {e}"))?;
+    let mut gs = geometry
+        .shader
+        .map(|source| parse(source, false, true, &mut budget, scope))
+        .transpose()?;
     let sections = matches!(kind, Kind::Terrain | Kind::Water | Kind::Shadow);
     let staged = |stage: &Stage| stage.uniforms.iter().any(|(name, _)| name == "renderStage");
     let reads_stage = sections && staged(&fs);
@@ -787,7 +871,12 @@ pub fn link(
 
     let mut samplers: Vec<(String, u32)> = Vec::new();
     let mut images: Vec<(String, u32)> = Vec::new();
+    let mut storage = BTreeMap::new();
     let mut declare = |stage: &Stage, own: &[(&str, &str)]| -> Result<String> {
+        storage.extend(stage.buffers.iter().map(|(&slot, &bytes)| (slot, bytes)));
+        if storage.len() > 4 {
+            return Err("Too many storage buffers".into());
+        }
         let mut text = String::new();
         // Members keep their pack names in global scope, so parameters and locals may shadow them.
         let mut members: BTreeMap<usize, String> = BTreeMap::new();
@@ -892,6 +981,55 @@ pub fn link(
     }
     let fragment_resources = declare(&fs, if world { DEPTH_TERMS } else { &[] })?;
 
+    // Link the first boundary separately. Only the last pre-raster stage converts clip depth.
+    let mut vertex_out = String::new();
+    let mut geometry_in = String::new();
+    let mut geometry_resources = String::new();
+    let mut send_ids = "";
+    if let Some(g) = &mut gs {
+        if !kind.shadow() || !g.triangles || g.max_vertices == 0 || !fragment_ids.is_empty() {
+            return Err("Expected a triangle shadow geometry shader".into());
+        }
+        let mut location = 0;
+        for (name, out) in &vs.varyings {
+            if !out.parts.is_empty() || !out.array.is_empty() {
+                return Err("Unsupported geometry input".into());
+            }
+            let ty = &out.kind;
+            if let Some(input) = g.inputs.get(name) {
+                if input.kind != *ty {
+                    return Err(format!("Mismatched geometry input {name}"));
+                }
+                vertex_out += &format!("layout(location={location}) out {ty} {name};\n");
+                geometry_in += &format!("layout(location={location}) in {ty} {name}[3];\n");
+                location += out.slots;
+            } else {
+                vertex_out += &format!("{ty} {name};\n");
+            }
+        }
+        if let Some(name) = g.inputs.keys().find(|n| !vs.varyings.contains_key(*n)) {
+            return Err(format!("Missing geometry input {name}"));
+        }
+        g.uniforms.retain(|(name, _)| name != "renderStage");
+        if g.uniforms.iter().any(|(n, _)| n == "entityId") {
+            g.uniforms.retain(|(n, _)| n != "entityId");
+            if kind.feature() {
+                vertex_out += &format!("layout(location={location}) flat out int lvOwner;\n");
+                geometry_in += &format!(
+                    "layout(location={location}) flat in int lvOwner[3];\n#define entityId lvOwner[0]\n"
+                );
+                send_ids = "lvOwner=lvFindIds().x;";
+                location += 1;
+            } else {
+                geometry_in += "#define entityId 0\n";
+            }
+        }
+        if location > MAX_VARYINGS || g.varyings.values().any(|v| !v.parts.is_empty()) {
+            return Err("Unsupported geometry interface".into());
+        }
+        geometry_resources = declare(g, &[])?;
+        vs.varyings = std::mem::take(&mut g.varyings);
+    }
     // The fragment stage decides interpolation. Unread vertex outputs become globals.
     let (mut outs, mut ins) = (String::new(), String::new());
     // Values without interpolation can share slots when a program would otherwise need too many.
@@ -1038,7 +1176,7 @@ pub fn link(
             results.push_str(&format!("layout(location={slot}) out {kind} {name};\n"));
         }
     }
-    if outputs == 0 {
+    if outputs == 0 && (kind != Kind::Fullscreen || images.is_empty()) {
         return Err("No fragment outputs".into());
     }
 
@@ -1106,6 +1244,29 @@ pub fn link(
     } else {
         ""
     };
+    let geometry_code = if let Some(g) = gs {
+        if packed != 0 {
+            return Err("Too many geometry outputs".into());
+        }
+        let block = if kind == Kind::Shadow {
+            TERRAIN_DRAW
+        } else {
+            ""
+        };
+        let outputs = std::mem::replace(&mut outs, vertex_out);
+        format!("#version 450\nlayout(triangles) in; layout(triangle_strip,max_vertices={}) out;\n{draw}{block}{geometry_resources}{geometry_in}{outputs}{LIBRARY}
+void lvEmit() {{gl_Position.z = {clip}; EmitVertex();}}
+#define EmitVertex lvEmit
+{}
+void main() {{lvMain();}}",g.max_vertices,g.body)
+    } else {
+        String::new()
+    };
+    let convert_depth = if geometry_code.is_empty() {
+        format!("gl_Position.z = {clip};")
+    } else {
+        String::new()
+    };
     let vertex = format!(
         "#version 450\n{exact}{draw}{vertex_resources}{outs}
 const mat4 lvLightMatrix = mat4(1.0/256.0,0,0,0, 0,1.0/256.0,0,0, 0,0,1.0/256.0,0, 1.0/32.0,1.0/32.0,1.0/32.0,1);
@@ -1114,11 +1275,11 @@ vec4 lvTransform() {{ return lvProjection * lvModelView * lvVertex; }}
 {}
 void main() {{
     lvLoad();
-    {tagged}{visibility}
+    {send_ids}{tagged}{visibility}
     {assign}
     lvMain();
     {pack}
-    gl_Position.z = {clip};
+    {convert_depth}
 }}
 ",
         vs.body
@@ -1162,6 +1323,8 @@ void main() {{ {mask} {unpack} lvMain(); {test} {fade} }}
         fs.body
     );
     Ok(Linked {
+        geometry: geometry_code,
+        storage: storage.into_iter().collect(),
         vertex,
         fragment,
         samplers,
