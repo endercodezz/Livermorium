@@ -3,3 +3,5 @@ gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
 src/main/resources/dev/livermorium/fsr1/*.h linguist-vendored
+src/main/resources/dev/livermorium/smaa/*.hlsl linguist-vendored
+src/main/resources/dev/livermorium/smaa/*.bin binary

@@ -141,6 +141,10 @@ Two stages can exchange 16 vectors on every Vulkan device. Structures and, when 
 
 With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.
 
+## SMAA assets
+
+The shader and tables come from [iryoku/smaa at 71c806a](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d). The [license](../src/main/resources/dev/livermorium/smaa/LICENSE.txt) ships alongside them. Only trailing whitespace and line endings change in `SMAA.hlsl`. The binary files contain the hexadecimal bytes in order from `Textures/AreaTex.h` (160×560 RG8) and `Textures/SearchTex.h` (64×16 R8).
+
 ## FSR 1
 
 `Fsr.kt` compiles AMD's MIT-licensed `ffx_a.h` and `ffx_fsr1.h` once per game start. Only trailing spaces differ from AMD's files, so keep local changes in `Fsr.kt`. The level renders into a smaller color and depth target owned by WorldEffects. Its sides are rounded down to even numbers, because at odd widths the game's sky disc can show a seam in the middle column. A hook hands that target to the game only for the duration of the level draw, so the 3D HUD and menus use the original one. The chain then runs EASU into its own full-size image and RCAS into the game's target. Both passes work on the finished display-referred image. The sharpening input is kept slightly above zero, because the pass divides by the brightest neighbor. While the world is small, terrain uses a sampler with a mipmap bias of half of log2(1 / ratio). AMD recommends the full value, but that makes pixel art noisy. Resize replaces the small target and the intermediate image. If upscaling fails, the effect turns off and the small image is stretched for that frame.
