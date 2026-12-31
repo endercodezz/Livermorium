@@ -1,5 +1,6 @@
 //! Terrain and objects for hardware ray queries. The render thread records every command into the game's own command
 //! buffer. The game reports when a frame has left the GPU, and only then its objects are reused or freed.
+mod bridge;
 mod build;
 mod input;
 mod memory;
