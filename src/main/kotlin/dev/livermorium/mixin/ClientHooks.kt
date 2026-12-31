@@ -17,6 +17,7 @@ import com.mojang.renderpearl.frontend.FrontendGpuDevice
 import dev.livermorium.BlockIds
 import dev.livermorium.Client
 import dev.livermorium.WorldEffects
+import dev.livermorium.WorldObjects
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.CloudRenderer
 import net.minecraft.client.renderer.GameRenderer
@@ -141,19 +142,19 @@ abstract class LevelHooks {
     @Inject(method = ["render"], at = [At("HEAD")])
     private fun begin(ci: CallbackInfo) {
         livermoriumNoClouds = WorldEffects.hidesClouds
-        WorldEffects.collect(Minecraft.getInstance().gameRenderer)
+        WorldObjects.collect(Minecraft.getInstance().gameRenderer)
     }
 
     @ModifyExpressionValue(method = ["render"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;")])
-    private fun batched(frame: FeatureRenderDispatcher.PreparedFrame) = frame.also(WorldEffects::prepared)
+    private fun batched(frame: FeatureRenderDispatcher.PreparedFrame) = frame.also(WorldObjects::prepared)
 
     /** Objects drawn by the pack are left out of the game's own passes. */
     @WrapOperation(method = ["executeSolid"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;executeSolid(Lcom/mojang/renderpearl/api/commands/RenderPass;)V")])
     private fun solid(frame: FeatureRenderDispatcher.PreparedFrame, pass: RenderPass, original: Operation<Void>) {
-        if (WorldEffects.splitsTerrain) livermoriumSolids = { original.call(frame, WorldEffects.filter(it)) }
-        else original.call(frame, WorldEffects.filter(pass))
+        if (WorldEffects.splitsTerrain) livermoriumSolids = { original.call(frame, WorldObjects.filter(it)) }
+        else original.call(frame, WorldObjects.filter(pass))
     }
 
     /** Draws into the main target again after its pass has closed. */
@@ -199,22 +200,22 @@ abstract class LevelHooks {
         val translucents = livermoriumTranslucents ?: return
         try {
             WorldEffects.opaque(main)
-            livermoriumContinue("Main translucent", main) { translucents(WorldEffects.filter(it)) }
+            livermoriumContinue("Main translucent", main) { translucents(WorldObjects.filter(it)) }
         } finally { livermoriumTranslucents = null }
     }
 
     @ModifyArg(method = ["executeOit"], index = 1, at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher\$PreparedFrame;executeOit(Lnet/minecraft/client/renderer/oit/OitStage;Lcom/mojang/renderpearl/api/commands/RenderPass;)V")])
-    private fun filterOit(pass: RenderPass) = WorldEffects.filter(pass, oit = true)
+    private fun filterOit(pass: RenderPass) = WorldObjects.filter(pass, oit = true)
 
     @Inject(method = ["blitClouds"], at = [At("HEAD")], cancellable = true)
-    private fun skipClouds(ci: CallbackInfo) { if (WorldEffects.drawsClouds) ci.cancel() }
+    private fun skipClouds(ci: CallbackInfo) { if (WorldObjects.drawsClouds) ci.cancel() }
 
     @WrapOperation(method = ["executeOit"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/WeatherEffectRenderer;render(Lnet/minecraft/client/renderer/state/level/WeatherRenderState;Lcom/mojang/renderpearl/api/commands/RenderPass;Lnet/minecraft/client/renderer/oit/OitStage;)V")])
     private fun weather(renderer: WeatherEffectRenderer, state: net.minecraft.client.renderer.state.level.WeatherRenderState,
         pass: RenderPass, stage: OitStage, original: Operation<Void>) {
-        if (!WorldEffects.drawsWeather) original.call(renderer, state, pass, stage)
+        if (!WorldObjects.drawsWeather) original.call(renderer, state, pass, stage)
     }
 
     /** Improved transparency already starts its own pass after the opaque one. */

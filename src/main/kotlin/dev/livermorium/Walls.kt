@@ -42,7 +42,7 @@ internal object Walls {
         if (entity.hasCustomName() || entity.isPassenger || entity.isVehicle || entity.leashData != null ||
             Minecraft.getInstance().shouldEntityAppearGlowing(entity)) return false
         if (!hidden(entity.getInterpolatedBoundingBox(partial).inflate(1.0))) return false
-        if (sunlight && !WorldEffects.keepMob(entity, partial)) return false
+        if (sunlight && !WorldObjects.keepMob(entity, partial)) return false
         mobs++
         return true
     }
@@ -55,7 +55,7 @@ internal object Walls {
             else -> return false
         }
         if (!hidden(AABB(block.blockPos).inflate(1.0))) return false
-        if (state != null && !WorldEffects.keepBlock(state)) return false
+        if (state != null && !WorldObjects.keepBlock(state)) return false
         blocks++
         return true
     }
@@ -65,7 +65,7 @@ internal object Walls {
         if (mc.wireframe) return false
         when (WorldEffects.selected) {
             "Off", "Identity", "Depth", "Monochrome" -> Unit
-            "Sunlight" -> if (!WorldEffects.wallShadows) return false
+            "Sunlight" -> if (!WorldObjects.wallShadows) return false
             else -> return false
         }
         val camera = mc.gameRenderer.mainCamera()
