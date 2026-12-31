@@ -696,7 +696,7 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×48
 Improved transparency and a pack with its own terrain program gave the same order, with and without Sodium. The remaining difference comes from filtering and newly exposed pixels. Every other frame was exactly zero.
 
 - A pig counted as unknown and the ground beside it as known.
-- A jump of 40 blocks, and a turn while paused, did not reuse the older frame.
+- The first frame after a jump of 40 blocks, a resize, an effect reload and a turn while paused had no history and zero motion. The next one had both.
 - The image followed a resize to 1100×620, a resource reload and FSR 1 Quality. The client shut down with it active.
 - With Identity, the lower half of the picture was identical with the motion image on and off.
 - The pass took 0.016 ms at 1100×620 in one reading, without the depth copy.
