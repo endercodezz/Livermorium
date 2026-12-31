@@ -125,7 +125,7 @@ void lvLoad() {
     lvLightCoord = vec4(t.light, 0.0, 1.0);
     lv_mc_midTexCoord = vec4(t.center, 0.0, 1.0);
     lv_mc_Entity = vec4(t.block, 0.0, 0.0, 1.0);
-    lv_at_midBlock = vec4(t.middle * 64.0, 0.0);
+    lv_at_midBlock = vec4(t.middle * 64.0, t.glow);
     lv_at_tangent = t.tangent;
 }
 "

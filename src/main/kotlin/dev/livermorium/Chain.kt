@@ -400,7 +400,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         blocks?.let {
             val data = MemoryUtil.memAlloc(source.blockIds.size * 4)
             try {
-                data.asIntBuffer().put(source.blockIds)
+                data.asIntBuffer().put(source.blockTable)
                 encoder.writeToBuffer(it.slice(), data)
             } finally { MemoryUtil.memFree(data) }
         }
