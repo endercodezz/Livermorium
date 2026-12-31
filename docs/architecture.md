@@ -36,7 +36,7 @@ The limits above also apply to packs that are rendered. The inspection report ne
 
 ## Pack planning
 
-Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, terrain, water, prepare, deferred, composite and final programs. `ids.rs` reads `block.properties`, `item.properties` and `entity.properties`. A worker resolves the names against the game registries when loading the pack. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites both stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
+Built-in effects and ZIP packs share one path. `native/src/pipeline.rs` picks the dimension folder, falls back to the root, reads properties, profiles and options, and orders the shadow, terrain, water, prepare, deferred, composite and final programs. `ids.rs` reads `block.properties`, `item.properties` and `entity.properties`. A worker resolves the names against the game registries when loading the pack. `preprocess.rs` expands macros, conditionals and includes within a work budget. `glsl.rs` parses declarations and rewrites shader stages to Vulkan GLSL with generated resources. Unused declarations are dropped. A program that reads an unsupported resource is refused.
 
 Kotlin receives a JSON plan, compiles it with shaderc on worker threads and passes each module to `spirv.rs`. That gate allows a short list of capabilities, one entry point, descriptor set zero and the declared bindings. It forbids image writes, atomics and extensions. RenderPearl then validates and reflects the module. The gate does not bound loops.
 
@@ -92,7 +92,11 @@ Entities and block entities in view reuse the recorded draws. Up to 256 entities
 
 The shadow map is drawn in two steps. After terrain and objects, its depth is copied to `shadowtex1`. Water and glass follow, so `shadowtex0` includes them and `shadowcolor` holds their tint. Glass on an entity counts as solid. Packs without translucent shadows skip the second step and the copy.
 
-Known gaps are line programs, geometry stages, custom buffer sizes and more than four color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them.
+A shadow program can insert a geometry stage between its vertex and fragment stages. It takes triangles and emits triangle strips with at most 12 vertices per invocation. Rust links each input array to the vertex output of the same name and type. Depth conversion happens at each emission, so the shader sees the original clip coordinates. The SPIR-V gate checks the execution model, input and output primitives, vertex bound and invocation count.
+
+RenderPearl exposes vertex and fragment stages. During synchronous pipeline compilation the render thread supplies the geometry module to Vulkan and uses its outputs for fragment input validation. The same device owns all three modules and retires them with the pipeline. A device without the optional geometry shader feature keeps rendering the game when a pack requires it.
+
+Known gaps are line programs, geometry stages outside shadows, custom buffer sizes and more than five color attachments. Objects have no neighbor data, so `mc_midTexCoord` and `at_tangent` are only approximate for them.
 
 ## Renderer contracts for subsequent work
 
@@ -109,20 +113,20 @@ RenderPearl has no compute API, so `Kernel` creates pipelines and descriptor set
 
 - Programs named `setup`, `shadowcomp`, `prepare`, `deferred` and `composite` with an optional number and an `_a` to `_z` suffix run before the fragment program with the same number. `setup` runs once after buffers are cleared, which happens on load, resize and camera resets. `shadowcomp` follows the shadow map.
 - Declare a literal local size and either `const ivec3 workGroups` or `const vec2 workGroupsRender`, a scale up to 1. One dispatch covers at most 67,108,864 invocations.
-- `colorimg0` to `colorimg31` address the image that `colortex` samples, and writes happen in place without a flip. Up to eight images can be RGBA8, RGBA16F, RGBA32F, R32F, R32UI or R32I. The format must match the buffer's own. Integer images are only available to compute programs and `colorimg0` cannot be one.
-- `bufferObject.<0-7> = <bytes>` in shaders.properties declares a storage buffer up to 16 MiB. A program can bind four with `layout(std430, binding=N)`. They keep their contents between frames and are zeroed together with the color buffers. Fragment programs cannot read them.
+- `colorimg0` to `colorimg31` address the image that `colortex` samples, and writes happen in place without a flip. Up to eight images can be RGBA8, RGBA16F, RGBA32F, R32F, R32UI, RGBA16I or R32I. The format must match the buffer's own. Fullscreen graphics programs can bind RGBA8, RGBA16F and R32UI color images for storage. A pass with only image writes keeps color writes masked and does not flip buffers by default. Integer buffers require storage bindings and cannot replace `colorimg0`.
+- `bufferObject.<0-7> = <bytes>` in shaders.properties declares a storage buffer up to 16 MiB. A program can bind four with `layout(std430, binding=N)`. They keep their contents between frames and are zeroed together with the color buffers. Graphics and compute programs share the same allocation for each slot.
 - Indirect dispatch is not supported. Block textures and the lightmap read black.
 
-The planner assigns every binding and refuses any other resource declaration. After compilation, the SPIR-V gate checks the entry point, the workgroup and the bindings. It also computes the size of each storage block and refuses one larger than its buffer, and limits shared memory to 65,536 bytes. The client then compares it with the limit of the device. Indices are only known on the GPU, so compute pipelines request robust buffer access through `VK_EXT_pipeline_robustness`. Without that extension, programs with storage buffers are refused. The rest of the game keeps its own pipeline settings.
+The planner assigns every binding and refuses any other resource declaration. After compilation, the SPIR-V gate checks the entry point, the workgroup and the bindings. It also computes the size of each storage block and refuses one larger than its buffer, and limits shared memory to 65,536 bytes. The client then compares it with the limit of the device. Indices are only known on the GPU, so pipelines with storage buffers request robust buffer access through `VK_EXT_pipeline_robustness`. Without that extension, programs with storage buffers are refused. The rest of the game keeps its own pipeline settings.
 
-Storage usage flags are added only to the images and buffers that compute programs write.
+Storage usage flags are added only to the images and buffers that pack programs access through storage bindings.
 
 ## Custom images
 
 RenderPearl has no 3D or storage images. Mixins in the game's Vulkan backend create them through its own allocator, views, samplers and descriptor sets, but only for pipelines and textures of this mod. They stay in the general layout and are destroyed after the last submission that used them.
 
 - `image.<name> = <sampler> <channels> <format> <type> <clear> false <width> <height> [depth]` in shaders.properties declares an image. All 8, 16 and 32 bit formats with one, two or four channels work, in float, normalized and integer form. Sizes relative to the screen are refused.
-- A 3D image has at most 256 texels per side and a 2D image 4096. A pack can declare 16 images, and those its programs use can take 512 MiB together. One program can write eight.
+- A 3D image has at most 512 texels per side within the device limit and a 2D image 4096. A pack can declare 16 images, and those its programs use can take 512 MiB together. One program can write eight.
 - Terrain, shadow, object and fullscreen programs can write images as well as compute programs. The type in the shader must match the declared format. A barrier follows every pass that writes one. Images with `clear` set are zeroed each frame, others only when history is reset.
 - `texture.<stage>.<sampler>` accepts up to 16 raw `TEXTURE_3D` entries with R8, RGBA8, RGB16F or RGBA16F data, at most 256 texels per side and 2,097,152 in total each. X runs first, then Y, then Z. The loader checks the exact byte count before upload. A `.mcmeta` file beside the data sets `clamp` and `blur`. The default repeats and filters.
 - An entry that cannot work is refused only when a program uses it.
