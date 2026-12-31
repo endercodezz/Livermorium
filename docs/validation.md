@@ -367,7 +367,32 @@ The paired `life` runs completed three resizes, three resource reloads, a round 
 
 The earlier `image` runs measured a shadow ratio of 0.602 on the base renderer and 1.051 with the Sodium fallback. The Sodium timing and power rows above predate pack terrain support.
 
-The paired `batches` test counted one call to `PreparedRenderType.draw` in a frame with two block entity submissions (one chest and one sign) and one with 26 submissions (13 of each). That counter covers the prepared render type path only. The test clears ambient particles, adds 512 flames in front and 512 behind the camera and advances the particle engine once. The largest submitted quad group held 512 particles in both clients. Minecraft 26.4.1 already tests particle centers against the frustum in `QuadParticleGroup` and groups the survivors by layer. These checks exercise the existing game renderer. They do not measure other block entity types or custom particles.
+The particle test clears ambient particles, adds 512 flames in front and 512 behind the camera and advances the particle engine once. The largest submitted quad group held 512 particles in both clients. Minecraft 26.4.1 already tests particle centers against the frustum in `QuadParticleGroup` and groups the survivors by layer. Custom particles remain untested.
+
+### Block entity batches
+
+All 48 samples matched between the base client and Sodium 0.9.4+mc26.4 on Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, view distance 8. The base mods directory was empty. The second client had only Sodium in that directory. Both started at 854×480, resized to 1100×620 with Sunlight active, reloaded resources before the shadow comparison and shut down normally.
+
+Run `./scripts/compare.ps1 -World batches` in the README environment. The test places one object and then 13 identical objects in a row, first for each type separately and then for all seven rows together. A spectator looks south from (0.5, 206, 0.5) with ticks frozen and the HUD hidden. Each sample covers one frame after a 900 ms settling period.
+
+The test counts submissions to the block entity dispatcher and reads the index count at each `drawIndexed` call in `PreparedRenderType.draw` and `Chain.features`. With effects active, the former includes recording and the game's own pass. The latter counts feature draws in the Sunlight shadow pass or the temporary ZIP pack's block program. The two counters overlap and should not be added. These probes run only in the test client.
+
+The earlier test paired chests with blank signs. Blank signs submitted no glyph indices, so the single draw in that scene only covered chests. The new test puts five letters on each sign. The board belongs to terrain and the game retains text rendering in both effects.
+
+Each cell gives draw calls / indices for one object of each listed type. The test requires the same number of calls and exactly 13 times the indices when the row grows to 13 objects. It also checks the exact number of submissions in each scene.
+
+| Scene | Effects off | Sunlight shadows | ZIP block program |
+| --- | ---: | ---: | ---: |
+| Chest | 1 / 108 | 1 / 108 | 1 / 108 |
+| Oak sign text | 1 / 30 | 0 / 0 | 0 / 0 |
+| Ender chest | 1 / 108 | 1 / 108 | 1 / 108 |
+| Red shulker box | 1 / 72 | 1 / 72 | 1 / 72 |
+| White banner | 2 / 144 | 1 / 108 | 2 / 144 |
+| Bell | 1 / 72 | 1 / 72 | 1 / 72 |
+| Decorated pot | 1 / 168 | 1 / 168 | 1 / 168 |
+| All seven | 7 / 702 | 5 / 636 | 6 / 672 |
+
+At 91 objects the same three paths drew 9,126, 8,268 and 8,736 indices respectively. These measurements cover grouping with default models and materials. They do not establish frame time savings or cover custom renderers.
 
 ## Sodium material IDs and fade
 

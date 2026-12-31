@@ -148,7 +148,7 @@ Work together with Sodium:
 Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast already do:
 
 - [x] M: Skip supported farm animals, chests and signs hidden behind walls. [Sunlight checks](docs/validation.md#shadows-through-a-wall-opening) verify visible shadows from a cow and a chest. This remains opt-in. ZIP packs and RTX keep the original draws.
-- [ ] M: Draw chests, signs and other block entities in batches. The paired test checks existing grouping for chests and signs. Other types remain unverified.
+- [x] M: Draw chests, signs and other block entities in batches. [Paired GPU tests](docs/validation.md#block-entity-batches) verify existing grouping for seven types, including sign text, Sunlight shadows and a ZIP pack.
 - [ ] S: Update distant animations less often. Identical poses of distant cows and pigs now share animation work. Moving poses still update each frame.
 - [x] M: Draw particles in batches and skip the ones outside the view. Verified the existing quad particle path with and without Sodium.
 - [ ] M: Smooth out stutter while chunks load. The [timed budget](docs/validation.md#timed-section-budget) improved 32-chunk load p99 in two runs, but frames over 50 ms remain. [Frame traces](docs/validation.md#frame-stall-comparison) show delays during chunk handling, command submission and GC. Packet pacing remains a test experiment.
