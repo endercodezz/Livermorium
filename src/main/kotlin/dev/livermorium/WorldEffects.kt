@@ -289,8 +289,9 @@ object WorldEffects {
             draw()
             return
         }
-        val w = (output.width / ratio).toInt()
-        val h = (output.height / ratio).toInt()
+        // Even sizes only. With an odd width the seam of the game's sky disc can fall on the middle column.
+        val w = (output.width / ratio).toInt() and 1.inv()
+        val h = (output.height / ratio).toInt() and 1.inv()
         val target = try {
             if (small?.width != w || small?.height != h) {
                 small?.destroyBuffers()

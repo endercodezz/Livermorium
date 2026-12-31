@@ -866,7 +866,7 @@ object WorldSmoke {
             select("Sunlight")
             val measured = WorldEffects.renderedWidth
             println("WORLD FSR $name $measured -> ${mc.window.width}")
-            check(measured == (mc.window.width / ratio).toInt())
+            check(measured == if (ratio == 1.0) mc.window.width else (mc.window.width / ratio).toInt() / 2 * 2)
             shoot(name)
             check(shots.getValue(name).toSet().size > 1000)
         }
