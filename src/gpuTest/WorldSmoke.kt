@@ -1418,6 +1418,14 @@ object WorldSmoke {
         player.setYHeadRot(yaw)
     }
 
+    /** The frame just drawn is the first with new images or after a break. It has no history, the next one does. */
+    private suspend fun SequenceScope<() -> Boolean>.freshMotion(event: String) {
+        val frames = motionFrames(3)
+        println("WORLD motion after $event valid=${frames.map { it.valid }}")
+        check(frames.map { it.valid } == listOf(false, true, true) && frames.all { it.longest == 0f }) { "$event kept old history" }
+        check(frames[0].share == 0.0 && frames[2].share > 0.8)
+    }
+
     private suspend fun SequenceScope<() -> Boolean>.motion() {
         packScene()
         command("gamemode spectator @s")
@@ -1542,6 +1550,7 @@ object WorldSmoke {
         SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
         val resized = ArrayList<MotionFrame>()
         yield { mc.window.width == 1100 && WorldEffects.renderedWidth == 1100 }
+        freshMotion("resize")
         yield(after(800))
         resized += motionFrames(2)
         check(resized.all { it.valid && it.width == 1100 && it.height == 620 && it.longest == 0f })
@@ -1549,13 +1558,19 @@ object WorldSmoke {
         mc.reloadResourcePacks().thenRun { loaded = true }
         yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
         yield(after(800))
+        WorldEffects.reload()
+        yield { true }
+        check(WorldEffects.motionTexture == null)
+        yield { WorldEffects.motionTexture != null }
+        freshMotion("reload")
         // Resuming must not reach back to the frame before the pause.
         WorldEffects.pause()
         look(0.5, 200.0, 0.5, 20f, 12f)
         yield(after(300))
         check(WorldEffects.motionTexture == null)
         WorldEffects.pause()
-        yield(after(300))
+        yield { true }
+        freshMotion("pause")
         follow("sunlight pan") { look(0.5, 200.0, 0.5, 21.5f, 12f) }
         println("WORLD motion passes ${WorldEffects.passTimes().filter { it.first == "lv/motion" }}")
         check(WorldEffects.passTimes().any { it.first == "lv/motion" })
