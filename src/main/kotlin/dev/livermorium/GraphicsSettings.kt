@@ -44,7 +44,6 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             !sunlight -> ui("rays_select")
             !enabled -> ui("rays_unavailable")
             else -> ui("rays", when (rays) {
-                "hardware" -> ui("rays_hardware")
                 "true" -> ui("rays_voxel")
                 else -> ui("Off")
             })

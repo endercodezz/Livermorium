@@ -23,11 +23,28 @@ const FACES_PER_FRAME: u32 = 120_000;
 /// A section holds 4096 blocks. Models with more faces than this stay out of the scene.
 const MAX_FACES: u32 = 98_304;
 const VERTEX: u64 = 16;
+/// Four corners, then tint, light and material of the face.
+const FACE: u64 = 5 * VERTEX;
 /// Longs per section layer: id, buffer, first texel, model texel, faces and flags, x, y, z.
 pub const ROW: usize = 8;
 pub const MAX_ROWS: usize = 65536;
 /// Bytes of the shader's Frame block.
-pub const FRAME: usize = 304;
+pub const FRAME: usize = 480;
+/// Floats per light: position from the camera's block, then material and level.
+pub const LIGHT: usize = 8;
+pub const MAX_LIGHTS: usize = 512;
+/// The light grid: cells of eight blocks around the camera, each with a count and up to 15 lights.
+const CELLS: usize = 16;
+const CELL: usize = 16;
+const GRID_BYTES: usize = CELLS * CELLS * CELLS * CELL * 4;
+/// Bytes in front of the instances: frame block, lights, light grid.
+const HEAD: usize = 512 + MAX_LIGHTS * LIGHT * 4 + GRID_BYTES;
+/// Longs before and per screen pass: program, constant, width, height, sampled and stored views.
+pub const PASS_HEAD: usize = 4;
+pub const SAMPLED: usize = 11;
+pub const STORED: usize = 2;
+pub const PASS: usize = 4 + SAMPLED + STORED;
+pub const MAX_PASSES: usize = 12;
 
 /// First-fit ranges inside one buffer, sorted by offset.
 #[derive(Debug, PartialEq)]
@@ -144,6 +161,58 @@ fn choose(rows: &mut [Row], known: impl Fn(i64) -> bool) -> Vec<Row> {
     chosen
 }
 
+/// Lists for every cell the lights that reach it, the strongest first when there are too many.
+fn grid(lights: &[[f32; LIGHT]]) -> Vec<u32> {
+    let mut cells = vec![0u32; CELLS * CELLS * CELLS * CELL];
+    let half = (CELLS * 8 / 2) as f32;
+    let mut scores = vec![0f32; cells.len()];
+    for (index, light) in lights.iter().enumerate() {
+        let reach = light[4];
+        if !(reach > 0.0 && light[..3].iter().all(|v| v.is_finite())) {
+            continue;
+        }
+        let range = [0, 1, 2].map(|i| {
+            let cell = |v: f32| ((light[i] + half + v) / 8.0).floor().clamp(-1.0, 16.0) as i32;
+            cell(-reach).max(0)..=cell(reach).min(CELLS as i32 - 1)
+        });
+        for z in range[2].clone() {
+            for y in range[1].clone() {
+                for x in range[0].clone() {
+                    let far: f32 = [x, y, z]
+                        .iter()
+                        .zip(light)
+                        .map(|(c, p)| {
+                            let low = *c as f32 * 8.0 - half;
+                            (low - p).max(p - low - 8.0).max(0.0).powi(2)
+                        })
+                        .sum();
+                    if far > reach * reach {
+                        continue;
+                    }
+                    let at = ((z as usize * CELLS + y as usize) * CELLS + x as usize) * CELL;
+                    let score = reach / (far + 1.0);
+                    let count = cells[at] as usize;
+                    let slot = if count < CELL - 1 {
+                        cells[at] += 1;
+                        count + 1
+                    } else {
+                        let weakest = (at + 1..at + CELL)
+                            .min_by(|a, b| scores[*a].total_cmp(&scores[*b]))
+                            .unwrap_or(at + 1);
+                        if scores[weakest] >= score {
+                            continue;
+                        }
+                        weakest - at
+                    };
+                    cells[at + slot] = index as u32;
+                    scores[at + slot] = score;
+                }
+            }
+        }
+    }
+    cells
+}
+
 pub struct Scene {
     dev: ash::Device,
     rt: acceleration_structure::Device,
@@ -156,35 +225,33 @@ pub struct Scene {
     indices: Buffer,
     indices_ready: bool,
     scratch: Buffer,
-    layouts: [vk::DescriptorSetLayout; 3],
-    pipeline_layouts: [vk::PipelineLayout; 3],
-    pipelines: [vk::Pipeline; 3],
+    /// Material and light level per block state, read while decoding.
+    table: Buffer,
+    states: u32,
+    lights: Vec<[f32; LIGHT]>,
+    grid: Vec<u32>,
+    /// For the decode program, then the one all screen programs share.
+    layouts: [vk::DescriptorSetLayout; 2],
+    pipeline_layouts: [vk::PipelineLayout; 2],
+    decode: vk::Pipeline,
+    screens: Vec<vk::Pipeline>,
 }
 
 // Handles are only used by the render thread. The lock around the scene keeps the compiler satisfied.
 unsafe impl Send for Scene {}
 
-/// Vulkan objects of one frame, borrowed from the game: command buffer, then image views and samplers.
-pub struct Targets {
-    pub commands: u64,
-    pub depth: u64,
-    pub atlas: u64,
-    pub sampler: u64,
-    pub current: u64,
-    pub history: u64,
-    pub result: u64,
-    pub width: u32,
-    pub height: u32,
-}
-
 const DECODE: usize = 0;
-const TRACE: usize = 1;
-const FILTER: usize = 2;
+const SCREEN: usize = 1;
 
 impl Scene {
     /// # Safety
     /// Handles belong to one live device with ray queries and buffer addresses enabled. Render thread only.
-    pub unsafe fn new(args: [i64; 4], shaders: [&[u8]; 3]) -> Result<Self> {
+    pub unsafe fn new(
+        args: [i64; 4],
+        table: &[i32],
+        decode: &[u8],
+        screens: &[Vec<u8>],
+    ) -> Result<Self> {
         if args.contains(&0) {
             return Err("Invalid ray scene handles".into());
         }
@@ -229,65 +296,83 @@ impl Scene {
                 scratch: Buffer::default(),
                 layouts: Default::default(),
                 pipeline_layouts: Default::default(),
-                pipelines: Default::default(),
+                table: Buffer::default(),
+                states: table.len() as u32,
+                lights: Vec::new(),
+                grid: grid(&[]),
+                decode: vk::Pipeline::null(),
+                screens: Vec::new(),
             };
-            for (i, code) in shaders.into_iter().enumerate() {
-                scene.pipeline(i, code)?;
+            scene.layout()?;
+            scene.decode = scene.pipeline(DECODE, decode)?;
+            for code in screens {
+                let pipeline = scene.pipeline(SCREEN, code)?;
+                scene.screens.push(pipeline);
             }
+            scene.table = scene.buffer(
+                (table.len().max(1) * 4) as u64,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                true,
+            )?;
+            ptr::copy_nonoverlapping(table.as_ptr(), scene.table.mapped as *mut i32, table.len());
             Ok(scene)
         }
     }
 
-    unsafe fn pipeline(&mut self, i: usize, code: &[u8]) -> Result<()> {
+    unsafe fn layout(&mut self) -> Result<()> {
         use vk::DescriptorType as T;
+        let screen: Vec<(u32, T)> = [
+            (0, T::UNIFORM_BUFFER),
+            (1, T::ACCELERATION_STRUCTURE_KHR),
+            (2, T::STORAGE_BUFFER),
+            (3, T::STORAGE_BUFFER),
+        ]
+        .into_iter()
+        .chain((0..SAMPLED).map(|i| (4 + i as u32, T::COMBINED_IMAGE_SAMPLER)))
+        .chain((0..STORED).map(|i| ((4 + SAMPLED + i) as u32, T::STORAGE_IMAGE)))
+        .collect();
+        for (i, types) in [vec![(0, T::UNIFORM_TEXEL_BUFFER)], screen]
+            .iter()
+            .enumerate()
+        {
+            let bindings: Vec<_> = types
+                .iter()
+                .map(|(slot, ty)| {
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(*slot)
+                        .descriptor_type(*ty)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                })
+                .collect();
+            let push = [vk::PushConstantRange::default()
+                .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                .size(32)];
+            unsafe {
+                self.layouts[i] = api(self.dev.create_descriptor_set_layout(
+                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+                    None,
+                ))?;
+                let sets = [self.layouts[i]];
+                self.pipeline_layouts[i] = api(self.dev.create_pipeline_layout(
+                    &vk::PipelineLayoutCreateInfo::default()
+                        .set_layouts(&sets)
+                        .push_constant_ranges(&push),
+                    None,
+                ))?;
+            }
+        }
+        Ok(())
+    }
+
+    unsafe fn pipeline(&self, layout: usize, code: &[u8]) -> Result<vk::Pipeline> {
         let (words, rest) = code.as_chunks::<4>();
         let words: Vec<u32> = words.iter().map(|b| u32::from_le_bytes(*b)).collect();
         if !rest.is_empty() || words.first() != Some(&0x0723_0203) {
             return Err("Invalid ray scene shader".into());
         }
-        let types: &[(u32, T)] = match i {
-            DECODE => &[(0, T::UNIFORM_TEXEL_BUFFER)],
-            TRACE => &[
-                (0, T::UNIFORM_BUFFER),
-                (1, T::COMBINED_IMAGE_SAMPLER),
-                (2, T::COMBINED_IMAGE_SAMPLER),
-                (3, T::STORAGE_IMAGE),
-                (4, T::COMBINED_IMAGE_SAMPLER),
-                (5, T::ACCELERATION_STRUCTURE_KHR),
-                (6, T::STORAGE_BUFFER),
-            ],
-            _ => &[
-                (0, T::UNIFORM_BUFFER),
-                (1, T::COMBINED_IMAGE_SAMPLER),
-                (3, T::STORAGE_IMAGE),
-                (4, T::COMBINED_IMAGE_SAMPLER),
-            ],
-        };
-        let bindings: Vec<_> = types
-            .iter()
-            .map(|(slot, ty)| {
-                vk::DescriptorSetLayoutBinding::default()
-                    .binding(*slot)
-                    .descriptor_type(*ty)
-                    .descriptor_count(1)
-                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            })
-            .collect();
-        let push = [vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE)
-            .size(20)];
         unsafe {
             let d = &self.dev;
-            self.layouts[i] = api(d.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                None,
-            ))?;
-            let sets = [self.layouts[i]];
-            let mut info = vk::PipelineLayoutCreateInfo::default().set_layouts(&sets);
-            if i == DECODE {
-                info = info.push_constant_ranges(&push);
-            }
-            self.pipeline_layouts[i] = api(d.create_pipeline_layout(&info, None))?;
             let module = api(
                 d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None)
             )?;
@@ -299,14 +384,12 @@ impl Scene {
                 vk::PipelineCache::null(),
                 &[vk::ComputePipelineCreateInfo::default()
                     .stage(stage)
-                    .layout(self.pipeline_layouts[i])],
+                    .layout(self.pipeline_layouts[layout])],
                 None,
             );
             d.destroy_shader_module(module, None);
-            self.pipelines[i] =
-                made.map_err(|(_, e)| format!("Ray scene pipeline error {}", e.as_raw()))?[0];
+            Ok(made.map_err(|(_, e)| format!("Ray scene pipeline error {}", e.as_raw()))?[0])
         }
-        Ok(())
     }
 
     unsafe fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, host: bool) -> Result<Buffer> {
@@ -327,13 +410,17 @@ impl Scene {
                 .usage(usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS);
             b.handle = api(d.create_buffer(&info, None))?;
             let req = d.get_buffer_memory_requirements(b.handle);
-            let index = (0..self.memory.memory_type_count)
-                .find(|&i| {
+            let find = |flags: M| {
+                (0..self.memory.memory_type_count).find(|&i| {
                     req.memory_type_bits & (1 << i) != 0
                         && self.memory.memory_types[i as usize]
                             .property_flags
                             .contains(flags)
                 })
+            };
+            // Shaders read host buffers at random, which is slow across the bus.
+            let index = find(flags | M::DEVICE_LOCAL)
+                .or_else(|| find(flags))
                 .ok_or("No suitable memory for the ray scene")?;
             let mut address = vk::MemoryAllocateFlagsInfo::default()
                 .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
@@ -460,11 +547,11 @@ impl Scene {
             if self.frames[index].pool == vk::DescriptorPool::null() {
                 let sizes = [
                     (T::UNIFORM_TEXEL_BUFFER, 64),
-                    (T::UNIFORM_BUFFER, 2),
-                    (T::COMBINED_IMAGE_SAMPLER, 5),
-                    (T::STORAGE_IMAGE, 2),
-                    (T::ACCELERATION_STRUCTURE_KHR, 1),
-                    (T::STORAGE_BUFFER, 1),
+                    (T::UNIFORM_BUFFER, MAX_PASSES as u32),
+                    (T::COMBINED_IMAGE_SAMPLER, (MAX_PASSES * SAMPLED) as u32),
+                    (T::STORAGE_IMAGE, (MAX_PASSES * STORED) as u32),
+                    (T::ACCELERATION_STRUCTURE_KHR, MAX_PASSES as u32),
+                    (T::STORAGE_BUFFER, 2 * MAX_PASSES as u32),
                 ]
                 .map(|(ty, descriptor_count)| vk::DescriptorPoolSize {
                     ty,
@@ -472,7 +559,7 @@ impl Scene {
                 });
                 self.frames[index].pool = api(self.dev.create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
-                        .max_sets(66)
+                        .max_sets(64 + MAX_PASSES as u32)
                         .pool_sizes(&sizes),
                     None,
                 ))?;
@@ -491,7 +578,7 @@ impl Scene {
                 }
                 self.frames[index].pool = old.pool;
                 let host = self.buffer(
-                    512 + u64::from(capacity) * 72,
+                    HEAD as u64 + u64::from(capacity) * 72,
                     U::UNIFORM_BUFFER
                         | U::STORAGE_BUFFER
                         | U::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR,
@@ -542,7 +629,7 @@ impl Scene {
         }
     }
 
-    /// Record decoding, builds, the scene of this frame and both screen passes. Returns the frame slot.
+    /// Record decoding, builds and the scene of this frame. Returns the frame slot.
     /// The slot stays busy until [retire], also when recording stops halfway.
     /// # Safety
     /// Render thread, outside render passes. Every handle lives until the game retires this submission.
@@ -551,7 +638,8 @@ impl Scene {
         rows: &[[i64; ROW]],
         offset: [f32; 3],
         block: &[u8; FRAME],
-        t: &Targets,
+        lights: &[[f32; LIGHT]],
+        commands: u64,
     ) -> (Option<usize>, Result<()>) {
         let mut rows: Vec<Row> = rows.iter().filter_map(Row::parse).collect();
         let count = (rows.len() as u64).min(self.max_instances) as u32;
@@ -560,7 +648,7 @@ impl Scene {
             Err(e) => return (None, Err(e)),
         };
         self.frames[frame].busy = true;
-        let result = unsafe { self.fill(frame, &mut rows, offset, block, t) };
+        let result = unsafe { self.fill(frame, &mut rows, offset, block, lights, commands) };
         (Some(frame), result)
     }
 
@@ -570,10 +658,11 @@ impl Scene {
         rows: &mut [Row],
         offset: [f32; 3],
         block: &[u8; FRAME],
-        t: &Targets,
+        lights: &[[f32; LIGHT]],
+        commands: u64,
     ) -> Result<()> {
         use vk::BufferUsageFlags as U;
-        let cmd = vk::CommandBuffer::from_raw(t.commands);
+        let cmd = vk::CommandBuffer::from_raw(commands);
         unsafe {
             self.barrier(cmd);
             if self.scratch.size == 0 {
@@ -591,7 +680,7 @@ impl Scene {
                 let out = self.indices.mapped as *mut [u32; 6];
                 for face in 0..MAX_FACES {
                     out.add(face as usize)
-                        .write([0, 1, 2, 2, 3, 0].map(|i| face * 4 + i));
+                        .write([0, 1, 2, 2, 3, 0].map(|i| face * 5 + i));
                 }
                 self.indices_ready = true;
             }
@@ -614,7 +703,14 @@ impl Scene {
             self.top(cmd, frame, rows, offset)?;
             let host = self.frames[frame].host;
             ptr::copy_nonoverlapping(block.as_ptr(), host.mapped as *mut u8, FRAME);
-            self.screen(cmd, frame, t)?;
+            if self.lights != lights {
+                self.lights = lights.to_vec();
+                self.grid = grid(lights);
+            }
+            let at = host.mapped + 512;
+            ptr::copy_nonoverlapping(self.lights.as_ptr(), at as *mut _, self.lights.len());
+            let at = at + MAX_LIGHTS * LIGHT * 4;
+            ptr::copy_nonoverlapping(self.grid.as_ptr(), at as *mut u32, self.grid.len());
         }
         Ok(())
     }
@@ -637,7 +733,7 @@ impl Scene {
                     continue;
                 }
                 let body = sizes.acceleration_structure_size.next_multiple_of(256);
-                let size = (body + u64::from(row.faces) * 4 * VERTEX).next_multiple_of(256);
+                let size = (body + u64::from(row.faces) * FACE).next_multiple_of(256);
                 let Some((index, at)) = self.allocate(size)? else {
                     break;
                 };
@@ -678,7 +774,7 @@ impl Scene {
                 return Ok(());
             }
             self.dev
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipelines[DECODE]);
+                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.decode);
             for (row, _) in &made {
                 let set = match views.get(&row.buffer) {
                     Some(set) => *set,
@@ -697,11 +793,13 @@ impl Scene {
                     &[],
                 );
                 let target = self.meshes[&row.id].vertices;
-                let mut push = [0; 20];
+                let mut push = [0; 32];
                 push[..8].copy_from_slice(&target.to_ne_bytes());
-                push[8..12].copy_from_slice(&row.start.to_ne_bytes());
-                push[12..16].copy_from_slice(&row.models.to_ne_bytes());
-                push[16..].copy_from_slice(&row.faces.to_ne_bytes());
+                push[8..16].copy_from_slice(&self.table.address.to_ne_bytes());
+                push[16..20].copy_from_slice(&row.start.to_ne_bytes());
+                push[20..24].copy_from_slice(&row.models.to_ne_bytes());
+                push[24..28].copy_from_slice(&row.faces.to_ne_bytes());
+                push[28..].copy_from_slice(&self.states.to_ne_bytes());
                 self.dev.cmd_push_constants(
                     cmd,
                     self.pipeline_layouts[DECODE],
@@ -741,7 +839,7 @@ impl Scene {
         let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
             .vertex_format(vk::Format::R32G32B32_SFLOAT)
             .vertex_stride(VERTEX)
-            .max_vertex(row.faces * 4 - 1)
+            .max_vertex(row.faces * 5 - 1)
             .vertex_data(vk::DeviceOrHostAddressConstKHR {
                 device_address: vertices,
             })
@@ -794,8 +892,8 @@ impl Scene {
         offset: [f32; 3],
     ) -> Result<()> {
         let f = &self.frames[frame];
-        let instances = (f.host.mapped + 512) as *mut vk::AccelerationStructureInstanceKHR;
-        let addresses = (f.host.mapped + 512 + f.capacity as usize * 64) as *mut u64;
+        let instances = (f.host.mapped + HEAD) as *mut vk::AccelerationStructureInstanceKHR;
+        let addresses = (f.host.mapped + HEAD + f.capacity as usize * 64) as *mut u64;
         let mut count = 0;
         for row in rows {
             let Some(mesh) = self.meshes.get(&row.id) else {
@@ -824,7 +922,7 @@ impl Scene {
             }
             count += 1;
         }
-        let geometry = [instances_at(f.host.address + 512)];
+        let geometry = [instances_at(f.host.address + HEAD as u64)];
         let info = top_level(&geometry)
             .dst_acceleration_structure(f.top)
             .scratch_data(vk::DeviceOrHostAddressKHR {
@@ -839,29 +937,57 @@ impl Scene {
         Ok(())
     }
 
-    unsafe fn screen(&self, cmd: vk::CommandBuffer, frame: usize, t: &Targets) -> Result<()> {
+    /// Record screen programs that trace the scene of a recorded frame.
+    /// The head holds the command buffer, then samplers for nearest, smooth and repeating reads.
+    /// # Safety
+    /// Render thread, outside render passes, before [retire] for this frame. Views live as long as the submission.
+    pub unsafe fn screen(
+        &self,
+        frame: usize,
+        head: &[i64; PASS_HEAD],
+        passes: &[[i64; PASS]],
+    ) -> Result<()> {
         use vk::DescriptorType as T;
-        let f = &self.frames[frame];
-        let image = |view: u64| {
-            [vk::DescriptorImageInfo::default()
-                .image_view(vk::ImageView::from_raw(view))
-                .sampler(vk::Sampler::from_raw(t.sampler))
-                .image_layout(vk::ImageLayout::GENERAL)]
+        let f = self
+            .frames
+            .get(frame)
+            .filter(|f| f.busy)
+            .ok_or("Unknown ray frame")?;
+        let cmd = vk::CommandBuffer::from_raw(head[0] as u64);
+        let part = |offset: u64, range: u64| {
+            [vk::DescriptorBufferInfo::default()
+                .buffer(f.host.handle)
+                .offset(offset)
+                .range(range)]
         };
-        let uniform = [vk::DescriptorBufferInfo::default()
-            .buffer(f.host.handle)
-            .range(FRAME as u64)];
-        let sections = [vk::DescriptorBufferInfo::default()
-            .buffer(f.host.handle)
-            .offset(512 + u64::from(f.capacity) * 64)
-            .range(vk::WHOLE_SIZE)];
-        let (depth, atlas) = (image(t.depth), image(t.atlas));
-        let (current, history, result) = (image(t.current), image(t.history), image(t.result));
+        let uniform = part(0, FRAME as u64);
+        let lights = part(512, (HEAD - 512) as u64);
+        let sections = part(HEAD as u64 + u64::from(f.capacity) * 64, vk::WHOLE_SIZE);
         let tops = [f.top];
         let point = vk::PipelineBindPoint::COMPUTE;
-        for i in [TRACE, FILTER] {
+        for pass in passes {
+            let pipeline = *usize::try_from(pass[0])
+                .ok()
+                .and_then(|i| self.screens.get(i))
+                .ok_or("Unknown ray program")?;
+            let images: Vec<_> = pass[4..]
+                .iter()
+                .enumerate()
+                .map(|(i, view)| {
+                    // The last two sampled views are the sky and the noise.
+                    let sampler = match i {
+                        9 => head[2],
+                        10 => head[3],
+                        _ => head[1],
+                    };
+                    [vk::DescriptorImageInfo::default()
+                        .image_view(vk::ImageView::from_raw(*view as u64))
+                        .sampler(vk::Sampler::from_raw(sampler as u64))
+                        .image_layout(vk::ImageLayout::GENERAL)]
+                })
+                .collect();
             unsafe {
-                let set = self.set(frame, i)?;
+                let set = self.set(frame, SCREEN)?;
                 let write = |slot: u32, ty: T| {
                     vk::WriteDescriptorSet::default()
                         .dst_set(set)
@@ -870,38 +996,33 @@ impl Scene {
                 };
                 let mut scene = vk::WriteDescriptorSetAccelerationStructureKHR::default()
                     .acceleration_structures(&tops);
-                let trace = i == TRACE;
                 let mut writes = vec![
                     write(0, T::UNIFORM_BUFFER).buffer_info(&uniform),
-                    write(1, T::COMBINED_IMAGE_SAMPLER).image_info(&depth),
-                    write(3, T::STORAGE_IMAGE).image_info(if trace { &current } else { &result }),
-                    write(4, T::COMBINED_IMAGE_SAMPLER).image_info(if trace {
-                        &history
-                    } else {
-                        &current
-                    }),
+                    write(1, T::ACCELERATION_STRUCTURE_KHR)
+                        .descriptor_count(1)
+                        .push_next(&mut scene),
+                    write(2, T::STORAGE_BUFFER).buffer_info(&sections),
+                    write(3, T::STORAGE_BUFFER).buffer_info(&lights),
                 ];
-                if trace {
-                    writes.push(write(2, T::COMBINED_IMAGE_SAMPLER).image_info(&atlas));
-                    writes.push(
-                        write(5, T::ACCELERATION_STRUCTURE_KHR)
-                            .descriptor_count(1)
-                            .push_next(&mut scene),
-                    );
-                    writes.push(write(6, T::STORAGE_BUFFER).buffer_info(&sections));
+                for (i, image) in images.iter().enumerate() {
+                    let ty = if i < SAMPLED {
+                        T::COMBINED_IMAGE_SAMPLER
+                    } else {
+                        T::STORAGE_IMAGE
+                    };
+                    writes.push(write(4 + i as u32, ty).image_info(image));
                 }
                 self.dev.update_descriptor_sets(&writes, &[]);
-                self.dev.cmd_bind_pipeline(cmd, point, self.pipelines[i]);
-                self.dev.cmd_bind_descriptor_sets(
-                    cmd,
-                    point,
-                    self.pipeline_layouts[i],
-                    0,
-                    &[set],
-                    &[],
-                );
+                self.dev.cmd_bind_pipeline(cmd, point, pipeline);
+                let layout = self.pipeline_layouts[SCREEN];
                 self.dev
-                    .cmd_dispatch(cmd, t.width.div_ceil(8), t.height.div_ceil(8), 1);
+                    .cmd_bind_descriptor_sets(cmd, point, layout, 0, &[set], &[]);
+                let push = (pass[1] as i32).to_ne_bytes();
+                self.dev
+                    .cmd_push_constants(cmd, layout, vk::ShaderStageFlags::COMPUTE, 0, &push);
+                let groups = |size: i64| (size.clamp(1, 16384) as u32).div_ceil(8);
+                self.dev
+                    .cmd_dispatch(cmd, groups(pass[2]), groups(pass[3]), 1);
                 self.barrier(cmd);
             }
         }
@@ -959,8 +1080,11 @@ impl Drop for Scene {
             }
             self.free(self.indices);
             self.free(self.scratch);
-            for i in 0..3 {
-                self.dev.destroy_pipeline(self.pipelines[i], None);
+            self.free(self.table);
+            for pipeline in self.screens.iter().chain([&self.decode]) {
+                self.dev.destroy_pipeline(*pipeline, None);
+            }
+            for i in 0..2 {
                 self.dev
                     .destroy_pipeline_layout(self.pipeline_layouts[i], None);
                 self.dev
@@ -1024,7 +1148,23 @@ mod tests {
 
     #[test]
     fn frame_block_holds_the_shader_layout() {
-        assert_eq!(FRAME, 4 * 64 + 3 * 16);
+        assert_eq!(FRAME, 6 * 64 + 6 * 16);
+        assert_eq!(HEAD % 256, 0);
         assert_eq!(mem::size_of::<vk::AccelerationStructureInstanceKHR>(), 64);
+    }
+
+    #[test]
+    fn the_light_grid_lists_reachable_cells_and_keeps_the_strongest() {
+        let light = |x: f32, reach: f32| [x, 0.5, 0.5, 0.0, reach, 0.0, 0.0, 0.0];
+        let at = |x: usize| ((8 * CELLS + 8) * CELLS + x) * CELL;
+        let cells = grid(&[light(0.5, 7.0), light(1000.0, 15.0), light(f32::NAN, 15.0)]);
+        assert_eq!(cells[at(8)..][..2], [1, 0]);
+        assert_eq!(cells[at(7)], 1);
+        assert_eq!(cells[at(9)], 0);
+        let mut many = vec![light(20.5, 14.0); 20];
+        many.push(light(0.5, 15.0));
+        let cells = grid(&many);
+        assert_eq!(cells[at(8)], 15);
+        assert!(cells[at(8) + 1..][..15].contains(&20));
     }
 }

@@ -77,12 +77,17 @@ internal class Stage(val plan: PassPlan, val vertex: ByteArray, val fragment: By
 /** A plan with validated SPIR-V. Owns the native uniform layout until [close]. */
 internal class Prepared(val plan: Plan, val shadow: Stage?, val terrain: Stage?, val water: Stage?,
     val skyBasic: Stage?, val skyTextured: Stage?, val features: Map<String, Stage>, val caster: Stage?, val passes: List<Stage>,
-    val images: Map<TexturePlan, ByteArray>, val notes: List<String>) : AutoCloseable {
+    val images: Map<TexturePlan, ByteArray>, val notes: List<String>, private val rays: Boolean) : AutoCloseable {
     /** Whether the pack draws this sky. The End has no untextured part. */
     fun draws(sky: SkyFrame) = skyTextured != null && (sky.end || skyBasic != null)
 
     /** Pack id per block state, or -1. Needs the game's registries. */
-    val blockIds by lazy { blockIds(plan.blocks) }
+    val blockIds by lazy {
+        val ids = blockIds(plan.blocks)
+        // The ray programs and their pack also need the light level, which the game already knows.
+        if (rays) for (i in ids.indices) ids[i] = maxOf(ids[i], 0) or ((Block.stateById(i).lightEmission) shl 8)
+        ids
+    }
     val itemIds by lazy {
         plan.items?.let { entries ->
             val ids = HashMap<Item, Int>()
@@ -206,7 +211,8 @@ internal fun prepare(request: String): Prepared {
         val source = request.substringBefore('\u001f').removePrefix("zip:")
         return Prepared(plan, shadow, terrain, water, skyBasic, skyTextured, features, caster,
             List(plan.passes.size) { checkNotNull(result(it + 6 + plan.features.size)) },
-            plan.textures.associateWith { it.decode(Native.asset(source, it.path)) }, notes)
+            plan.textures.associateWith { it.decode(Native.asset(source, it.path)) }, notes,
+            source.substringBefore('\u001f') == Preferences.RTX)
     } catch (e: Throwable) {
         Native.release(plan.id)
         throw e

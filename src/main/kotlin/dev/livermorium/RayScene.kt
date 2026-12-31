@@ -20,41 +20,58 @@ internal class RayShaders {
     private fun source(file: String) = checkNotNull(javaClass.getResourceAsStream("rt/$file"))
         .bufferedReader().use { it.readText() }
 
-    private fun compile(name: String) = compileShader(name, shaderc_compute_shader,
-        source(name).replace("//FRAME", source("frame.glsl")))
+    private fun compile(name: String): ByteArray {
+        val lines = source(name).replace("//SCENE", "//FRAME\n" + source("scene.glsl"))
+            .replace("//FRAME", source("frame.glsl").replace("//SKY", source("sky.glsl"))).lines()
+        // Extensions have to come first.
+        val (extensions, rest) = lines.drop(1).partition { it.startsWith("#extension") }
+        return compileShader(name, shaderc_compute_shader, (lines.take(1) + extensions + rest).joinToString("\n"))
+    }
 
     val decode = compile("decode.comp")
-    val trace = compile("trace.comp")
-    val filter = compile("filter.comp")
+    /** In the order of the constants in [RayScene]. */
+    val screens = listOf("light.comp", "blur.comp", "join.comp", "reflect.comp").map(::compile).toTypedArray()
 }
+
+/** What a ray program reads besides the scene, by the binding order of rt/frame.glsl. */
+internal class RayInputs(val depth: GpuTextureView, val front: GpuTextureView, val atlas: GpuTextureView, val shapes: GpuTextureView,
+    val materials: GpuTextureView, val colors: GpuTextureView, val glass: GpuTextureView, val surface: GpuTextureView,
+    val sky: GpuTextureView, val noise: GpuTextureView)
 
 /**
  * World terrain for hardware ray queries. Rust owns the acceleration structures and records them into the game's
  * command buffer. Render thread, outside render passes. The game's buffers are borrowed for the current frame.
  */
-internal class RayScene(private val device: GpuDevice, shaders: RayShaders) : AutoCloseable {
+internal class RayScene(private val device: GpuDevice, shaders: RayShaders, table: IntArray, samplers: List<GpuSampler>) : AutoCloseable {
     private val backend = (device as DeviceAccess).livermoriumBackend() as VulkanDevice
     private val encoder = backend.createCommandEncoder()
+    /** For nearest, smooth and repeating reads. */
+    private val samplers = samplers.map { (it as VulkanGpuSampler).vkSampler() }
+    private val lights = RayLights(table)
     /** A section gets a new mesh object whenever it is rebuilt, so identity tells whether its structure is current. */
     private val ids = MapMaker().weakKeys().makeMap<SectionMesh, Long>()
     private var next = 0L
     private var rows = LongArray(4096 * ROW)
     private val out = LongArray(3)
-    private var images: List<PackImage>? = null
+    /** Light and its companion of this frame, then of the last one, then two for filtering. */
+    private var images = emptyList<PackImage>()
     private var width = 0
     private var height = 0
     private var fresh = true
+    /** The recorded frame whose objects are still in use by this submission, or -1. */
+    private var slot = -1
     var sections = 0
         private set
     var bytes = 0L
         private set
+    val lamps get() = lights.count
     private val id: Long
 
     init {
         val vk = backend.vkDevice()
         val physical = vk.physicalDevice
         val answer = Native.sceneOpen(longArrayOf(VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
-            physical.instance.address(), physical.address(), vk.address()), shaders.decode, shaders.trace, shaders.filter)
+            physical.instance.address(), physical.address(), vk.address()), table, shaders.decode, shaders.screens)
         id = checkNotNull(answer.toLongOrNull()) { answer }
     }
 
@@ -93,37 +110,71 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders) : Au
 
     private fun resize(w: Int, h: Int) {
         if (w == width && h == height) return
-        images?.forEach { it.close() }
-        images = null
-        images = List(2) { PackImage(device, "lv-rays$it", GpuFormat.RGBA16_FLOAT, w, h, 0, storage = true, clamp = true, blur = false) }
+        val old = images
+        images = emptyList()
+        old.forEach { it.close() }
+        images = List(6) { PackImage(device, "lv-rays$it", GpuFormat.RGBA16_FLOAT, w, h, 0, storage = true, clamp = true, blur = false) }
         width = w
         height = h
         fresh = true
     }
 
-    /** Fill [result] with light and openness for the opaque image behind [depth]. */
-    fun trace(state: FrameState, jump: Boolean, depth: GpuTextureView, atlas: GpuTextureView, nearest: GpuSampler,
-            result: GpuTextureView, w: Int, h: Int) {
+    private fun view(v: GpuTextureView) = (v as VulkanGpuTextureView).vkImageView()
+
+    private class Pass(val program: Int, val constant: Int, val a: GpuTextureView, val b: GpuTextureView, val outA: GpuTextureView, val outB: GpuTextureView)
+
+    private fun run(inputs: RayInputs, passes: List<Pass>) {
+        val data = ArrayList<Long>(4 + passes.size * 17)
+        data += Volumes.commands(device).address()
+        data += samplers
+        for (pass in passes) {
+            data += listOf(pass.program.toLong(), pass.constant.toLong(), width.toLong(), height.toLong())
+            inputs.run { listOf(depth, front, atlas, shapes, materials, colors, glass, pass.a, pass.b, sky, noise, pass.outA, pass.outB) }
+                .mapTo(data, ::view)
+        }
+        val error = Native.sceneScreen(id, slot, data.toLongArray())
+        check(error.isEmpty()) { error }
+    }
+
+    /** Fill [light] with arriving light and visible sun, and [air] with the sunlit share of the view, for the opaque image. */
+    fun trace(state: FrameState, jump: Boolean, inputs: RayInputs, light: GpuTextureView, air: GpuTextureView, w: Int, h: Int) {
+        retire()
         resize(w, h)
         val count = collect(state.block)
-        val (current, history) = images!!
-        fun view(v: GpuTextureView) = (v as VulkanGpuTextureView).vkImageView()
-        val error = Native.sceneRecord(id, rows, count, state.rays(jump || fresh), longArrayOf(
-            Volumes.commands(device).address(), view(depth), view(atlas), (nearest as VulkanGpuSampler).vkSampler(),
-            view(current.view), view(history.view), view(result), w.toLong(), h.toLong()), out)
+        lights.update(state.block)
+        val error = Native.sceneRecord(id, rows, count, state.rays(jump || fresh, lights.count > 0), lights.data, lights.count,
+            Volumes.commands(device).address(), out)
         // Even a failed recording can reference objects of its slot.
-        val slot = out[0].toInt()
-        if (slot >= 0) encoder.queueForDestroy { Native.sceneRetire(id, slot) }
+        slot = out[0].toInt()
         check(error.isEmpty()) { error }
         sections = out[1].toInt()
         bytes = out[2]
+        val (now, info, past, pastInfo) = images.map { it.view }
+        val (first, second) = images.drop(4).map { it.view }
+        run(inputs, listOf(Pass(LIGHT, 0, past, pastInfo, now, info), Pass(BLUR, 1, now, info, first, second),
+            Pass(BLUR, 2, first, info, second, first), Pass(BLUR, 4, second, info, first, second),
+            Pass(BLUR, 8, first, info, second, first), Pass(JOIN, 0, second, info, light, air)))
         fresh = false
-        images = listOf(history, current)
+        images = images.run { listOf(this[2], this[3], this[0], this[1], this[4], this[5]) }
+    }
+
+    /** Fill [target] with what water, glass, metal and wet ground reflect. Follows [trace] in the same frame. */
+    fun reflect(inputs: RayInputs, target: GpuTextureView) {
+        if (slot >= 0) run(inputs, listOf(Pass(REFLECT, 0, inputs.surface, inputs.surface, target, images[4].view)))
+        retire()
+    }
+
+    /** The structures stay until everything recorded so far has left the GPU. */
+    private fun retire() {
+        val used = slot
+        slot = -1
+        if (used >= 0) encoder.queueForDestroy { Native.sceneRetire(id, used) }
     }
 
     override fun close() {
-        images?.forEach { it.close() }
-        images = null
+        retire()
+        images.forEach { it.close() }
+        images = emptyList()
         encoder.queueForDestroy { Native.sceneClose(id) }
     }
 
@@ -131,6 +182,10 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders) : Au
         // Match scene.rs.
         private const val ROW = 8
         private const val MAX_ROWS = 65536
+        private const val LIGHT = 0
+        private const val BLUR = 1
+        private const val JOIN = 2
+        private const val REFLECT = 3
 
         fun supported(device: GpuDevice): Boolean {
             val backend = (device as? DeviceAccess)?.livermoriumBackend() as? VulkanDevice ?: return false

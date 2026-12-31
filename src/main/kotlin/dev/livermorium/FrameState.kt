@@ -58,6 +58,7 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     val offset = FloatArray(3)
     /** Toward the sun or moon in world space, and the camera's last movement. */
     private val light = Vector3f()
+    private val sunward = Vector3f()
     private val moved = FloatArray(3)
 
     init {
@@ -82,22 +83,22 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     private fun put(name: String, v: Vector3f) = put(name, v.x, v.y, v.z)
 
     /** The Frame block of rt/frame.glsl, then the camera's offset from its block. */
-    fun rays(reset: Boolean): FloatArray {
-        val data = FloatArray(79)
-        fun copy(name: String, at: Int) = slots.getValue(name).let { values.copyInto(data, at, it.offset, it.offset + it.size) }
-        copy("gbufferProjectionInverse", 0)
-        copy("gbufferModelViewInverse", 16)
-        copy("gbufferPreviousModelView", 32)
-        copy("gbufferPreviousProjection", 48)
-        light.get(data, 64)
-        data[67] = 0.0093f // Twice the sun's real angular radius, close to its size in the game's sky.
-        moved.copyInto(data, 68)
-        data[71] = if (reset) 1f else 0f
-        data[72] = (frame % 65536).toFloat()
-        data[73] = 3f
-        data[74] = 2f
-        data[75] = 3f
-        offset.copyInto(data, 76)
+    fun rays(reset: Boolean, lit: Boolean): FloatArray {
+        val data = FloatArray(123)
+        fun value(name: String) = values[slots.getValue(name).offset]
+        listOf("gbufferProjectionInverse", "gbufferModelViewInverse", "gbufferPreviousModelView", "gbufferPreviousProjection",
+            "gbufferProjection", "gbufferModelView").forEachIndexed { i, name ->
+            slots.getValue(name).let { values.copyInto(data, i * 16, it.offset, it.offset + 16) }
+        }
+        fun put(at: Int, vararg v: Float) { v.copyInto(data, 96 + at * 4) }
+        put(0, light.x, light.y, light.z, 0.0093f) // Twice the sun's real angular radius, close to its size in the game's sky.
+        put(1, moved[0], moved[1], moved[2], if (reset) 1f else 0f)
+        put(2, (frame % 65536).toFloat(), 160f, value("frameTimeCounter"), value("rainStrength"))
+        put(3, sunward.x, sunward.y, sunward.z, 0.0006f + 0.0054f * value("rainStrength"))
+        val at = slots.getValue("cameraPosition").offset
+        put(4, values[at], values[at + 1], values[at + 2], value("isEyeInWater"))
+        put(5, offset[0], offset[1], offset[2], if (lit) 1f else 0f)
+        offset.copyInto(data, 120)
         return data
     }
 
@@ -248,6 +249,7 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
             put("endFlashIntensity", 0f)
         }
         light.set(direction(lightAngle))
+        sunward.set(direction(sky.sunAngle))
         put("shadowLightPosition", view(direction(lightAngle)))
         put("upPosition", view(Vector3f(0f, 1f, 0f)))
         put("gbufferModelView", modelView)

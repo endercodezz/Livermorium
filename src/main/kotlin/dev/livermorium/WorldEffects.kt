@@ -120,7 +120,8 @@ object WorldEffects {
 
     /** The saved ray mode of Sunlight, or "false" when this GPU or renderer cannot run it. */
     val rays get() = Preferences.read("@rays", "false").takeIf { it in rayModes } ?: "false"
-    val rayModes get() = listOfNotNull("false", "true".takeIf { canTrace }, "hardware".takeIf { canTraceHardware })
+    val rayModes get() = listOfNotNull("false", "true".takeIf { canTrace })
+    val rayLamps get() = chain?.rayLamps ?: 0
 
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
     private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
@@ -378,6 +379,8 @@ object WorldEffects {
                 if (selected == "Off") return
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val mode = rays
+                val traced = selected == Preferences.RTX
+                require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
                 val request = Preferences.request(selected, dimension) + if (selected == "Sunlight") "\u001f@rays=$mode" else ""
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
                 watch = file
@@ -389,7 +392,7 @@ object WorldEffects {
                         plan.itemIds
                         plan.entityIds
                         plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null,
-                            if (request.startsWith("Sunlight\u001f") && mode == "hardware") RayShaders() else null)
+                            if (traced) RayShaders() else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e

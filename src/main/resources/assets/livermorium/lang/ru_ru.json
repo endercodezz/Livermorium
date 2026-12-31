@@ -1,7 +1,6 @@
 {
   "livermorium.all_options": "Все настройки",
   "livermorium.rays": "Трассировка · %s",
-  "livermorium.rays_hardware": "RTX (RT-ядра)",
   "livermorium.rays_voxel": "Воксели",
   "livermorium.rays_select": "Трассировка · выберите Sunlight",
   "livermorium.rays_unavailable": "Трассировка · недоступна",
@@ -26,6 +25,7 @@
   "livermorium.Monochrome": "Чёрно-белый",
   "livermorium.Depth": "Глубина",
   "livermorium.Sunlight": "Солнечный свет",
+  "livermorium.RTX": "RTX: трассировка лучей",
   "livermorium.test": "Тест Vulkan",
   "livermorium.scan": "Проверить ZIP",
   "livermorium.folder": "Папка шейдеров",

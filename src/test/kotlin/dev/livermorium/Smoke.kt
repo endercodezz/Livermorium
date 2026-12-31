@@ -59,6 +59,10 @@ class Smoke {
                 check("vec3 ( $expected" in plan)
             }
             prepare("Sunlight").use { check(it.names == listOf("shadow", "deferred")) }
+            check(RayShaders().screens.size == 4)
+            for (world in listOf("overworld", "the_nether", "the_end")) prepare("RTX\u001fminecraft:$world").use {
+                check(it.terrain != null && it.water != null && it.shadow != null && it.notes.isEmpty()) { it.notes }
+            }
             for (name in listOf("Identity", "Depth", "Monochrome")) prepare(name).use { check(it.names == listOf("final")) }
             check(Native.validate(ByteArray(64), 0).startsWith("Error:"))
             check(runCatching { Native.uniforms(-1, FloatArray(1)) }.exceptionOrNull() is IllegalStateException)

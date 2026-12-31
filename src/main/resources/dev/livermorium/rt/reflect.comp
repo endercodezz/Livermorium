@@ -1,0 +1,101 @@
+#version 460
+//SCENE
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 15, rgba16f) uniform writeonly image2D outA;
+
+vec3 screenAt(vec3 world) {
+    vec4 clip = projection * (view * vec4(world, 1.0));
+    return clip.w > 0.05 ? vec3(clip.xy / clip.w, clip.z / clip.w) * 0.5 + 0.5 : vec3(-1.0);
+}
+
+bool inside(vec2 uv) { return all(greaterThan(uv, vec2(0.001))) && all(lessThan(uv, vec2(0.999))); }
+
+// Reflected light in rgb and how much of the surface it replaces in a.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = textureSize(depths, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 result = vec4(0.0);
+    float back = texelFetch(depths, p, 0).r, front = texelFetch(fronts, p, 0).r;
+    vec4 pane = texelFetch(glass, p, 0);
+    bool clear = pane.a > 0.5 && front < back;
+    int id = clear ? int(pane.b * 255.0 + 0.5) : materialAt(p);
+    vec3 world = worldAt((vec2(p) + 0.5) / vec2(size), clear ? front : back);
+    float distance = length(world);
+    vec3 dir = world / distance;
+    if ((clear || back < 1.0) && id > 0 && !(back < 0.56 && !clear)) {
+        vec4 shape = texelFetch(shapes, p, 0);
+        vec3 n = unpackNormal(clear ? pane.xy : shape.zw);
+        vec3 flat1 = clear ? (abs(n.y) > 0.6 ? vec3(0.0, sign(n.y), 0.0) : n) : unpackNormal(shape.xy);
+        if (dot(flat1, dir) > 0.0) { flat1 = -flat1; n = -n; }
+        vec2 level = texelFetch(materials, p, 0).xy;
+        // Rain leaves puddles on open, level ground.
+        float puddle = 0.0;
+        if (!clear && options.w > 0.0 && flat1.y > 0.9 && level.y > 0.9 && id != 2 && id != 3) {
+            vec2 ground = world.xz + eye.xz;
+            puddle = options.w * smoothstep(0.45, 0.62, noise2(ground * 0.23) * 0.7 + noise2(ground * 0.9) * 0.3);
+            n = normalize(mix(n, vec3(0.0, 1.0, 0.0), puddle));
+        }
+        vec3 albedo = texelFetch(inputA, p, 0).rgb;
+        albedo *= albedo;
+        vec3 base = mirror(id, clear ? vec3(1.0) : albedo, puddle);
+        if (max(base.r, max(base.g, base.b)) > 0.0) {
+            float slope = clamp(-dot(dir, n), 0.0, 1.0);
+            // Waves turned away from the eye are hidden behind others, so they must not become mirrors.
+            if (clear && id == 1) slope = clamp(-dot(dir, normalize(mix(flat1, n, 0.35))), 0.0, 1.0);
+            float rim = pow(1.0 - slope, 5.0);
+            // Under water the surface turns into a mirror at flat angles.
+            bool under = clear && id == 1 && eye.w == 1.0;
+            if (under) rim = smoothstep(0.72, 0.5, slope);
+            vec3 share = base + (max(vec3(id == 6 ? 0.55 : 1.0), base) - base) * rim;
+            if (puddle > 0.0 && id != 5) share *= max(puddle, id == 6 ? 1.0 : 0.0);
+            vec3 way = reflect(dir, n);
+            if (dot(way, flat1) < 0.02) way = normalize(way + flat1 * (0.02 - dot(way, flat1)));
+            vec3 origin = world + flat1 * (0.004 + distance * 0.0008);
+            Hit hit = seek(origin, way, 512.0, 0.002 + 0.001 * float(id == 6));
+            vec3 light = vec3(0.0);
+            float t = hit.t >= 0.0 ? hit.t : 512.0;
+            // Entities are not in the ray scene. Look for them along the ray on the screen.
+            bool found = false;
+            float pace = 0.12, along = 0.1;
+            for (int i = 0; i < 28 && along < min(t, 40.0); i++) {
+                vec3 s = screenAt(origin + way * along);
+                if (!inside(s.xy)) break;
+                ivec2 q = ivec2(s.xy * vec2(size));
+                if (materialAt(q) == 11) {
+                    float there = length(at(q)), here = length(origin + way * along);
+                    if (here > there && here < there + pace * 1.6 + 0.15) {
+                        light = texelFetch(colors, q, 0).rgb;
+                        found = true;
+                        t = along;
+                        break;
+                    }
+                }
+                along += pace;
+                pace *= 1.14;
+            }
+            if (!found && hit.t >= 0.0) {
+                vec3 spot = origin + way * hit.t, s = screenAt(spot);
+                ivec2 q = ivec2(s.xy * vec2(size));
+                // The finished image already holds bounced light, so prefer it where it shows this point.
+                float there = length(spot);
+                if (inside(s.xy) && dot(hit.normal, spot) < 0.0 && abs(length(at(q)) - there) < 0.01 * there + 0.03 && materialAt(q) != 11)
+                    light = texelFetch(colors, q, 0).rgb;
+                else light = radiance(hit, spot, 1.0);
+            } else if (!found) {
+                float open = clear ? 1.0 : smoothstep(0.0, 0.5, level.y);
+                vec3 up = vec3(way.x, max(way.y, 0.0), way.z);
+                light = skyAt(up, day.xyz);
+                vec4 cloud = clouds(eye.xyz, normalize(up + vec3(0.0, 0.005, 0.0)), sun.xyz, options.z, options.w, 5000.0, 0.5, 9);
+                light = light * cloud.a + cloud.rgb;
+                float mu = dot(way, sun.xyz);
+                light += sunLight() * (smoothstep(0.9985, 0.9998, mu) * 18.0 + pow(max(mu, 0.0), 220.0) * 0.6) * (1.0 - options.w) * cloud.a;
+                light *= open;
+            }
+            if (eye.w == 0.0) light = haze(light, way, day.xyz, t, day.w, 0.5, clear ? 1.0 : level.y);
+            result = vec4(light * share, luma(share));
+            if (under) result.rgb *= vec3(0.5, 0.85, 0.9);
+        }
+    }
+    if (any(isnan(result)) || any(isinf(result))) result = vec4(0.0);
+    imageStore(outA, p, result);
+}

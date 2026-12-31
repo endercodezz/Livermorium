@@ -1,0 +1,36 @@
+#version 460
+//FRAME
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 15, rgba16f) uniform writeonly image2D outA;
+layout(push_constant) uniform Push { int stride; };
+
+// One level of a widening filter that stays on the same plane and stops at strong changes of light.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = textureSize(depths, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 center = texelFetch(inputA, p, 0), info = texelFetch(inputB, p, 0);
+    if (info.g == 0.0) {
+        imageStore(outA, p, center);
+        return;
+    }
+    vec3 world = at(p), n = unpackNormal(texelFetch(shapes, p, 0).xy);
+    float tone = luma(center.rgb);
+    // Young pixels accept nearly everything.
+    float limit = (0.25 + 6.0 / center.a) * (tone + 0.02) + 0.003;
+    vec3 sum = center.rgb * 0.140625;
+    float total = 0.140625;
+    const float kernel[3] = float[3](0.375, 0.25, 0.0625);
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        if (x == 0 && y == 0) continue;
+        ivec2 q = p + ivec2(x, y) * stride;
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+        vec4 other = texelFetch(inputB, q, 0);
+        if (other.g == 0.0 || other.a != info.a) continue;
+        vec3 c = texelFetch(inputA, q, 0).rgb;
+        float off = abs(dot(at(q) - world, n)) / (0.02 + info.g * 0.004);
+        float w = kernel[abs(x)] * kernel[abs(y)] * exp(-off * off - abs(luma(c) - tone) / limit);
+        sum += c * w;
+        total += w;
+    }
+    imageStore(outA, p, vec4(sum / total, center.a));
+}

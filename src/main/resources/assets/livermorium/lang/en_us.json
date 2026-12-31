@@ -1,7 +1,6 @@
 {
   "livermorium.all_options": "All options",
   "livermorium.rays": "Ray tracing · %s",
-  "livermorium.rays_hardware": "RTX (RT cores)",
   "livermorium.rays_voxel": "Voxel",
   "livermorium.rays_select": "Ray tracing · select Sunlight",
   "livermorium.rays_unavailable": "Ray tracing · unavailable",
@@ -26,6 +25,7 @@
   "livermorium.Monochrome": "Monochrome",
   "livermorium.Depth": "Depth",
   "livermorium.Sunlight": "Sunlight",
+  "livermorium.RTX": "RTX: ray tracing",
   "livermorium.test": "Test Vulkan",
   "livermorium.scan": "Scan ZIPs",
   "livermorium.folder": "Open shaderpacks",

@@ -14,7 +14,11 @@ import java.util.concurrent.CompletableFuture
 object Preferences {
     private val file = FabricLoader.getInstance().configDir.resolve("livermorium-effects.properties")
     private val values = Properties()
-    val builtIns = listOf("Off", "Identity", "Depth", "Monochrome", "Sunlight")
+    /** The full ray-traced renderer. Listed only where the GPU can run it. */
+    const val RTX = "RTX"
+    private val simple = listOf("Off", "Identity", "Depth", "Monochrome", "Sunlight")
+    val builtIns = simple + RTX
+    val effects get() = (if (WorldEffects.canTraceHardware) builtIns else simple) + packs()
 
     val folder = FabricLoader.getInstance().gameDir.resolve("shaderpacks")
 
