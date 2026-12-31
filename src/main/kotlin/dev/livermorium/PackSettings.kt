@@ -16,7 +16,9 @@ object Preferences {
     private val values = Properties()
     /** The full ray-traced renderer. Listed only where the GPU can run it. */
     const val RTX = "RTX"
-    private val simple = listOf("Off", "Identity", "Depth", "Monochrome", "Sunlight")
+    /** The reference shader pack. It needs no ray tracing. */
+    const val PACK = "Livermorium"
+    private val simple = listOf("Off", PACK, "Sunlight", "Identity", "Depth", "Monochrome")
     val builtIns = simple + RTX
     val effects get() = (if (WorldEffects.canTraceHardware) builtIns else simple) + packs()
 
@@ -70,7 +72,8 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
     private var message = ui("reading").string
     private var load: CompletableFuture<String>? = CompletableFuture.supplyAsync {
         if (source.startsWith("zip:")) Native.plan("options:" + source.drop(4))
-        else if (source in listOf("Identity", "Off")) "" else "strength 1.0 0.25 0.5 0.75 1.0"
+        else if (source == Preferences.PACK) Native.plan("options:builtin:$source")
+        else if (source in listOf("Identity", "Off", Preferences.RTX)) "" else "strength 1.0 0.25 0.5 0.75 1.0"
     }.exceptionally { "Error: cannot read options" }
 
     override fun tick() {
@@ -100,6 +103,16 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
         rebuildWidgets()
     }
 
+    private fun pageName(name: String) =
+        if (source == Preferences.PACK) ui("page.$name").string else name.replace('_', ' ')
+
+    private fun valueName(option: String, value: String) = when {
+        option == "PROFILE" -> ui("profile.$value").string
+        value == "true" || value == "false" -> Component.translatable(if (value == "true") "options.on" else "options.off").string
+        option.endsWith("_QUALITY") -> ui("level.$value").string
+        else -> value.removeSuffix(".0")
+    }
+
     private fun rows(): List<String> {
         val all = options.map { it.first() }
         val template = screens[screen] ?: return all
@@ -126,7 +139,7 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
         rows.drop(page * 5).take(5).forEachIndexed { index, name ->
             if (name.startsWith("[")) {
                 val next = name.drop(1).dropLast(1)
-                val caption = if (next == "+") ui("all_options") else Component.literal(font.plainSubstrByWidth(next.replace('_', ' '), 185) + "  ›")
+                val caption = if (next == "+") ui("all_options") else Component.literal(font.plainSubstrByWidth(pageName(next), 185) + "  ›")
                 addRenderableWidget(Button.builder(caption) {
                     history += screen to page
                     screen = next
@@ -138,8 +151,14 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
             }
             val row = options.firstOrNull { it.first() == name } ?: return@forEachIndexed
             val domain = row.drop(2)
-            val display = if (source in Preferences.builtIns && name == "strength") ui("strength").string else name
-            fun label() = Component.literal(font.plainSubstrByWidth("$display = " + Preferences.read(name, row[1]), 212))
+            fun label(): Component {
+                val value = Preferences.read(name, row[1])
+                return Component.literal(font.plainSubstrByWidth(when {
+                    source == Preferences.PACK -> ui("option.$name").string + ": " + valueName(name, value)
+                    source in Preferences.builtIns && name == "strength" -> ui("strength").string + " = " + value
+                    else -> "$name = $value"
+                }, 212))
+            }
             addRenderableWidget(Button.builder(label()) {
                 val now = domain.indexOf(Preferences.read(name, row[1]))
                 if (name == "PROFILE") Preferences.save("@quality", "custom")
@@ -163,7 +182,7 @@ class PackSettings(private val parent: Screen) : Screen(ui("title")) {
         g.centeredText(font, when (screen) {
             "" -> title
             "+" -> ui("all_options")
-            else -> Component.literal(font.plainSubstrByWidth(screen.replace('_', ' '), 220))
+            else -> Component.literal(font.plainSubstrByWidth(pageName(screen), 220))
         }, width/2, height/2-90, -1)
         g.centeredText(font, message, width/2, height/2-16, -1)
     }
