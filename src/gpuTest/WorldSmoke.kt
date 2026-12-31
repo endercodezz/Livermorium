@@ -1149,6 +1149,9 @@ object WorldSmoke {
         packScene()
         if (!Client.timing) Client.toggle()
         select("Sunlight")
+        Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "0")
+        Preferences.save("@fsrSharpness", "75")
         for ((name, ratio) in Fsr.modes) {
             Preferences.save("@fsr", name)
             select("Sunlight")
@@ -1168,6 +1171,27 @@ object WorldSmoke {
             check(difference < 4.0) { "FSR $name is too far from the full-size image: $difference" }
             check(WorldEffects.passTimes().map { it.first }.containsAll(listOf("lv/upscale", "lv/sharpen")))
         }
+        Preferences.save("@fsrSharpness", "0")
+        select("Sunlight")
+        shoot("easu-only")
+        check(WorldEffects.passTimes().any { it.first == "lv/upscale" })
+        check(WorldEffects.passTimes().none { it.first == "lv/sharpen" })
+        Preferences.save("@fsrSharpness", "75")
+        select("Identity")
+        Preferences.save("@fsr", "Off")
+        for (strength in listOf(0, 50, 100)) {
+            Preferences.save("@sharpness", strength.toString())
+            select("Identity")
+            shoot("rcas-$strength")
+            check(WorldEffects.renderedWidth == mc.window.width)
+            val passes = WorldEffects.passTimes()
+            check(passes.none { it.first == "lv/upscale" })
+            check(passes.any { it.first == "lv/sharpen" } == (strength > 0))
+            println("WORLD RCAS $strength detail=${distantDetail("rcas-$strength")} $passes")
+        }
+        check(distantDetail("rcas-100") > distantDetail("rcas-50"))
+        check(distantDetail("rcas-50") > distantDetail("rcas-0"))
+        Preferences.save("@sharpness", "0")
         dots()
         Preferences.save("@fsr", "performance")
         select("Sunlight")
@@ -1179,8 +1203,17 @@ object WorldSmoke {
         yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
         check(WorldEffects.renderedWidth == 550)
         Preferences.save("@fsr", "Off")
+        Preferences.save("@sharpness", "75")
         select("Sunlight")
         check(WorldEffects.renderedWidth == 1100)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 854, 480)
+        yield(after(1400))
+        loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(500))
+        check(WorldEffects.renderedWidth == 854 && WorldEffects.passTimes().any { it.first == "lv/sharpen" })
+        Preferences.save("@sharpness", "0")
     }
 
     /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */
