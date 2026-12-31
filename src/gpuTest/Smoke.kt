@@ -57,7 +57,7 @@ object GpuSmoke {
             for (parent in listOf(TitleScreen(), PauseScreen(true))) {
                 val settings = Settings(parent)
                 settings.init(320, 240)
-                check(settings.children().size == 9)
+                check(settings.children().size == 10)
                 PassTiming(settings).init(320, 240)
                 val diagnostics = RayDiagnostics(settings)
                 diagnostics.init(320, 240)

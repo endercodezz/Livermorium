@@ -70,6 +70,20 @@ abstract class ClientHooks {
 
 @Mixin(GameRenderer::class)
 abstract class WorldHooks {
+    @WrapOperation(method = ["renderLevel"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V")])
+    private fun world(renderer: LevelRenderer, pool: com.mojang.blaze3d.resource.GraphicsResourceAllocator, outline: Boolean,
+        camera: net.minecraft.client.renderer.state.level.CameraRenderState, fog: GpuBufferSlice, consistent: Boolean,
+        original: Operation<Void>) {
+        WorldEffects.renderWorld(Minecraft.getInstance().gameRenderer.mainRenderTarget(), consistent) {
+            original.call(renderer, pool, outline, camera, fog, consistent)
+        }
+    }
+
+    @ModifyExpressionValue(method = ["mainRenderTarget", "renderItemInHand"], at = [At("FIELD",
+        target = "Lnet/minecraft/client/renderer/GameRenderer;mainRenderTarget:Lcom/mojang/blaze3d/pipeline/RenderTarget;")])
+    private fun target(main: com.mojang.blaze3d.pipeline.RenderTarget) = WorldEffects.worldTarget ?: main
+
     /** The camera state lacks view bobbing, so keep the matrix the level is drawn with. */
     @ModifyArg(method = ["renderLevel"], at = [At("INVOKE",
         target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;")])
@@ -122,7 +136,6 @@ abstract class LevelHooks {
 
     @Inject(method = ["render"], at = [At("HEAD")])
     private fun begin(ci: CallbackInfo) {
-        WorldEffects.update(livermoriumMain())
         livermoriumNoClouds = WorldEffects.hidesClouds
         WorldEffects.collect(Minecraft.getInstance().gameRenderer)
     }

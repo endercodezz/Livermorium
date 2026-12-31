@@ -1,4 +1,10 @@
 {
+  "livermorium.all_options": "All options",
+  "livermorium.rays": "Voxel RT · %s",
+  "livermorium.rays_select": "Voxel RT · select Sunlight",
+  "livermorium.rays_unavailable": "Voxel RT · unavailable",
+  "livermorium.fsr": "FSR 1 · %s",
+  "livermorium.quality": "Quality",
   "livermorium.split": "Vanilla | Effect: %s",
   "livermorium.graphics": "Graphics",
   "livermorium.preset": "Preset: %s",

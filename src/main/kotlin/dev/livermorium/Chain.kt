@@ -88,7 +88,7 @@ void main() {
 }"""
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
-internal class Utilities {
+internal class Utilities(val fsr: Fsr? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -178,6 +178,25 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private fun colorStore(name: String) = if (name.startsWith("colorimg")) name.substringBefore('.').drop(8).toInt() else null
     private val pipelines = HashMap<Stage, CompiledRenderPipeline>()
     private val copies = HashMap<Pair<GpuFormat, Boolean>, CompiledRenderPipeline>()
+    val ratio get() = utilities.fsr?.ratio ?: 1.0
+    private lateinit var easu: CompiledRenderPipeline
+    private lateinit var rcas: CompiledRenderPipeline
+    private var reconstructed: Image? = null
+
+    fun upscale(input: RenderTarget, output: RenderTarget) {
+        val w = output.width
+        val h = output.height
+        if (reconstructed?.width != w || reconstructed?.height != h) {
+            reconstructed?.close()
+            reconstructed = Image(device, "lv-easu", format, w, h)
+        }
+        val intermediate = reconstructed!!.view
+        blit("EASU", easu, intermediate, format, input.colorTextureView!!, nearest,
+            input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
+        blit("RCAS", rcas, output.colorTextureView!!, format, intermediate, nearest,
+            w.toFloat(), h.toFloat(), w.toFloat(), h.toFloat())
+    }
+
     private lateinit var depthPipeline: CompiledRenderPipeline
     private var mergePipeline: CompiledRenderPipeline? = null
     private var backdropPipeline: CompiledRenderPipeline? = null
@@ -362,6 +381,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             return batches.size
         }
         if (!::depthPipeline.isInitialized) {
+            utilities.fsr?.let {
+                easu = own(utility("EASU", it.easu, format))
+                rcas = own(utility("RCAS", it.rcas, format))
+            }
             depthPipeline = utility("depth", utilities.depth, GpuFormat.R32_FLOAT)
             // Integer images belong to compute programs alone and are never copied or drawn.
             for (format in formats.values.filterNot { it.integer }.toSet()) copies[format to false] = utility("copy", utilities.copy, format)
@@ -1132,6 +1155,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     }
 
     private fun releaseTargets() {
+        reconstructed?.close()
+        reconstructed = null
         comparison?.close()
         comparison = null
         previousVanilla = null

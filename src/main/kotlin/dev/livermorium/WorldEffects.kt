@@ -112,6 +112,8 @@ object WorldEffects {
     /** The pack has already drawn the hand of this frame. */
     val handDone get() = running && handTaken && hand == null
 
+    val canTrace get() = Casters.available && Volumes.supportsVoxelRays(RenderSystem.getDevice())
+
     // Extraction precedes the comparison frame selection. Keep potential casters for either half.
     private fun casts(what: String) = ready && !paused && chain!!.source.run { caster != null && what in plan.casts } && Casters.available
 
@@ -273,7 +275,49 @@ object WorldEffects {
 
     fun reload() = dirty.set(true)
 
+    private var small: RenderTarget? = null
+    var worldTarget: RenderTarget? = null
+        private set
+    var renderedWidth = 0
+        private set
+
+    /** Only the level uses this target. Restore the display target before 3D HUD and UI draws. */
+    fun renderWorld(output: RenderTarget, consistentDepth: Boolean, draw: () -> Unit) {
+        update(output)
+        val active = chain
+        val ratio = active?.ratio ?: 1.0
+        if (!running || split || consistentDepth || active == null || ratio <= 1.0 || output.width < 4 || output.height < 4) {
+            renderedWidth = output.width
+            draw()
+            return
+        }
+        // Even sizes only. With an odd width the seam of the game's sky disc can fall on the middle column.
+        val w = (output.width / ratio).toInt() and 1.inv()
+        val h = (output.height / ratio).toInt() and 1.inv()
+        val target = try {
+            if (small?.width != w || small?.height != h) {
+                small?.destroyBuffers()
+                small = null
+                small = com.mojang.blaze3d.pipeline.MainTarget(w, h)
+            }
+            checkNotNull(small)
+        } catch (e: Exception) {
+            fail(e)
+            draw()
+            return
+        }
+        renderedWidth = target.width
+        worldTarget = target
+        try { draw() } finally { worldTarget = null }
+        if (chain === active) {
+            try { active.upscale(target, output); return } catch (e: Exception) { fail(e) }
+        }
+        target.blitAndBlendToTexture(output.colorTextureView!!)
+    }
+
     fun close() {
+        small?.destroyBuffers()
+        small = null
         watch = null
         release()
     }
@@ -324,7 +368,9 @@ object WorldEffects {
                 progress = ui(if (selected == "Off") "Off" else "preparing")
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
-                val request = Preferences.request(selected, dimension)
+                val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
+                val request = Preferences.request(selected, dimension) +
+                    if (selected == "Sunlight" && !canTrace) "\u001f@rays=false" else ""
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
                 watch = file
                 pending = CompletableFuture.supplyAsync {
@@ -334,7 +380,7 @@ object WorldEffects {
                         plan.blockIds
                         plan.itemIds
                         plan.entityIds
-                        plan to Utilities()
+                        plan to Utilities(if (ratio > 1.0) Fsr(ratio) else null)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e

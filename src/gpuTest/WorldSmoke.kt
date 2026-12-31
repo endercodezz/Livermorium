@@ -227,6 +227,8 @@ object WorldSmoke {
             "compute" -> compute()
             "kernels" -> kernels()
             "lights" -> lights()
+            "rays" -> rays()
+            "fsr" -> fsr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
@@ -543,6 +545,7 @@ object WorldSmoke {
                     image.field = density rgba rgba8 unsigned_byte true false 8 8 8
                     image.ids = id_sampler red_integer r8ui unsigned_byte true false 4 5 6
                     image.table = table_sampler rgba rgba16f half_float false false 3 2
+                    texture.composite.ramp2d = ramp.dat TEXTURE_2D R8 4 2 RED UNSIGNED_BYTE
                     texture.composite.colortex5 = ramp.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE
                     texture.composite.colortex6.1 = edge.dat TEXTURE_3D R8 2 2 2 RED UNSIGNED_BYTE
                     size.buffer.colortex2 = 0.5 0.25
@@ -591,7 +594,7 @@ object WorldSmoke {
                     uniform sampler3D colortex5;
                     uniform sampler3D colortex6;
                     uniform usampler3D id_sampler;
-                    uniform sampler2D table_sampler;
+                    uniform sampler2D table_sampler, ramp2d;
                     uniform sampler2D colortex2, colortex3;
                     uniform float viewWidth, viewHeight;
                     void main() {
@@ -608,6 +611,7 @@ object WorldSmoke {
                         if (texture(colortex6, vec3(0.5,0.5,0.45)).r > 0.01) bad |= 32;
                         ivec2 part = ivec2(viewWidth * 0.5, viewHeight * 0.25);
                         if (textureSize(colortex2, 0) != part || textureSize(colortex3, 0) != ivec2(40, 30)) bad |= 64;
+                        if (abs(texelFetch(ramp2d, ivec2(1,1), 0).r - 0.502) > 0.01) bad |= 128;
                         if (bad != 0) v = vec4(0.0, 0.0, float(bad) / 255.0, 1.0);
                         imageStore(colorimg0,ivec2(gl_GlobalInvocationID.xy),v);
                     }
@@ -677,7 +681,8 @@ object WorldSmoke {
 
     private suspend fun SequenceScope<() -> Boolean>.image() {
         if (!Client.timing) Client.toggle()
-        for (improved in listOf(false, true)) {
+        // The game's improved transparency does not pass validation by itself.
+        for (improved in listOfNotNull(false, true.takeIf { System.getenv("VK_INSTANCE_LAYERS") == null })) {
             mc.options.improvedTransparency().set(improved)
             val mode = if (improved) "oit" else "classic"
             yield(after(1500))
@@ -852,6 +857,77 @@ object WorldSmoke {
             mc.options.cameraType = CameraType.FIRST_PERSON
             Files.deleteIfExists(pack)
         }
+    }
+
+    /** Traced shadows must darken blocks the shadow map leaves lit, without treating slabs as full cubes. */
+    private suspend fun SequenceScope<() -> Boolean>.rays() {
+        packScene()
+        // The sun is in the east. A full cube's shadow ends about 1.4 blocks west of it, a slab's about 0.7.
+        command("fill 4 200 3 4 200 6 smooth_stone_slab")
+        command("fill 4 200 7 4 200 9 stone")
+        yield(after(1500))
+        select("Sunlight")
+        check(WorldEffects.canTrace)
+        if (!Client.timing) Client.toggle()
+        Preferences.save("@fsr", "Off")
+        for (mode in listOf("raster", "traced", "restored")) {
+            Preferences.save("@rays", (mode == "traced").toString())
+            select("Sunlight")
+            yield(after(1500))
+            println("WORLD rays $mode gpu=${WorldEffects.gpuMs}ms")
+            shoot(mode)
+        }
+        val before = shots.getValue("raster")
+        val after = shots.getValue("restored")
+        val traced = shots.getValue("traced")
+        fun green(pixel: Int) = pixel shr 8 and 255
+        val darker = before.indices.count {
+            green(traced[it]) + 12 < minOf(green(before[it]), green(after[it]))
+        }
+        println("WORLD voxel RT darkened $darker pixels")
+        check(darker > 100)
+        fun light(shot: String, x: Double, z: Double) = green(shots.getValue(shot)[index(x, 200.0, z)])
+        for ((x, z) in listOf(3.2 to 4.5, 3.4 to 8.5, 2.8 to 8.5, 2.2 to 8.5))
+            println("WORLD rays $x,$z raster=${light("raster", x, z)} traced=${light("traced", x, z)}")
+        check(light("traced", 3.2, 4.5) + 12 > light("raster", 3.2, 4.5)) { "A slab casts the shadow of a full block" }
+        check(light("traced", 2.8, 8.5) + 12 < light("raster", 2.8, 8.5)) { "A full block casts no traced shadow" }
+        Preferences.save("@rays", "true")
+        Preferences.save("@fsr", "quality")
+        select("Sunlight")
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        check(WorldEffects.renderedWidth == 732)
+        shoot("combined")
+        Preferences.save("@rays", "false")
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+    }
+
+    private suspend fun SequenceScope<() -> Boolean>.fsr() {
+        packScene()
+        select("Sunlight")
+        for ((name, ratio) in Fsr.modes) {
+            Preferences.save("@fsr", name)
+            select("Sunlight")
+            val measured = WorldEffects.renderedWidth
+            println("WORLD FSR $name $measured -> ${mc.window.width}")
+            check(measured == if (ratio == 1.0) mc.window.width else (mc.window.width / ratio).toInt() / 2 * 2)
+            shoot(name)
+            check(shots.getValue(name).toSet().size > 1000)
+        }
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        check(WorldEffects.renderedWidth == 550)
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        check(WorldEffects.renderedWidth == 550)
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+        check(WorldEffects.renderedWidth == 1100)
     }
 
     /** Photon stores blocks in an integer volume from its shadow program and spreads their colors in compute programs. */

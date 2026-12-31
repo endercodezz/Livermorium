@@ -266,6 +266,83 @@ fn properties(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Extra rows in the option response start with @. Links only target screens with reachable options.
+pub fn screens(files: &Sources, options: &[String]) -> Vec<String> {
+    let Some(text) = files.get("shaders.properties") else {
+        return vec![];
+    };
+    let available: BTreeSet<_> = options
+        .iter()
+        .filter_map(|s| s.split_whitespace().next())
+        .collect();
+    let mut pages = BTreeMap::new();
+    let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
+    for (key, value) in properties(&joined) {
+        let name = if key == "screen" {
+            ""
+        } else if let Some(n) = key
+            .strip_prefix("screen.")
+            .filter(|n| preprocess::identifier(n) && n.len() <= 96)
+        {
+            n
+        } else {
+            continue;
+        };
+        if pages.len() >= 128 {
+            return vec![];
+        }
+        let words: Vec<String> = value
+            .split_whitespace()
+            .take(256)
+            .filter(|s| s.len() <= 128)
+            .map(|s| if s == "<profile>" { "PROFILE" } else { s })
+            .map(str::to_owned)
+            .collect();
+        pages.insert(name.to_owned(), words);
+    }
+    if !pages.contains_key("") {
+        return vec![];
+    }
+    let link = |s: &str| s.strip_prefix('[')?.strip_suffix(']').map(str::to_owned);
+    let mut live = BTreeSet::new();
+    for _ in 0..16 {
+        let before = live.len();
+        for (name, words) in &pages {
+            if words.iter().any(|s| {
+                available.contains(s.as_str())
+                    || s == "*"
+                    || link(s).is_some_and(|n| live.contains(&n))
+            }) {
+                live.insert(name.clone());
+            }
+        }
+        if before == live.len() {
+            break;
+        }
+    }
+    if !live.contains("") {
+        return vec![];
+    }
+    let mut rows = Vec::new();
+    for (name, words) in pages {
+        if !live.contains(&name) {
+            continue;
+        }
+        let mut row = format!("@{name}");
+        for word in words {
+            if available.contains(word.as_str())
+                || matches!(word.as_str(), "*" | "<empty>")
+                || link(&word).is_some_and(|n| live.contains(&n))
+            {
+                row.push(' ');
+                row += &word;
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 /// Names of the "profile.<name>" presets a pack declares.
 pub fn profiles(files: &Sources) -> Vec<String> {
     let text = files.get("shaders.properties").map_or("", String::as_str);
@@ -1146,7 +1223,10 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
                 path: value.clone(),
                 volume: None,
             });
-        } else if value.split_whitespace().nth(1) == Some("TEXTURE_3D") {
+        } else if matches!(
+            value.split_whitespace().nth(1),
+            Some("TEXTURE_2D" | "TEXTURE_3D")
+        ) {
             continue;
         } else {
             notes.push(format!("texture {}", clip(value)));
@@ -1669,6 +1749,23 @@ mod tests {
             names(&files, world, &[]),
             ["composite", "composite1.csh", "final"]
         );
+    }
+
+    #[test]
+    fn follows_pack_menu_links_without_empty_cycles() {
+        let files = sources(&[(
+            "shaders.properties",
+            "screen=<profile> [A] [LOOP] [MISSING] *\nscreen.A=FOG <empty> \\\n SKY\nscreen.LOOP=[LOOP]\nscreen.A.columns=2",
+        )]);
+        let rows = screens(
+            &files,
+            &[
+                "PROFILE none none".into(),
+                "FOG true true false".into(),
+                "SKY 1 0 1".into(),
+            ],
+        );
+        assert_eq!(rows, ["@ PROFILE [A] *", "@A FOG <empty> SKY"]);
     }
 
     #[test]

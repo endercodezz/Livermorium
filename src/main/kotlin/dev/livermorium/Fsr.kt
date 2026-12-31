@@ -1,0 +1,52 @@
+package dev.livermorium
+
+import org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader
+
+/** AMD FSR 1, full precision. Both passes run after pack composition and before the native HUD. */
+internal class Fsr(val ratio: Double) {
+    companion object {
+        val modes = linkedMapOf("Off" to 1.0, "quality" to 1.5, "balanced" to 1.7, "performance" to 2.0)
+    }
+
+    private fun header(file: String) = checkNotNull(javaClass.getResourceAsStream("fsr1/$file"))
+        .bufferedReader().use { it.readText() }
+
+    private fun compile(name: String, entry: String): ByteArray {
+        val source = """#version 450
+#define A_GPU 1
+#define A_GLSL 1
+#define FSR_${name}_F 1
+${header("ffx_a.h")}
+${header("ffx_fsr1.h")}
+layout(set=0,binding=0) uniform sampler2D source;
+layout(push_constant) uniform Sizes { vec2 inputSize; vec2 outputSize; };
+layout(location=0) out vec4 color;
+$entry
+"""
+        return compileShader("$name.frag", shaderc_fragment_shader, source)
+    }
+
+    val easu = compile("EASU", """
+vec4 FsrEasuRF(vec2 p) { return textureGather(source,p,0); }
+vec4 FsrEasuGF(vec2 p) { return textureGather(source,p,1); }
+vec4 FsrEasuBF(vec2 p) { return textureGather(source,p,2); }
+void main() {
+    uvec4 a,b,c,d;
+    FsrEasuCon(a,b,c,d,inputSize.x,inputSize.y,inputSize.x,inputSize.y,outputSize.x,outputSize.y);
+    vec3 rgb;
+    FsrEasuF(rgb,uvec2(gl_FragCoord.xy),a,b,c,d);
+    color = vec4(rgb,1.0);
+}
+""")
+    val rcas = compile("RCAS", """
+vec4 FsrRcasLoadF(ivec2 p) { return texelFetch(source,clamp(p,ivec2(0),textureSize(source,0)-1),0); }
+void FsrRcasInputF(inout float r,inout float g,inout float b) {}
+void main() {
+    uvec4 con;
+    FsrRcasCon(con,0.5);
+    vec3 rgb;
+    FsrRcasF(rgb.r,rgb.g,rgb.b,uvec2(gl_FragCoord.xy),con);
+    color = vec4(rgb,1.0);
+}
+""")
+}

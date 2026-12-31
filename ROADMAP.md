@@ -11,16 +11,17 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] Run identity, depth and monochrome passes before the HUD on the existing Vulkan device. Measure CPU frame intervals and effect GPU timestamps separately.
 - [x] Check synthetic RGBA readback, target resize and resource recreation on Windows.
 - [x] Compare full frames against vanilla with water, stained glass and the HUD. Exercise resize, minimize, fullscreen, repeated reload and shutdown on Windows.
-- [ ] Repeat these checks under Vulkan validation layers and on Linux.
+- [x] Repeat these checks under Vulkan validation layers. See [the runs](docs/validation.md#fsr-1-and-voxel-rt).
+- [ ] Repeat these checks on Linux with a real GPU. CI builds and tests Linux without one.
 
 ## 0.1.0-alpha.3 — Fullscreen ZIP packs
 
 - [x] Load a restricted GLSL subset with literal includes, numeric defines, simple conditionals, color/depth sampling and alternating render targets. Verify the Amber composite and final passes on the GPU.
 - [x] Support general GLSL preprocessing, custom vertex programs, profiles, dimension selection, fallback rules, custom PNG textures, multiple outputs, buffer flips and a SPIR-V gate before RenderPearl's reflection.
 - [x] Apply blend and alpha test overrides to terrain and water.
-- [ ] S: Support custom buffer sizes.
-- [ ] S: Support raw textures.
-- [ ] M: Show the option screens that packs define.
+- [x] S: Support custom buffer sizes.
+- [x] S: Support raw 2D and 3D textures. See [custom images](docs/architecture.md#custom-images).
+- [x] M: Show the option screens that packs define.
 
 ## 0.2.0 — In development, unreleased
 
@@ -89,8 +90,8 @@ Pick a preset and play. Options appear only when they work. If the hardware cann
 - [x] M: Add Performance, Balanced and Ultra presets. They set the shadow map size and distance and the pack's own profile.
 - [x] S: Offer a frame limit in Performance, so the GPU stays cool and quiet.
 - [x] S: Show the measured frame time next to the current preset.
-- [ ] L: Add an upscaling choice (Quality, Balanced, Performance, Off) once DLSS, FSR or XeSS works. See [0.5.0](#050--nvidia-rtx).
-- [ ] L: Add a ray tracing switch once the [reference pack](#060--livermorium-reference-shader-pack) supports it.
+- [x] L: Add an upscaling choice (Quality, Balanced, Performance, Off) with FSR 1. See [the checks](docs/validation.md#fsr-1-and-voxel-rt). Temporal upscalers stay in [0.5.0](#050--nvidia-rtx).
+- [x] L: Add a ray tracing switch. It traces sun shadows of full blocks through a voxel grid in Sunlight, whose sources live in `shaderpacks/livermorium/`. Hardware ray queries for the [reference pack](#060--livermorium-reference-shader-pack) are still open.
 
 ## Performance and hardware
 

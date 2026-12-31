@@ -128,7 +128,7 @@ RenderPearl has no 3D or storage images. Mixins in the game's Vulkan backend cre
 - `image.<name> = <sampler> <channels> <format> <type> <clear> false <width> <height> [depth]` in shaders.properties declares an image. All 8, 16 and 32 bit formats with one, two or four channels work, in float, normalized and integer form. Sizes relative to the screen are refused.
 - A 3D image has at most 512 texels per side within the device limit and a 2D image 4096. A pack can declare 16 images, and those its programs use can take 512 MiB together. One program can write eight.
 - Terrain, shadow, object and fullscreen programs can write images as well as compute programs. The type in the shader must match the declared format. A barrier follows every pass that writes one. Images with `clear` set are zeroed each frame, others only when history is reset.
-- `texture.<stage>.<sampler>` accepts up to 16 raw `TEXTURE_3D` entries with R8, RGBA8, RGB16F or RGBA16F data, at most 256 texels per side and 2,097,152 in total each. X runs first, then Y, then Z. The loader checks the exact byte count before upload. A `.mcmeta` file beside the data sets `clamp` and `blur`. The default repeats and filters.
+- `texture.<stage>.<sampler>` accepts up to 16 raw `TEXTURE_2D` or `TEXTURE_3D` entries with R8, RGBA8, RGB16F or RGBA16F data, at most 4096 texels per side in 2D, 256 in 3D and 2,097,152 in total each. A 2D and a 3D texture may share a sampler name. X runs first, then Y, then Z. The loader checks the exact byte count before upload. A `.mcmeta` file beside the data sets `clamp` and `blur`. The default repeats and filters.
 - An entry that cannot work is refused only when a program uses it.
 
 Writing images outside compute programs needs the `vertexPipelineStoresAndAtomics`, `fragmentStoresAndAtomics`, `shaderStorageImageExtendedFormats` and `shaderStorageImageWriteWithoutFormat` device features. Blending the targets of one program differently needs `independentBlend`. The mod asks for them when the device is created. Packs that need a missing one are refused with a reason.
@@ -140,3 +140,13 @@ Two stages can exchange 16 vectors on every Vulkan device. Structures and, when 
 ## Performance shadows
 
 With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.
+
+## FSR 1
+
+`Fsr.kt` compiles AMD's unmodified MIT-licensed `ffx_a.h` and `ffx_fsr1.h` for the game's device. The level renders into a smaller color and depth target owned by WorldEffects. Its sides are rounded down to even numbers, because at odd widths the game's sky disc can show a seam in the middle column. A hook hands that target to the game only for the duration of the level draw, so the 3D HUD and menus use the original one. The chain then runs EASU into its own full-size image and RCAS into the game's target. Both passes work on the finished display-referred image. Resize replaces the small target and the intermediate image. If upscaling fails, the effect turns off and the small image is stretched for that frame.
+
+## Voxel shadows in Sunlight
+
+Sunlight's sources are in `shaderpacks/livermorium/shaders/` and are compiled into the native library. The Voxel RT switch defines `VOXEL_RT` and adds one 96³ `r32ui` image, cleared every frame. The shadow vertex program marks the cell of each solid terrain vertex. A vertex away from the corners of its block sets a second bit, so slabs, stairs and fences are not mistaken for full cubes. The deferred program walks the grid toward the light for up to 32 blocks and darkens a pixel when it meets a full cube. Leaves, partial blocks, entities and everything outside the grid rely on the shadow map, which always stays active. Only compiled sections that the shadow pass draws enter the grid.
+
+The switch needs image writes from vertex shaders and atomic operations on `R32_UINT` images. Without them the button is disabled and Sunlight uses the shadow map alone.

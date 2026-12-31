@@ -13,6 +13,30 @@ vec3 worldAt(vec2 uv) {
     return (gbufferModelViewInverse * vec4(view.xyz / view.w, 1.0)).xyz;
 }
 
+#ifdef VOXEL_RT
+uniform usampler3D sunGrid;
+uniform vec3 cameraPosition;
+
+// Traverse the camera-centered grid one block boundary at a time.
+// Only full cubes (exactly 1) block the ray. Skip the receiver cell and step all tied axes together at corners.
+bool blocked(vec3 world, vec3 dir) {
+    vec3 origin = world + fract(cameraPosition) + vec3(48.0);
+    ivec3 cell = ivec3(floor(origin));
+    vec3 delta = 1.0 / max(abs(dir), vec3(1e-6));
+    vec3 edge = mix(fract(origin), 1.0 - fract(origin), step(vec3(0.0), dir)) * delta;
+    for (int i = 0; i < 64; ++i) {
+        float t = min(edge.x, min(edge.y, edge.z));
+        if (t > 32.0) break;
+        bvec3 advance = lessThanEqual(edge, vec3(t));
+        cell += ivec3(sign(dir)) * ivec3(advance);
+        edge += vec3(advance) * delta;
+        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(96)))) break;
+        if (texelFetch(sunGrid, cell, 0).r == 1u) return true;
+    }
+    return false;
+}
+#endif
+
 void main() {
     vec4 base = texture2D(colortex0, texcoord);
     float depth = texture2D(depthtex0, texcoord).r;
@@ -33,6 +57,10 @@ void main() {
     visible = visible / 9.0 * smoothstep(0.0, 0.1, facing);
     float edge = max(abs(p.x - 0.5), abs(p.y - 0.5));
     visible = mix(visible, 1.0, smoothstep(0.42, 0.5, edge));
+#ifdef VOXEL_RT
+    if (depth < 1.0 && facing > 0.0 && sun.y > 0.02 && blocked(world + normal * 0.02, sun))
+        visible = 0.0;
+#endif
     float light = mix(0.6, 1.05, visible);
     float weight = depth < 1.0 ? strength * smoothstep(0.02, 0.15, sun.y) * (1.0 - rainStrength) : 0.0;
     gl_FragColor = vec4(base.rgb * mix(1.0, light, weight), base.a);
