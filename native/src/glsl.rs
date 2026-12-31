@@ -1,7 +1,7 @@
 //! Rewrite legacy pack GLSL to the Vulkan dialect. Resource declarations are replaced by
 //! generated ones, so a pack can only name resources this module chose to expose.
 use crate::images::{self, Scope};
-use crate::preprocess::{identifier, tokenize};
+use crate::preprocess::{check_depth, identifier, tokenize};
 use crate::uniforms::Layout;
 use std::collections::{BTreeMap, HashMap};
 
@@ -480,6 +480,7 @@ fn parse(
     }) {
         return Err("Invalid or reserved shader token".into());
     }
+    check_depth(&raw)?;
     let mut stage = Stage::default();
     // Shadow samplers become plain depth textures with an explicit comparison.
     let mut comparison: Vec<&str> = raw

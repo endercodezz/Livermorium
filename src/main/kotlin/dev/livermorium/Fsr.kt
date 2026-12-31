@@ -9,11 +9,9 @@ internal class Fsr(val ratio: Double, val strength: Int) {
     val stops = if (strength < 50) -log2(strength.coerceAtLeast(1) / 100f) else (100 - strength) / 50f
     /** Keeps distant textures sharp. Half of what AMD recommends, because the full value makes pixel art noisy. */
     val lodBias = -0.5f * log2(ratio).toFloat()
-    val easu get() = Shaders.easu
-    val rcas get() = Shaders.rcas
-
-    // Compile here, on the worker thread that prepares the effect.
-    init { Shaders }
+    // Compiled here, on the worker thread that prepares the effect.
+    val easu = Shaders.easu
+    val rcas = Shaders.rcas
 
     companion object {
         fun key(upscale: Boolean) = if (upscale) "@fsrSharpness" else "@sharpness"

@@ -492,7 +492,7 @@ object WorldEffects {
                 require((device as? DeviceAccess)?.livermoriumBackend() is VulkanDevice) { "Vulkan required" }
                 require(color.usage() and GpuTexture.USAGE_TEXTURE_BINDING != 0 &&
                     main.depthTexture!!.usage() and GpuTexture.USAGE_TEXTURE_BINDING != 0) { "World targets cannot be sampled" }
-                chain = Chain(device, color.format, plan, utilities)
+                chain = Chain.open(device, color.format, plan, utilities)
             }
             if (ready) return
             val left = chain!!.build()

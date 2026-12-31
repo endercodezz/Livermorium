@@ -9,6 +9,8 @@ const MAX_OUTPUT: usize = 4 << 20;
 const MAX_WORK: usize = 8 << 20;
 const MAX_MACROS: usize = 16384;
 const MAX_NESTING: usize = 64;
+/// Tokens that can nest inside each other in one expression.
+const MAX_DEPTH: usize = 4096;
 
 #[derive(Clone)]
 struct Macro {
@@ -621,6 +623,53 @@ impl State<'_> {
     }
 }
 
+/// Refuse expressions that nest deeper than the shader compiler's stack can follow. A chain such as
+/// "a+a+a" nests one level per operator. Arguments and array elements lie side by side.
+pub(crate) fn check_depth(tokens: &[String]) -> Result<()> {
+    // Tokens at each open bracket, and whether its commas separate arguments.
+    let mut levels = vec![(0usize, false)];
+    let mut total = 0;
+    let mut before = "";
+    for token in tokens {
+        let (count, listed) = levels.last().copied().unwrap_or_default();
+        match token.as_str() {
+            "(" | "[" => {
+                let keyword = matches!(before, "if" | "while" | "for" | "switch" | "return");
+                levels.push((1, (identifier(before) || before == "]") && !keyword));
+                total += 1;
+            }
+            // An initializer list, not a block.
+            "{" if matches!(before, "=" | ",") || before == "{" && listed => {
+                levels.push((0, true));
+            }
+            ")" | "]" | "}" if levels.len() > 1 => {
+                levels.pop();
+                total -= count;
+                // What the brackets enclose is still an operand of what surrounds them.
+                if let Some(outer) = levels.last_mut() {
+                    outer.0 += 1;
+                    total += 1;
+                }
+            }
+            ";" | "{" | "}" => {
+                levels = vec![(0, false)];
+                total = 0;
+            }
+            _ => {
+                if let Some(level) = levels.last_mut() {
+                    level.0 = if listed && token == "," { 0 } else { count + 1 };
+                    total = total - count + level.0;
+                }
+            }
+        }
+        if total > MAX_DEPTH {
+            return Err("Expression too long".into());
+        }
+        before = token;
+    }
+    Ok(())
+}
+
 fn arguments(input: &[String], open: usize) -> Option<(Vec<Vec<String>>, usize)> {
     let mut args = vec![Vec::new()];
     let mut depth = 0;
@@ -918,5 +967,28 @@ block.3=sand";
         assert_eq!(code(&[]), "1\nbase\n");
         assert_eq!(code(&[("Q", "3"), ("EXTRA", "true")]), "3\nextra\nbase\n");
         assert_eq!(code(&[("Q", "9"), ("BASE", "false")]), "1\n");
+    }
+
+    #[test]
+    fn long_chains_are_refused_and_long_tables_are_not() {
+        let check = |text: String| {
+            let tokens: Vec<_> = tokenize(&text).into_iter().filter(|t| t != " ").collect();
+            check_depth(&tokens)
+        };
+        for deep in [
+            "+a".repeat(5000),
+            "-".repeat(5000).replace('-', "- "),
+            "(a".repeat(5000),
+            "+f(a,b)".repeat(5000),
+            "[0]".repeat(5000),
+            ",a=1".repeat(5000),
+            format!("+({})", ",a=1".repeat(5000)),
+        ] {
+            assert!(check(format!("a=a{deep};")).is_err());
+        }
+        assert!(check(format!("float t[]=float[](1.0{});", ",2.0".repeat(50_000))).is_ok());
+        assert!(check(format!("float t[]={{1.0{}}};", ",2.0".repeat(4_000))).is_ok());
+        assert!(check("a=a+a*(a+f(a,a)[2]);".repeat(50_000)).is_ok());
+        assert!(check("for(int i=0;i<4;i++){a+=1;}".repeat(5_000)).is_ok());
     }
 }

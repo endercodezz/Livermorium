@@ -4,7 +4,7 @@ use crate::{
     glsl,
     images::{self, Scope},
     pipeline::Pass,
-    preprocess::{identifier, tokenize},
+    preprocess::{check_depth, identifier, tokenize},
     uniforms::Layout,
 };
 use std::collections::BTreeMap;
@@ -152,6 +152,7 @@ pub fn compile(
     }
 
     let tokens: Vec<_> = tokenize(code).into_iter().filter(|x| x != " ").collect();
+    check_depth(&tokens)?;
     if tokens.iter().any(|t| {
         !t.is_ascii()
             || t.starts_with("lv_")

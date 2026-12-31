@@ -925,12 +925,48 @@ object WorldSmoke {
             println("WORLD $dimension ${WorldEffects.status}")
             check(WorldEffects.status == "Active: composite > final")
         }
+        brokenImage()
         // Leave with an effect running, so shutdown releases live objects.
         select("Sunlight")
         ready = { false }
         println("WORLD life passed")
         mc.stop()
         yield { false }
+    }
+
+    /** An effect that fails while it creates its images must not keep the ones it already has. */
+    private suspend fun SequenceScope<() -> Boolean>.brokenImage() {
+        val card = com.mojang.blaze3d.systems.RenderSystem.getDevice().deviceInfo.name()
+        fun memory() = Native.gpu(card).getOrNull(1)?.div(1048576)
+        val pack = Path.of("broken-image.zip").toAbsolutePath().normalize()
+        ZipOutputStream(Files.newOutputStream(pack)).use { zip ->
+            fun file(name: String, bytes: ByteArray) {
+                zip.putNextEntry(ZipEntry("shaders/$name"))
+                zip.write(bytes)
+            }
+            file("composite.fsh", ("const int shadowMapResolution = 4096;\n" +
+                "varying vec2 texcoord; uniform sampler2D colortex0, colortex5, shadowtex0, shadowtex1; void main() { gl_FragColor = texture2D(colortex0, texcoord) + " +
+                "texture2D(colortex5, texcoord) * texture2D(shadowtex0, texcoord) * texture2D(shadowtex1, texcoord); }").toByteArray())
+            file("shadow.vsh", "void main() { gl_Position = ftransform(); }".toByteArray())
+            file("shadow.fsh", "void main() { gl_FragColor = vec4(1.0); }".toByteArray())
+            file("shaders.properties", "texture.composite.colortex5 = broken.png".toByteArray())
+            // A valid header without any pixels.
+            file("broken.png", java.nio.ByteBuffer.allocate(64).putLong(-0x76afb1b8f2f5e5f6L).putInt(13).putInt(0x49484452)
+                .putInt(16).putInt(16).array())
+        }
+        select("Off")
+        yield(after(1500))
+        val before = memory()
+        repeat(8) {
+            WorldEffects.choose("zip:$pack")
+            yield { WorldEffects.failure != null || WorldEffects.status.startsWith("Active") }
+            check(WorldEffects.failure != null) { "A broken image loaded" }
+            yield(after(200))
+        }
+        yield(after(1500))
+        println("WORLD broken image ${WorldEffects.failure} memory=$before..${memory()} MiB of the whole card")
+        // Each attempt had made about 200 MiB of shadow maps.
+        if (before != null) check(memory()!! - before < 600) { "Failed effects keep their images" }
     }
 
     /** Read a diagnostic pack on the first frame of a camera change and while facing an End flash. */
