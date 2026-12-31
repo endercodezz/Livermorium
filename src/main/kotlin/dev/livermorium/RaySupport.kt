@@ -20,6 +20,7 @@ object RaySupport {
         "VK_KHR_acceleration_structure", "VK_KHR_deferred_host_operations", "VK_KHR_ray_query"
     ), setOf(
         VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "bufferDeviceAddress"),
+        VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderSampledImageArrayNonUniformIndexing"),
         VulkanFeature(VulkanPNextStruct(VkPhysicalDeviceAccelerationStructureFeaturesKHR::class.java), "accelerationStructure"),
         VulkanFeature(VulkanPNextStruct(VkPhysicalDeviceRayQueryFeaturesKHR::class.java), "rayQuery")
     ))
