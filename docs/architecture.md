@@ -141,7 +141,9 @@ Two stages can exchange 16 vectors on every Vulkan device. Structures and, when 
 
 With Performance and vanilla terrain, sections centered more than 48 blocks away are drawn into the opaque shadow map first. The chain keeps a device-local copy of its colors and depth for up to three further frames. It refreshes on a camera block change, shadow matrix changes above 0.0002, or a history reset. Near sections, entities and translucent casters still redraw. Distant edits or wind can lag by three frames. Sodium keeps its normal shadow path.
 
-## SMAA assets
+## SMAA 1x
+
+The effect preparation worker compiles the High preset once. The render thread runs luma edge detection into RG8, computes RGBA8 weights and blends the finished world into a separate full-size image. The shader writes zero for rejected edges so stale values cannot survive between frames. RCAS reads that image directly when enabled. Otherwise the blend timing includes a copy back to the game target. Resize releases the three screen-sized images. The two fixed lookup textures live with the effect chain.
 
 The shader and tables come from [iryoku/smaa at 71c806a](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d). The [license](../src/main/resources/dev/livermorium/smaa/LICENSE.txt) ships alongside them. Only trailing whitespace and line endings change in `SMAA.hlsl`. The binary files contain the hexadecimal bytes in order from `Textures/AreaTex.h` (160×560 RG8) and `Textures/SearchTex.h` (64×16 R8).
 

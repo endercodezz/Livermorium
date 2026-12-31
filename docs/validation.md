@@ -461,6 +461,14 @@ Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×4
 
 The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
+## SMAA 1x
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, texture filtering off, no Sodium. Run `-PgpuTest -PworldTest=smaa`. Compare `.tmp/shots/smaa-world-false.png` and `smaa-world-true.png` for Identity at 854×480. The High preset took 0.0074 ms for edges, 0.0141 ms for weights and 0.0157 ms for blending including the copy back. These are single GPU readings with RCAS off.
+
+At 1100×620 the black and white diagonal produced 458 intermediate blue-channel values (2–253) in the left third with SMAA and zero without it. See `smaa-diagonal-false.png` and `smaa-diagonal-true.png` in the same directory. The test also exercised 50% RCAS, resize, resource reload and bypassing SMAA with FSR 1 Quality. It sets preferences directly.
+
+A second run with `-PrunSuffix=val` and the [Khronos synchronization checks](#vulkan-ray-query) repeated the diagonal counts and shut down with SMAA active. The loader confirmed the device layer. No validation errors or synchronization hazards were reported.
+
 ## Standalone RCAS
 
 Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, texture filtering off, no Sodium. Run the GPU client with `-PgpuTest -PworldTest=fsr -PrunSuffix=rcas`. Compare `.tmp/shots/fsr-rcas-rcas-{0,50,100}.png` from the Identity effect.
