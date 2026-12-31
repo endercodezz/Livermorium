@@ -234,6 +234,7 @@ object WorldSmoke {
             "fsr" -> fsr()
             "smaa" -> smaa()
             "gtao" -> gtao()
+            "hdr" -> hdr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
             "packs" -> packs()
@@ -1144,6 +1145,38 @@ object WorldSmoke {
             if (mc.gui.hud.isHidden) mc.gui.hud.toggle()
             WorldEffects.choose("Off")
             Files.deleteIfExists(pack)
+        }
+    }
+
+    /** Inspect the game's own presentation and screenshot paths without changing the display mode. */
+    private suspend fun SequenceScope<() -> Boolean>.hdr() {
+        select("Identity")
+        val dxgi = mc.windowSurface().isDXGI
+        val target = mc.gameRenderer.mainRenderTarget()
+        println("WORLD HDR dxgi=$dxgi target=${target.colorTexture!!.format} size=${target.width}x${target.height}")
+        check(dxgi == (label == "hdr-dxgi")) { "Requested output unavailable: $label" }
+        val hidden = mc.gui.hud.isHidden
+        try {
+            for (name in listOf("hud", "world")) {
+                if (mc.gui.hud.isHidden != (name == "world")) mc.gui.hud.toggle()
+                yield(after(500))
+                shoot(name)
+                val header = Files.newInputStream(Path.of("../shots/$label-$name.png")).use { it.readNBytes(26) }
+                println("WORLD HDR $name PNG bits=${header[24]} type=${header[25]}")
+            }
+            val hud = shots.getValue("hud")
+            val world = shots.getValue("world")
+            val center = hud.size / shotWidth / 2 * shotWidth + shotWidth / 2
+            val changed = (-8..8).sumOf { y ->
+                (-8..8).count { x ->
+                    val i = center + y * shotWidth + x
+                    ((hud[i] xor world[i]) and 0xffffff) != 0
+                }
+            }
+            println("WORLD HDR crosshair pixels changed=$changed")
+            check(changed > 0)
+        } finally {
+            if (mc.gui.hud.isHidden != hidden) mc.gui.hud.toggle()
         }
     }
 
