@@ -27,7 +27,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         val y = height / 2 - 15
         fun effect() = Component.literal(font.plainSubstrByWidth(ui("effect", effectName(WorldEffects.selected)).string, 208))
         addRenderableWidget(Button.builder(effect()) {
-            val effects = Preferences.builtIns + Preferences.packs()
+            val effects = Preferences.effects
             WorldEffects.choose(effects[(effects.indexOf(WorldEffects.selected) + 1) % effects.size])
             Preferences.save("", "")
             it.message = effect()

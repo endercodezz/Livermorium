@@ -88,7 +88,7 @@ void main() {
 }"""
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
-internal class Utilities(val fsr: Fsr? = null) {
+internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)
@@ -167,6 +167,8 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val setupPasses = source.passes.filter { it.plan.name.startsWith("setup") }
     private val shadowPasses = source.passes.filter { it.plan.name.startsWith("shadowcomp") }
     private val opaquePasses = source.passes.filter { !it.late } - setupPasses.toSet() - shadowPasses.toSet()
+    /** The ray programs read the sky these passes draw. */
+    private val skyPasses = if (utilities.rays == null) emptyList() else opaquePasses.filter { it.plan.name.startsWith("prepare") }
     private val latePasses = source.passes.filter { it.late }
     private val formats = plan.buffers.associate { it.index to GpuFormat.valueOf(it.format) }
     private val mipmapped = plan.passes.flatMap { it.mipmaps }.toSet()
@@ -174,7 +176,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val storageBuffers = HashMap<Int, GpuBuffer>()
     private val writable = source.passes.flatMap { stage ->
         if (stage.plan.dispatch != null) stage.plan.targets else stage.plan.images.mapNotNull { colorStore(it.name) }
-    }.toSet()
+    }.toSet() + if (utilities.rays != null) setOf(6, 7, 8) else emptySet()
     private fun colorStore(name: String) = if (name.startsWith("colorimg")) name.substringBefore('.').drop(8).toInt() else null
     private val pipelines = HashMap<Stage, CompiledRenderPipeline>()
     private val copies = HashMap<Pair<GpuFormat, Boolean>, CompiledRenderPipeline>()
@@ -329,6 +331,19 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         for (image in plan.images) images[image.name] = own(PackImage(device, "lv-" + image.name, GpuFormat.valueOf(image.format),
             image.width, image.height, image.depth, storage = true, clamp = true, blur = true))
     }
+
+    /** Hardware ray queries for the RTX effect. It reads traced light from colortex7, lit air from 6 and reflections from 8. */
+    private val rays = utilities.rays?.let { own(RayScene(device, it, source.blockIds, listOf(nearest, linear, repeat))) }
+    val rayLamps get() = rays?.lamps ?: 0
+
+    private fun rayInputs(front: Int): RayInputs {
+        fun color(index: Int) = buffers.getValue(index).front.levels[0]
+        return RayInputs(depths.getValue(0).view, depths.getValue(front).view, Minecraft.getInstance().textureManager
+            .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView(), color(2), color(3), color(0), color(4), color(1), color(9), noise.view)
+    }
+    private var jumped = true
+    val raySections get() = rays?.sections ?: 0
+    val rayBytes get() = rays?.bytes ?: 0
 
     private fun clearImages(all: Boolean) {
         val cleared = plan.images.filter { all || it.clear }
@@ -775,7 +790,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     // moving objects and translucent casters still draw against it every frame.
     // A program that also writes images has to see every section each time.
     private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.pass.images.isEmpty() && plan.shadow.distance == 80f &&
-        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled)
+        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled && utilities.rays == null)
         (shadowColors.values + shadowDepth!!).map { image ->
             image to own(Image(device, "lv-distant", image.texture.format, image.width, image.height))
         } else emptyList()
@@ -820,11 +835,12 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             }
             distantAge++
         }
-        val solid = collect(Casters.opaque, if (cached) false else null)
+        // Rays shade the terrain, so the map only needs what the ray scene lacks.
+        val solid = if (rays != null) null else collect(Casters.opaque, if (cached) false else null)
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
         casters = (solid?.count ?: 0) + if (cached) distantCount else 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (casters == 0) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
+        val objects = if (casters == 0 && rays == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
@@ -1070,6 +1086,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
         resize(main.width, main.height)
         val jump = state.capture(main.width, main.height, strength)
+        jumped = jump
         val block = state.pack(plan.id)
         uniformSize = block.size.toLong()
         val data = MemoryUtil.memAlloc(block.size).put(block).flip()
@@ -1108,7 +1125,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             // After terrain, so hidden parts of an expensive sky are never shaded.
             background?.let { sky(it, main) }
             if (0 in depthInputs) timed("lv/opaque depth") { copyDepth(main, 0) }
-            run(opaquePasses, main)
+            run(skyPasses, main)
+            rays?.let {
+                timed("lv/rays") {
+                    it.trace(state, jumped, rayInputs(0), buffers.getValue(7).front.levels[0], buffers.getValue(6).front.levels[0], width, height)
+                }
+            }
+            run(opaquePasses - skyPasses.toSet(), main)
             objects(objects.before, main)
             if (visible != null && source.water != null) terrain(source.water, main, visible, Casters.translucent)
             objects(objects.after + objects.weather, main)
@@ -1149,6 +1172,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             phase = 1
             if (1 in depthInputs) timed("lv/final depth") { copyDepth(main, 1) }
             timed(if (drawn) "lv/merge" else "lv/reload") { if (drawn) merge(main) else load(main) }
+            rays?.let { timed("lv/reflections") { it.reflect(rayInputs(1), buffers.getValue(8).front.levels[0]) } }
             run(latePasses, main)
             if (latePasses.last().plan.dispatch != null || latePasses.last().plan.targets.isNotEmpty()) timed("lv/output") { store(main) }
         }

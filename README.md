@@ -2,13 +2,13 @@
 
 Livermorium is a client-side Fabric mod for Minecraft Java 26.4 and 26.4.1. It adds shadows, world effects and partial shader pack support to the game's own Vulkan renderer. No version has been released. Builds are for testing.
 
-Without a shader pack, Minecraft draws the world itself. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Graphics can upscale the world with FSR 1 and add traced block shadows to Sunlight. Hardware ray queries are available for diagnostics only. The world itself is still rasterized, and there is no frame generation.
+Without a shader pack, Minecraft draws the world itself. Livermorium adds a shadow map, lighting before translucent objects and fullscreen passes. Graphics can upscale the world with FSR 1 and add traced block shadows to Sunlight. The built-in **RTX** effect traces shadows, bounced light, lamps and reflections with hardware rays. What the camera sees directly is still rasterized, and there is no frame generation.
 
 ## Install and use
 
 Use Java 25, Fabric Loader 0.20.1 and Fabric Language Kotlin 1.14.4+kotlin.2.5.0. Copy the JAR built for your x86-64 operating system to the instance's `mods` directory. Fabric API, Sodium and Iris are not required. Start with a clean profile. Sodium 0.9.4 for 26.4.x supports shadows and pack terrain on Vulkan devices with multi-draw indirect and nonzero first instance. Pack terrain with Sodium lacks block IDs and chunk fade. Other Sodium versions and installations with Iris, Nvidium or VulkanMod do not use this integration. Other mods are untested. Effects need the game's Vulkan backend.
 
-Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change **F9** and **F8** under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
+Press **F9** on the title screen, in game or in the pause menu after loading finishes. Change all four keys (F9, F8, F7 and C) under **Controls → Key Binds → Livermorium**. The menu follows the game's language, with English and Russian translations.
 
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Graphics** saves a quality preset per effect. Performance requests a 1024-pixel shadow map at 80 blocks, Balanced 2048 at 128 and Ultra 4096 at 192. They prefer the pack's Low, Medium and Ultra profiles where available. Explicit pack options still win. Custom restores the pack settings. The frame interval is a half-second average, including time in menus. Performance can cap the game at 60, 90, 120 or 144 FPS while the effect is running. A lower game limit still wins.
@@ -24,7 +24,20 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
 
-Built-in effects are Identity (no change, for testing), Depth, Monochrome and Sunlight (sun and moon shadows from terrain, entities and the player).
+Press **F7** in game to show or hide the GPU overlay. It lists GPU load, video memory, temperature, power and clock, the frame rate and the GPU time of the active effect. These numbers come from the NVIDIA driver, twice a second. On other cards the overlay shows only the game's own load estimate and says so.
+
+Hold **C** to zoom in four times with a steady camera, as in OptiFine. In Creative, vanilla also uses C with a number key to save a hotbar.
+
+Built-in effects are Identity (no change, for testing), Depth, Monochrome, Sunlight (sun and moon shadows from terrain, entities and the player) and RTX.
+
+### RTX
+
+Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole world: a computed sky with volumetric clouds, soft traced sun shadows, light that bounces and takes on color, colored light from lamps, reflections in water, metal and polished stone, puddles in rain, and light shafts. It has its own look in the Nether and the End. It needs a card and driver with Vulkan ray queries, such as GeForce RTX, and does not work with Sodium.
+
+- Mobs and players are not in the ray scene. They cast sun shadows through a shadow map and appear in reflections only while they are on screen.
+- Lamps give traced light within about three chunk sections of the camera. Farther away the game's own light levels take over.
+- Traced light needs a few frames to settle after a sudden change, so fast motion can show some noise.
+- See [the measurements](docs/validation.md#ray-traced-effect) for its cost.
 
 ### Experimental client optimizations
 

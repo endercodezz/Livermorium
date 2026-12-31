@@ -1,0 +1,94 @@
+#version 460
+//SCENE
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 15, rgba16f) uniform writeonly image2D outA;
+layout(set = 0, binding = 16, rgba16f) uniform writeonly image2D outB;
+
+// A: light arriving at the surface and the age of its history.
+// B: share of the sun that is visible, distance, sunlit share of the air in front, main axis of the normal.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(depths, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    float depth = texelFetch(depths, p, 0).r;
+    vec3 world = worldAt((vec2(p) + 0.5) / vec2(size), depth);
+    float distance = length(world);
+    vec3 dir = world / distance;
+    bool open = depth >= 1.0;
+    seed = uint(p.x) + uint(p.y) * 8192u + uint(options.x) * 26699u;
+    random();
+
+    // Three steps through the air. Light between leaves becomes visible rays.
+    float reach = open ? 96.0 : min(distance, 96.0), shafts = 0.0;
+    bool lit = sunLight().r + sunLight().b > 1e-4;
+    if (lit) for (int i = 0; i < 3; i++) {
+        float t = reach * (float(i) + random()) / 3.0;
+        if (!blocked(dir * t, sun.xyz, 256.0)) shafts += 1.0 / 3.0;
+    }
+
+    vec3 light = vec3(0.0);
+    float visible = 0.0, axis = 0.0;
+    if (!open) {
+        vec3 n = unpackNormal(texelFetch(shapes, p, 0).xy);
+        int id = materialAt(p);
+        bool plant = id == 2 || id == 3;
+        if (dot(n, dir) > 0.0) n = -n;
+        vec3 a = abs(n);
+        axis = a.y > a.x && a.y > a.z ? (n.y > 0.0 ? 1.0 : 2.0) : a.x > a.z ? (n.x > 0.0 ? 3.0 : 4.0) : (n.z > 0.0 ? 5.0 : 6.0);
+        // Depth precision falls with distance.
+        vec3 origin = world + n * (0.004 + distance * 0.0006);
+        if (lit && (plant || dot(n, sun.xyz) > 0.0)) {
+            float r = sqrt(random()) * sun.w, turn = random() * 2.0 * PI;
+            vec3 beam = normalize(basis(sun.xyz) * vec3(r * cos(turn), r * sin(turn), 1.0));
+            // Leaves of the same plant let light through.
+            if (!blocked(plant ? origin + beam * 0.35 : origin, beam, 384.0)) visible = 1.0;
+        }
+        // One bounce off the world, or the sky.
+        float u = random(), turn = random() * 2.0 * PI, r = sqrt(u);
+        vec3 way = basis(plant ? vec3(0.0, 1.0, 0.0) : n) * vec3(r * cos(turn), r * sin(turn), sqrt(1.0 - u));
+        Hit hit = seek(origin, way, options.y, 0.15);
+        if (hit.t >= 0.0) light = radiance(hit, origin + way * hit.t, 0.0);
+        else light = skyAt(vec3(way.x, abs(way.y), way.z), day.xyz) * (way.y < 0.0 ? 0.5 : 1.0);
+        light += lampLight(origin, plant ? vec3(0.0, 1.0, 0.0) : n);
+        light *= min(1.0, 12.0 / max(luma(light), 1e-4));
+        // The game's light levels continue where the lamp grid ends.
+        vec2 level = texelFetch(materials, p, 0).xy;
+        light += lamp(20) * pow(level.x, 4.0) * (0.12 + 1.1 * smoothstep(44.0, 60.0, distance));
+    }
+
+    // Blend with the same surface in the last frame.
+    float age = 1.0;
+    if (moved.w == 0.0) {
+        vec3 past = open ? dir * 1000.0 : world + moved.xyz;
+        vec4 v = previousView * vec4(past, 1.0), clip = previousProjection * v;
+        vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+        if (depth < 0.56) uv = (vec2(p) + 0.5) / vec2(size);
+        if (clip.w > 0.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+            vec2 place = uv * vec2(size) - 0.5, f = fract(place);
+            ivec2 base = ivec2(floor(place));
+            float expected = length(v.xyz), total = 0.0;
+            vec4 oldA = vec4(0.0), oldB = vec4(0.0);
+            for (int i = 0; i < 4; i++) {
+                ivec2 o = ivec2(i & 1, i >> 1), q = clamp(base + o, ivec2(0), size - 1);
+                float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y);
+                vec4 b = texelFetch(inputB, q, 0);
+                bool same = open ? b.g == 0.0 : b.g > 0.0 && b.a == axis && abs(b.g - expected) < 0.02 * expected + 0.05;
+                if (!same || w < 0.001) continue;
+                oldA += texelFetch(inputA, q, 0) * w;
+                oldB += b * w;
+                total += w;
+            }
+            if (total > 0.05) {
+                oldA /= total;
+                oldB /= total;
+                age = min(oldA.a + 1.0, 40.0);
+                light = mix(oldA.rgb, light, 1.0 / age);
+                visible = mix(oldB.r, visible, max(1.0 / age, 0.1));
+                shafts = mix(oldB.b, shafts, max(1.0 / age, 0.06));
+            }
+        }
+    }
+    if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
+    imageStore(outA, p, vec4(light, age));
+    imageStore(outB, p, vec4(visible, open ? 0.0 : distance, shafts, axis));
+}

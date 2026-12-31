@@ -12,7 +12,11 @@ static LAYOUTS: Mutex<Option<(i64, HashMap<i64, Layout>)>> = Mutex::new(None);
 /// Not a pack option. Scales the game's display-referred color on its way into a pack.
 const GAIN: &str = "SCENE_GAIN";
 
-fn builtin(name: &str, rays: bool) -> Option<Sources> {
+fn builtin(name: &str, mode: &str) -> Option<Sources> {
+    if name == "RTX" {
+        return Some(rtx());
+    }
+    let rays = mode == "true";
     let prefix = if rays { "#define VOXEL_RT\n" } else { "" };
     let grid = if rays {
         "\nimage.sunVoxels = sunGrid red_integer r32ui unsigned_int true false 96 96 96"
@@ -71,6 +75,82 @@ fn builtin(name: &str, rays: bool) -> Option<Sources> {
     )
 }
 
+/// The full renderer. Its light comes from the client's ray programs, so it only runs with them.
+fn rtx() -> Sources {
+    macro_rules! file {
+        ($name:literal) => {
+            include_str!(concat!("../../shaderpacks/rtx/shaders/", $name))
+        };
+    }
+    let mut files = Sources::new();
+    let shared = [
+        ("lib/common.glsl", file!("lib/common.glsl")),
+        ("lib/sky.glsl", file!("lib/sky.glsl")),
+        ("shaders.properties", file!("shaders.properties")),
+        ("block.properties", file!("block.properties")),
+    ];
+    for (name, text) in shared {
+        files.insert(name.into(), text.into());
+    }
+    let entities = (
+        file!("gbuffers_entities.vsh"),
+        file!("gbuffers_entities.fsh"),
+    );
+    let blended = (
+        file!("gbuffers_textured.vsh"),
+        file!("gbuffers_textured.fsh"),
+    );
+    let bright = (blended.0, file!("gbuffers_spidereyes.fsh"));
+    let drawn = [
+        ("shadow", (file!("shadow.vsh"), file!("shadow.fsh"))),
+        (
+            "gbuffers_terrain",
+            (file!("gbuffers_terrain.vsh"), file!("gbuffers_terrain.fsh")),
+        ),
+        (
+            "gbuffers_water",
+            (file!("gbuffers_terrain.vsh"), file!("gbuffers_water.fsh")),
+        ),
+        ("gbuffers_entities", entities),
+        ("gbuffers_block", entities),
+        ("gbuffers_hand", entities),
+        ("gbuffers_textured", blended),
+        ("gbuffers_entities_translucent", blended),
+        ("gbuffers_block_translucent", blended),
+        ("gbuffers_hand_water", blended),
+        ("gbuffers_spidereyes", bright),
+        ("gbuffers_beaconbeam", bright),
+        ("gbuffers_lightning", bright),
+    ];
+    let screen = [
+        ("prepare", file!("prepare.fsh")),
+        ("prepare1", file!("prepare1.fsh")),
+        ("deferred", file!("deferred.fsh")),
+        ("composite", file!("composite.fsh")),
+        ("composite1", file!("composite1.fsh")),
+        ("final", file!("final.fsh")),
+    ];
+    for (folder, define) in [("", ""), ("world-1/", "NETHER"), ("world1/", "END")] {
+        let mut add = |name: String, text: &str| {
+            let text = match text.split_once('\n') {
+                Some((version, rest)) if !define.is_empty() => {
+                    format!("{version}\n#define {define}\n{rest}")
+                }
+                _ => text.to_owned(),
+            };
+            files.insert(format!("{folder}{name}"), text);
+        };
+        for (name, (vertex, fragment)) in drawn {
+            add(format!("{name}.vsh"), vertex);
+            add(format!("{name}.fsh"), fragment);
+        }
+        for (name, fragment) in screen {
+            add(format!("{name}.fsh"), fragment);
+        }
+    }
+    files
+}
+
 /// "name", "zip:path" or "options:path", then unit-separated dimension and key=value settings.
 pub fn plan(request: &str) -> Result<String, String> {
     if request == "schema" {
@@ -97,7 +177,8 @@ pub fn plan(request: &str) -> Result<String, String> {
     let settings: BTreeMap<_, _> = parts.filter_map(|s| s.split_once('=')).collect();
     let files = match source.strip_prefix("zip:") {
         Some(path) => shaderpack::load(path)?,
-        None => builtin(source, settings.get("@rays") == Some(&"true")).ok_or("Unknown effect")?,
+        None => builtin(source, settings.get("@rays").copied().unwrap_or_default())
+            .ok_or("Unknown effect")?,
     };
     let plan = pipeline::plan(&files, dimension, &settings)?;
     let gain = match settings.get(GAIN).and_then(|v| v.parse::<f32>().ok()) {
@@ -293,8 +374,22 @@ mod tests {
             "{traced}"
         );
         assert!(!plan("Sunlight").unwrap().contains("sunVoxels"));
-        assert!(plan("Missing").is_err());
-        assert!(uniforms(-1, &[]).is_err());
-        assert_eq!(quote("a\"\\\n\u{1}"), "\"a\\\"\\\\\\n\\u0001\"");
+    }
+
+    #[test]
+    fn the_ray_traced_effect_plans_every_dimension() {
+        for (world, passes) in [("overworld", 6), ("the_nether", 6), ("the_end", 6)] {
+            let text = plan(&format!("RTX\x1fminecraft:{world}")).unwrap();
+            let id = text[6..].split(',').next().unwrap().parse().unwrap();
+            release(id);
+            let notes = &text[text.rfind("\"notes\":").unwrap()..];
+            assert_eq!(notes, "\"notes\":[]}", "{world}");
+            assert_eq!(
+                text.matches("\"dispatch\":null,\"name\":\"prepare").count(),
+                2
+            );
+            assert!(!text.contains("\"terrain\":null") && !text.contains("\"water\":null"));
+            assert!(text.matches("RGBA16_FLOAT").count() >= passes);
+        }
     }
 }

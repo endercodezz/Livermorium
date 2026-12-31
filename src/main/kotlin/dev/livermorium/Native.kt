@@ -22,7 +22,7 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 6)
+        check(abi() == 7)
     }
 
     external fun abi(): Int
@@ -37,7 +37,17 @@ object Native {
     external fun release(id: Long)
     external fun submit(width: Int, height: Int, reset: Boolean, times: LongArray): String
     external fun trace(handles: LongArray, code: ByteArray, metrics: LongArray): String
+    /** Returns the id of a new ray scene. [table] holds the material and light level of every block state. */
+    external fun sceneOpen(handles: LongArray, table: IntArray, decode: ByteArray, screens: Array<ByteArray>): String
+    /** Returns an empty string or an error. [out] receives the frame slot to retire or -1, the sections and their bytes. */
+    external fun sceneRecord(id: Long, rows: LongArray, count: Int, block: FloatArray, lights: FloatArray, lit: Int, commands: Long, out: LongArray): String
+    /** Runs ray programs over a recorded frame. [passes] holds the command buffer and three samplers, then 17 values per program. */
+    external fun sceneScreen(id: Long, slot: Int, passes: LongArray): String
+    external fun sceneRetire(id: Long, frame: Int)
+    external fun sceneClose(id: Long)
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
+    /** Load in percent, used and total bytes, degrees, milliwatts and megahertz from the NVIDIA driver, -1 where unknown. Empty for other GPUs. */
+    external fun gpu(name: String): LongArray
     external fun stop()
 }

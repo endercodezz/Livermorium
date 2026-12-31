@@ -63,5 +63,6 @@ void main() {
 #endif
     float light = mix(0.6, 1.05, visible);
     float weight = depth < 1.0 ? strength * smoothstep(0.02, 0.15, sun.y) * (1.0 - rainStrength) : 0.0;
-    gl_FragColor = vec4(base.rgb * mix(1.0, light, weight), base.a);
+    light = mix(1.0, light, weight);
+    gl_FragColor = vec4(base.rgb * light, base.a);
 }

@@ -25,7 +25,7 @@ abstract class ControlsHooks {
 
     @Inject(method = ["<init>"], at = [At("INVOKE", target = "Lnet/minecraft/client/Options;load()V")])
     private fun register(ci: CallbackInfo) {
-        keyMappings += arrayOf(Controls.settings, Controls.toggle)
+        keyMappings += arrayOf(Controls.settings, Controls.toggle, Controls.monitor, Controls.zoom)
     }
 }
 

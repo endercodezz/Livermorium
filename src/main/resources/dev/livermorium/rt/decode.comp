@@ -1,0 +1,32 @@
+#version 460
+// Decodes the game's packed terrain faces into triangles for one section. Matches terrain.glsl.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) uniform usamplerBuffer faces;
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Mesh { uvec4 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Table { uint v[]; };
+layout(push_constant) uniform Push { uvec2 target; uvec2 table; int start; int quads; int count; uint states; };
+
+void main() {
+    int face = int(gl_GlobalInvocationID.x);
+    if (face >= count) return;
+    uvec4 first = texelFetch(faces, start + face * 2);
+    uvec4 second = texelFetch(faces, start + face * 2 + 1);
+    vec3 origin = (vec3(ivec3(first.x, first.x >> 8, first.x >> 16) & 0xFF) - 7.0) / 15.0;
+    for (int i = 0; i < 4; i++) {
+        int at = quads + int(second.y) * 8 + i * 2;
+        vec4 corner = uintBitsToFloat(texelFetch(faces, at));
+        float v = uintBitsToFloat(texelFetch(faces, at + 1).r);
+        Mesh(target).v[face * 5 + i] = uvec4(floatBitsToUint(origin + corner.xyz), packUnorm2x16(vec2(corner.w, v)));
+    }
+    // Two corners per word, each with a block and a sky level up to 240.
+    vec2 light = vec2(0.0);
+    for (int i = 0; i < 4; i++) {
+        uint pair = (i < 2 ? first.w : second.x) >> (16 * (i & 1));
+        light += vec2(pair & 0xFFu, (pair >> 8) & 0xFFu) / 960.0;
+    }
+    uint tint = packUnorm4x8(vec4(unpackUnorm4x8(first.y).yzw, 0.0));
+    uint material = second.z < states ? Table(table).v[second.z] : 0u;
+    Mesh(target).v[face * 5 + 4] = uvec4(tint, packUnorm2x16(light), material, 0u);
+}

@@ -1,0 +1,36 @@
+#version 460
+//FRAME
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 15, rgba16f) uniform writeonly image2D outA;
+layout(set = 0, binding = 16, rgba16f) uniform writeonly image2D outB;
+
+// Smooths sun shadows a little and the lit air a lot, then hands both to the pack.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = textureSize(depths, 0);
+    if (any(greaterThanEqual(p, size))) return;
+    vec4 info = texelFetch(inputB, p, 0);
+    vec2 air = vec2(0.0);
+    for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+        ivec2 q = clamp(p + ivec2(x, y) * 3, ivec2(0), size - 1);
+        vec4 other = texelFetch(inputB, q, 0);
+        float near1 = info.g == 0.0 ? (other.g == 0.0 ? 1.0 : 0.05) : exp(-abs(other.g - info.g) / (1.0 + info.g * 0.2));
+        float w = exp(-0.12 * float(x * x + y * y)) * near1 + 1e-4;
+        air += vec2(other.b, 1.0) * w;
+    }
+    float sunlit = info.r;
+    if (info.g > 0.0) {
+        vec3 world = at(p), n = unpackNormal(texelFetch(shapes, p, 0).xy);
+        vec2 sum = vec2(0.0);
+        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+            ivec2 q = p + ivec2(x, y);
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+            vec4 other = texelFetch(inputB, q, 0);
+            if (other.g == 0.0 || other.a != info.a) continue;
+            float off = abs(dot(at(q) - world, n)) / (0.01 + info.g * 0.002);
+            sum += vec2(other.r, 1.0) * exp(-off * off - 0.3 * float(x * x + y * y));
+        }
+        if (sum.y > 0.0) sunlit = sum.x / sum.y;
+    }
+    imageStore(outA, p, vec4(texelFetch(inputA, p, 0).rgb, sunlit));
+    imageStore(outB, p, vec4(air.x / air.y, 0.0, 0.0, 1.0));
+}

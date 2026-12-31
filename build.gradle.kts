@@ -69,6 +69,8 @@ val notices = tasks.register("nativeNotices") {
 }
 
 tasks.processResources {
+    // The ray programs share the sky and the water of the RTX effect.
+    from("shaderpacks/rtx/shaders/lib/sky.glsl") { into("dev/livermorium/rt") }
     val probes = if (worldTest == "batches")
         ", \"ParticleProbe\", \"DrawProbe\", \"ObjectProbe\"" else ""
     val irisProbe = if (worldTest == "speed" && providers.gradleProperty("runSuffix").orNull?.startsWith("iris-") == true)

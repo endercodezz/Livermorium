@@ -228,6 +228,9 @@ object WorldSmoke {
             "kernels" -> kernels()
             "lights" -> lights()
             "rays" -> rays()
+            "rtx" -> rtx()
+            "rtxload" -> rtxLoad()
+            "rtxlook" -> rtxLook()
             "fsr" -> fsr()
             "voxels" -> lights(voxels = true)
             "items" -> items()
@@ -857,6 +860,188 @@ object WorldSmoke {
             mc.options.cameraType = CameraType.FIRST_PERSON
             Files.deleteIfExists(pack)
         }
+    }
+
+    /** Hardware rays: exact block and slab shadows, world edits, then resize, reload and FSR. */
+    private suspend fun SequenceScope<() -> Boolean>.rtx() {
+        packScene()
+        command("fill 4 200 3 4 200 6 smooth_stone_slab")
+        command("fill 4 200 7 4 200 9 stone")
+        yield(after(1500))
+        if (SodiumSupport.enabled) {
+            // Refused with a reason, and the game's own image stays.
+            WorldEffects.choose("RTX")
+            yield { WorldEffects.failure != null }
+            println("WORLD rtx with Sodium: ${WorldEffects.failure}")
+            return
+        }
+        check(WorldEffects.canTraceHardware)
+        if (!Client.timing) Client.toggle()
+        Preferences.save("@fsr", "Off")
+        fun light(shot: String, x: Double, z: Double) = (shots.getValue(shot)[index(x, 200.0, z)] shr 8) and 255
+        suspend fun SequenceScope<() -> Boolean>.mode(name: String, shot: String) {
+            select(name)
+            yield(after(2000))
+            println("WORLD rtx $shot gpu=${WorldEffects.gpuMs}ms sections=${WorldEffects.raySections} bytes=${WorldEffects.rayBytes} ${WorldEffects.passTimes()}")
+            shoot(shot)
+            for ((x, z) in listOf(3.6 to 4.5, 2.9 to 4.5, 2.8 to 8.5, 2.2 to 8.5)) println("WORLD rtx $shot $x,$z ${light(shot, x, z)}")
+        }
+        mode("Sunlight", "raster")
+        mode("RTX", "rtx")
+        check(WorldEffects.raySections > 20)
+        check(light("rtx", 3.6, 4.5) + 12 < light("rtx", 2.9, 4.5)) { "No slab shadow, or too long" }
+        check(light("rtx", 2.8, 8.5) + 12 < light("rtx", 2.2, 8.5)) { "No block shadow, or too long" }
+        // The structure of an edited section must follow the edit.
+        command("fill 4 200 3 4 200 9 air")
+        yield(after(2000))
+        shoot("removed")
+        check(light("removed", 2.8, 8.5) > light("rtx", 2.8, 8.5) + 12) { "The shadow of a removed block remains" }
+        // Entities are not in the ray scene. The shadow map still carries theirs.
+        command("summon pig -1.5 200 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b}")
+        yield(after(1500))
+        shoot("pig")
+        println("WORLD rtx pig ${light("pig", -2.6, 5.5)} without ${light("removed", -2.6, 5.5)}")
+        check(light("pig", -2.6, 5.5) + 8 < light("removed", -2.6, 5.5)) { "The pig casts no shadow" }
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+        yield(after(1400))
+        var loaded = false
+        mc.reloadResourcePacks().thenRun { loaded = true }
+        yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+        yield(after(1500))
+        shoot("reloaded")
+        Preferences.save("@fsr", "quality")
+        select("RTX")
+        check(WorldEffects.renderedWidth == 732 && WorldEffects.raySections > 20)
+        shoot("fsr")
+        for (dimension in listOf("the_nether", "the_end", "overworld")) {
+            command("execute in minecraft:$dimension run tp @s 0.5 200 0.5")
+            yield { mc.level?.dimension()?.identifier()?.path == dimension && mc.gui.screen() == null }
+            yield(after(2500))
+            println("WORLD rtx $dimension ${WorldEffects.status} sections=${WorldEffects.raySections}")
+            check(WorldEffects.status.startsWith("Active")) { WorldEffects.status }
+            shoot("rtx-$dimension")
+        }
+        helpers()
+        Preferences.save("@fsr", "Off")
+        select("Sunlight")
+    }
+
+    /** The GPU overlay and the zoom key, on top of the running effect. */
+    private suspend fun SequenceScope<() -> Boolean>.helpers() {
+        val wide = mc.gameRenderer.mainCamera().fov
+        Controls.zoom.setDown(true)
+        yield(after(500))
+        val narrow = mc.gameRenderer.mainCamera().fov
+        check(abs(narrow * Controls.ZOOM - wide) < wide * 0.1) { "Zoom changed the view from $wide to $narrow" }
+        check(!mc.options.smoothCamera)
+        shoot("zoom")
+        Controls.zoom.setDown(false)
+        yield(after(500))
+        check(abs(mc.gameRenderer.mainCamera().fov - wide) < 0.1f)
+        GpuMonitor.toggle()
+        yield(after(1800))
+        val lines = GpuMonitor.lines()
+        println("WORLD monitor $lines")
+        check(lines.size >= 5)
+        shoot("monitor")
+        GpuMonitor.toggle()
+        check(!GpuMonitor.shown)
+    }
+
+    /** Scenes to judge by eye at 1920x1080: a room, a pond at noon and sunset, a night camp and generated land. */
+    private suspend fun SequenceScope<() -> Boolean>.rtxLook() {
+        mc.options.renderDistance().set(12)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        if (!mc.gui.hud.isHidden) mc.gui.hud.toggle()
+        packScene()
+        command("fill 14 199 -14 30 206 0 smooth_quartz")
+        command("fill 15 200 -13 29 205 -1 air")
+        command("fill 15 199 -13 29 199 -1 polished_deepslate")
+        command("fill 14 201 -10 14 204 -4 air")
+        command("fill 18 200 -12 19 201 -12 gold_block")
+        command("fill 24 200 -12 25 202 -12 iron_block")
+        command("setblock 21 200 -12 sea_lantern")
+        command("setblock 28 200 -12 verdant_froglight")
+        command("setblock 28 200 -3 pearlescent_froglight")
+        command("setblock 16 200 -2 soul_lantern")
+        command("fill 22 200 -7 22 200 -7 lantern")
+        command("fill 29 201 -9 29 203 -6 red_stained_glass")
+        // A pond with a stone edge, a torch-lit hut and some flowers.
+        command("fill -30 199 -26 -4 199 -6 water")
+        command("fill -30 197 -26 -4 198 -6 sand")
+        command("fill -32 200 -34 -8 203 -28 stone_bricks")
+        command("fill -26 200 -24 -24 204 -22 mossy_stone_bricks")
+        command("fill -14 200 -27 -13 200 -27 iron_block")
+        for (x in listOf(-28, -22, -16, -10)) command("setblock $x 202 -27 wall_torch[facing=south]")
+        for ((x, z) in listOf(-3 to -8, -2 to -11, -3 to -15, -1 to -9)) command("setblock $x 200 $z poppy")
+        for ((x, z) in listOf(-2 to -7, -1 to -13, -3 to -18, 0 to -10)) command("setblock $x 200 $z short_grass")
+        command("summon cow -5 200 -4 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[150f,0f]}")
+        command("setblock 6 200 -20 campfire")
+        command("setblock 9 200 -22 torch")
+        command("setblock 3 200 -23 soul_torch")
+        command("fill 4 200 -26 8 202 -26 oak_planks")
+        if (!Client.timing) Client.toggle()
+        select("RTX")
+        println("WORLD look notes=${WorldEffects.notes}")
+        suspend fun SequenceScope<() -> Boolean>.view(name: String, time: Int, place: String, wait: Long = 2600) {
+            command("time set $time")
+            command("tp @s $place")
+            yield(after(wait))
+            shoot(name)
+            println("WORLD look $name gpu=${WorldEffects.gpuMs}ms sections=${WorldEffects.raySections} lamps=${WorldEffects.rayLamps} ${WorldEffects.passTimes()}")
+        }
+        view("trees", 1500, "0.5 200 0.5 0 5")
+        view("pond", 3000, "-10.5 201 -1.5 160 12")
+        view("sunset", 12100, "4.5 201 -16.5 100 4")
+        view("night", 18000, "3.5 201 -14.5 170 8")
+        view("room", 6000, "16.5 200.2 -4.5 -125 8")
+        view("roomnight", 18000, "16.5 200.2 -4.5 -125 8")
+        command("gamemode spectator @s")
+        view("land0", 2200, "1000 140 1000 45 25", 9000)
+        command("execute positioned 1000 0 1000 positioned over motion_blocking run tp @s ~ ~4 ~ 45 6")
+        yield(after(1500))
+        for ((name, time, yaw) in listOf(Triple("land1", 2200, 45), Triple("land2", 12300, 80), Triple("land3", 6000, 200)))
+            view(name, time, "~ ~ ~ $yaw 6")
+        for ((i, at) in listOf(-900 to 300, 300 to -1400, -2500 to -1800).withIndex()) {
+            command("tp @s ${at.first} 160 ${at.second}")
+            yield(after(6000))
+            command("execute positioned ${at.first} 0 ${at.second} positioned over motion_blocking run tp @s ~ ~5 ~ 45 10")
+            view("wild$i", 2000, "~ ~ ~ ${60 + i * 90} 10")
+        }
+        check(WorldEffects.failure == null)
+    }
+
+    /** Generated terrain at 1920x1080 and 16 chunks: build progress, memory, GPU time and an image to look at. */
+    private suspend fun SequenceScope<() -> Boolean>.rtxLoad() {
+        mc.options.renderDistance().set(16)
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1920, 1080)
+        command("tick unfreeze")
+        command("time set 2000")
+        command("gamemode spectator @s")
+        command("tp @s 1000 160 1000 45 25")
+        yield(after(12000))
+        command("execute positioned 1000 0 1000 positioned over motion_blocking run tp @s ~ ~10 ~ 45 15")
+        if (!Client.timing) Client.toggle()
+        select("Sunlight")
+        yield(after(4000))
+        println("WORLD rtx load at ${mc.player!!.position()}")
+        check(mc.player!!.x > 900 && mc.player!!.y != 160.0) { "The player did not reach the ground" }
+        val card = com.mojang.blaze3d.systems.RenderSystem.getDevice().deviceInfo.name()
+        fun memory() = Native.gpu(card).getOrNull(1)?.div(1048576)
+        select("Off")
+        yield(after(3000))
+        println("WORLD rtx load Off memory=${memory()} MiB of the whole card")
+        for (mode in listOf("Sunlight", "RTX")) {
+            select(mode)
+            repeat(4) {
+                yield(after(1500))
+                println("WORLD rtx load $mode frame=${Client.frameMs}ms gpu=${WorldEffects.gpuMs}ms sections=${WorldEffects.raySections} " +
+                    "bytes=${WorldEffects.rayBytes} ${WorldEffects.passTimes()}")
+            }
+            println("WORLD rtx load $mode memory=${memory()} MiB of the whole card")
+            shoot("load-$mode")
+        }
+        check(WorldEffects.raySections > 300)
     }
 
     /** Traced shadows must darken blocks the shadow map leaves lit, without treating slabs as full cubes. */
