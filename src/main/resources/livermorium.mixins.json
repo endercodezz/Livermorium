@@ -8,6 +8,7 @@
     "SodiumMeshHooks", "SodiumVertexHooks", "SodiumFadeHooks", "SodiumItemHooks", "SodiumQuadHooks",
     "ItemHooks", "BlockModelHooks", "CustomHooks",
     "BatchHooks", "GroupHooks", "DrawHooks", "PipelineHooks", "NormalHooks", "HandAccess", "HandHooks", "ExtractHooks",
-    "GraphAccess", "MeshAccess", "VisibilityHooks", "WallHooks", "ChunkHooks", "AnimationHooks"],
+    "GraphAccess", "MeshAccess", "VisibilityHooks", "WallHooks", "ChunkHooks", "AnimationHooks",
+    "StrideStorage", "StrideExtraction", "StrideHooks"],
   "injectors": {"defaultRequire": 1}
 }
