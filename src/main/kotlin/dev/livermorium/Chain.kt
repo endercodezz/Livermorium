@@ -164,8 +164,8 @@ private data class FeatureShape(val stage: Stage, val format: VertexFormat?, val
  * GPU objects for one prepared plan. Created, used and closed on the render thread.
  * RenderPearl delays destruction until submitted frames finish.
  */
-internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: Prepared, private val utilities: Utilities) :
-    AutoCloseable {
+internal class Chain private constructor(val device: GpuDevice, val format: GpuFormat, val source: Prepared,
+    private val utilities: Utilities, private val owned: MutableList<AutoCloseable>) : AutoCloseable {
     private val plan = source.plan
     /** Runs once after the buffers are cleared, not every frame. */
     private val setupPasses = source.passes.filter { it.plan.name.startsWith("setup") }
@@ -366,7 +366,6 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var replaced = false
     /** The main target as the game last saw it, before it draws translucent objects. */
     private var snapshot: Image? = null
-    private val owned = ArrayList<AutoCloseable>()
     private val state = FrameState(plan.sunRotation, plan.shadow?.distance ?: 160f, source.itemIds)
     private val phases = List(4) { GpuTimer() }
     private val passes = linkedMapOf<String, GpuTimer>()
@@ -1521,6 +1520,19 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         buffers.clear()
         width = 0
         height = 0
+    }
+
+    companion object {
+        /** A pack can fail halfway, for example with a broken image. Everything made before that is released. */
+        fun open(device: GpuDevice, format: GpuFormat, source: Prepared, utilities: Utilities): Chain {
+            val owned = ArrayList<AutoCloseable>()
+            try {
+                return Chain(device, format, source, utilities, owned)
+            } catch (e: Throwable) {
+                owned.asReversed().forEach { it.close() }
+                throw e
+            }
+        }
     }
 
     override fun close() {
