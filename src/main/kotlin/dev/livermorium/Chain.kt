@@ -172,7 +172,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private val mipmapped = plan.passes.flatMap { it.mipmaps }.toSet()
     private val kernels = HashMap<Stage, Kernel>()
     private val storageBuffers = HashMap<Int, GpuBuffer>()
-    private val writable = source.passes.filter { it.plan.dispatch != null }.flatMap { it.plan.targets }.toSet()
+    private val writable = source.passes.flatMap { stage ->
+        if (stage.plan.dispatch != null) stage.plan.targets else stage.plan.images.mapNotNull { colorStore(it.name) }
+    }.toSet()
+    private fun colorStore(name: String) = if (name.startsWith("colorimg")) name.substringBefore('.').drop(8).toInt() else null
     private val pipelines = HashMap<Stage, CompiledRenderPipeline>()
     private val copies = HashMap<Pair<GpuFormat, Boolean>, CompiledRenderPipeline>()
     private lateinit var depthPipeline: CompiledRenderPipeline
@@ -292,6 +295,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 custom += texture to target
             }
         }
+        val programs = source.passes + source.features.values + listOfNotNull(source.shadow, source.caster,
+            source.terrain, source.water, source.skyBasic, source.skyTextured)
+        val storage = programs.flatMap { it.plan.storage }
+        require(storage.isEmpty() || Volumes.supports(device, Compute.robustness)) { "Graphics storage needs VK_EXT_pipeline_robustness" }
+        require(source.shadow?.geometry == null || Volumes.supports(device, Volumes.geometry)) { "Shadow geometry shaders unavailable" }
+        Volumes.checkLimits(device, programs)
+        for (buffer in storage) allocateStorage(buffer)
         val mixed = (listOfNotNull(source.terrain, source.water, source.skyBasic, source.skyTextured) + source.features.values)
             .firstOrNull { it.plan.blend.distinct().size > 1 }
         require(mixed == null || Volumes.supports(device, Volumes.blending)) {
@@ -312,7 +322,14 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun stores(plan: PassPlan) = plan.images.map {
+    private fun allocateStorage(buffer: StoragePlan) {
+        if (buffer.slot !in storageBuffers) storageBuffers[buffer.slot] =
+            Compute.writable { own(device.createBuffer({ "lv-storage" }, GpuBuffer.USAGE_COPY_DST or GpuBuffer.USAGE_UNIFORM, buffer.bytes.toLong())) }
+    }
+
+    private fun stores(plan: PassPlan) = plan.storage.map {
+        CreateInfo.Uniform(Volumes.BUFFER + it.slot, 0, 48 + it.slot, UniformType.UNIFORM_BUFFER, null)
+    } + plan.images.map {
         CreateInfo.Uniform(Volumes.STORE + it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
 
     private fun upload(image: Image, bytes: ByteArray) {
@@ -329,9 +346,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         if (next != null) {
             val dispatch = next.plan.dispatch
             if (dispatch == null) pipelines[next] = compile(next) else {
-                for (b in dispatch.buffers) if (b.slot !in storageBuffers) storageBuffers[b.slot] = Compute.writable {
-                    own(device.createBuffer({ "lv-storage" }, GpuBuffer.USAGE_COPY_DST, b.bytes.toLong()))
-                }
+                dispatch.buffers.forEach(::allocateStorage)
                 kernels[next] = own(Kernel(device, next))
             }
             return waiting.size
@@ -423,7 +438,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         val attributes = if (shape.format == null) emptyList() else listOf(attribute(0, "Position", GpuFormat.RGB32_FLOAT), attribute(1, "Color", GpuFormat.RGBA8_UNORM),
             attribute(2, "UV0", GpuFormat.RG32_FLOAT), attribute(3, "UV1", GpuFormat.RG16_SINT), attribute(4, "UV2", GpuFormat.RG16_SINT),
             attribute(5, "Normal", GpuFormat.RGBA8_SNORM), attribute(6, "Normal", GpuFormat.RGBA8_UINT))
-        return pipeline(stage.plan.name, stage.vertex, stage.fragment) { shaders ->
+        return pipeline(stage.plan.name, stage.vertex, stage.fragment, stage) { shaders ->
             CreateInfo("livermorium/" + stage.plan.name, shaders,
                 listOfNotNull(shape.format?.let { CreateInfo.VertexBuffer(0, it.vertexSize, 0) }), attributes, uniforms, FEATURE_CONSTANTS, shape.depth, PolygonMode.FILL,
                 shape.cull, List(maxOf(1, stage.plan.targets.size)) {
@@ -457,10 +472,20 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         }
     }
 
-    private fun pipeline(name: String, vertex: ByteArray, fragment: ByteArray, info: (List<SpvModule>) -> CreateInfo) =
+    private fun pipeline(name: String, vertex: ByteArray, fragment: ByteArray, stage: Stage? = null, info: (List<SpvModule>) -> CreateInfo) =
         module("$name.vert", ShaderType.VERTEX, vertex).use { v ->
             module("$name.frag", ShaderType.FRAGMENT, fragment).use { f ->
-                checkNotNull(device.compilePipeline(info(listOf(v, f))).finishCompile()) { "Pipeline $name was rejected" }
+                // RenderPearl exposes two stage names. Its Vulkan backend consumes the middle module synchronously.
+                stage?.geometry?.let { module("$name.geom", ShaderType.VERTEX, it) }.use { geometry ->
+                    Volumes.middle.set(geometry)
+                    Volumes.bounded.set(stage?.plan?.storage?.isNotEmpty() == true)
+                    try {
+                        checkNotNull(device.compilePipeline(info(listOf(v, f))).finishCompile()) { "Pipeline $name was rejected" }
+                    } finally {
+                        Volumes.middle.remove()
+                        Volumes.bounded.remove()
+                    }
+                }
             }
         }
 
@@ -498,9 +523,13 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
         stage.plan.samplers.mapTo(uniforms) { CreateInfo.Uniform(it.name, 0, it.binding, UniformType.COMBINED_IMAGE_SAMPLER, null) }
         uniforms += stores(stage.plan)
         // The final pass writes the game's own target, whose alpha is not the pack's to change.
-        val mask = if (!terrain && sky == null && stage.plan.targets.isEmpty()) ColorTargetState.WRITE_COLOR else ColorTargetState.WRITE_ALL
+        val mask = when {
+            terrain || sky != null || stage.plan.targets.isNotEmpty() -> ColorTargetState.WRITE_ALL
+            stage.plan.name == "final" -> ColorTargetState.WRITE_COLOR
+            else -> 0 // A fullscreen storage pass only needs the viewport.
+        }
         val layout = layout(stage)
-        return pipeline(stage.plan.name, stage.vertex, stage.fragment) { shaders ->
+        return pipeline(stage.plan.name, stage.vertex, stage.fragment, stage) { shaders ->
             CreateInfo("livermorium/" + stage.plan.name, shaders,
                 if (terrain) listOf(CreateInfo.VertexBuffer(0, DynamicGpuData.CHUNK_SECTION_UBO_SIZE, 1))
                 else listOfNotNull(sky?.vertices),
@@ -645,7 +674,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
 
     private fun bind(pass: RenderPass, stage: Stage, atlas: Pair<GpuTextureView, GpuSampler>? = null) {
         pass.setUniform("LvUniforms", uniforms.slice(0, uniformSize))
-        for (image in stage.plan.images) pass.setUniform(Volumes.STORE + image.name, images.getValue(image.name).view, nearest)
+        for (buffer in stage.plan.storage) pass.setUniform(Volumes.BUFFER + buffer.slot, storageBuffers.getValue(buffer.slot))
+        for (image in stage.plan.images) {
+            val view = colorStore(image.name)?.let { buffers.getValue(it).front.levels[0] } ?: images.getValue(image.name).view
+            pass.setUniform(Volumes.STORE + image.name, view, nearest)
+        }
         for (sampler in stage.plan.samplers) {
             val name = sampler.name
             val image = images[name]
@@ -710,7 +743,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             val targets = if (stage.plan.targets.isEmpty()) listOf(main.colorTextureView!!)
                 else stage.plan.targets.map { buffers.getValue(it).back.levels[0] }
             fullscreen(stage.plan.name, pipelines.getValue(stage), layout(stage), targets) { bind(it, stage) }
-            if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
+            if (stage.plan.images.isNotEmpty() || stage.plan.storage.isNotEmpty()) Volumes.sync(device)
             stage.plan.flips.forEach { buffers.getValue(it).flip() }
         }
     }
@@ -788,7 +821,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 clear.draw(it)
             }
         }
-        if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
+        if (stage.plan.images.isNotEmpty() || stage.plan.storage.isNotEmpty()) Volumes.sync(device)
     }
 
     /** A recorded draw with the pipeline state it needs. */
@@ -862,7 +895,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 stage.plan.targets.forEach { descriptor.withAttachment(buffers.getValue(it).front.levels[0]) }
                 descriptor.withAttachment(main.depthTextureView!!)
                 device.createCommandEncoder().createRenderPass(descriptor.build()).use { features(it, group) }
-                if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
+                if (stage.plan.images.isNotEmpty() || stage.plan.storage.isNotEmpty()) Volumes.sync(device)
             }
             first = end
         }
@@ -909,7 +942,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                 }
             }
         }
-        if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
+        if (stage.plan.images.isNotEmpty() || stage.plan.storage.isNotEmpty()) Volumes.sync(device)
     }
 
     /** Replace the game's sky wherever nothing else was drawn. */
@@ -947,7 +980,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
                         SkyFrame.draw(pass, draw)
                     }
                 }
-                if (stage.plan.images.isNotEmpty()) Volumes.sync(device)
+                if (stage.plan.images.isNotEmpty() || stage.plan.storage.isNotEmpty()) Volumes.sync(device)
             }
         }
     }
