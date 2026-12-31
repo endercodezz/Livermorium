@@ -52,6 +52,7 @@ object WorldSmoke {
     private var stepDeadline = Long.MAX_VALUE
     private val script by lazy { steps().iterator() }
 
+    val batchSizes = java.util.concurrent.atomic.AtomicInteger()
     var largestBatch = 0
     data class DrawCounts(var calls: Int = 0, var indices: Int = 0) {
         fun add(count: Int) {
@@ -227,6 +228,7 @@ object WorldSmoke {
             check(sodium == label.endsWith("-sodium")) { "Unexpected Sodium configuration: $label" }
             if (part == "life") {
                 check(Walls.supported == !sodium && Optimizations.poses == !sodium && Optimizations.chunkBudget == !sodium)
+                check(Optimizations.localChunks == !sodium)
             }
         }
         when (part) {
@@ -1844,6 +1846,7 @@ object WorldSmoke {
         sample("wall")
         command("tick unfreeze")
         for (distance in listOf(16, 32)) {
+            batchSizes.set(0)
             mc.options.renderDistance().set(distance)
             mc.options.broadcastOptions()
             command("tp @s 1500.5 130 1500.5 0 20")
@@ -1851,8 +1854,25 @@ object WorldSmoke {
             yield(after(20000))
             check(mc.options.effectiveRenderDistance >= distance)
             sample("view-$distance")
+            val settled = mc.level!!.chunkSource.loadedChunksCount
+            if (Optimizations.localChunks) {
+                // A count alone can include stale chunks from before the teleport.
+                val view = net.minecraft.server.level.ChunkTrackingView.of(mc.player!!.chunkPosition(), distance)
+                var expected = 0
+                var missing = 0
+                view.forEach { pos ->
+                    expected++
+                    if (mc.level!!.chunkSource.getChunk(pos.x, pos.z,
+                            net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) == null) missing++
+                }
+                println("WORLD coverage distance=$distance expected=$expected missing=$missing")
+                check(expected > 0 && missing == 0)
+            }
             sample("flight-$distance", true)
             check(mc.player!!.z > 1660)
+            val peak = batchSizes.get()
+            println("WORLD delivery distance=$distance local=${Optimizations.localChunks} maxBatch=$peak settled=$settled")
+            if (Optimizations.localChunks) check(peak in 1..32) { "Unexpected full chunk batch size $peak" }
         }
         if (PacketBudget.enabled) check(PacketBudget.yieldsTotal > initialYields) {
             "The workload did not exercise packet pacing"
