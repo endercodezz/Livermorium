@@ -56,7 +56,7 @@ Choose **Livermorium** under **Effect**. It uses ordinary shaders, so it needs n
 
 Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole world: a computed sky with volumetric clouds, soft traced sun shadows, light that bounces and takes on color, colored light from lamps, reflections in water, metal and polished stone, puddles in rain, and light shafts. It has its own look in the Nether and the End. It needs a card and driver with Vulkan ray queries, such as GeForce RTX, and does not work with Sodium.
 
-- Mobs and players are not in the ray scene. They cast sun shadows through a shadow map and appear in reflections only while they are on screen.
+- Mobs, players, dropped items and chests cast traced shadows and show in reflections, also behind the camera. You see your own body there in first person. Text, particles and beams are left out.
 - Lamps give traced light within about three chunk sections of the camera. Farther away the game's own light levels take over.
 - Traced light needs a few frames to settle after a sudden change, so fast motion can show some noise.
 - See [the measurements](docs/validation.md#ray-traced-effect) for its cost.

@@ -232,6 +232,10 @@ RTX is a pack in `shaderpacks/rtx/shaders/`, compiled into the native library, p
 
 `scene.rs` owns the ray scene. It builds one bottom level structure per compiled terrain section from the section's own vertex buffer, and one top level structure per frame. `decode.comp` turns the vertices into faces with four corners, tint, light and material. Edits rebuild only their section, and old structures are freed once the GPU has finished with them. All of this is recorded into the game's command buffer on the render thread, with one JNI call per stage.
 
+Mobs, players, items and block entities share one more structure. `RayScene.kt` lists the draws the game prepared, plus the casters outside the view that a shadow map would need. `object.comp` reads their vertices from the game's own buffer, which gets one extra usage flag for that, and writes faces in the form of terrain. Positions are already relative to the camera, so the structure is rebuilt every frame and never moved. Each frame slot keeps its own copy until the GPU has finished with it. The limits are 65,536 faces, 1,024 draws and 64 textures besides the block atlas. What does not fit stays out of the scene.
+
+The faces of the player behind the camera carry a mark, taken from the object tags. Rays from the hand and through the air skip them, because both start inside that body.
+
 `RayLights.kt` looks for lamps in the loaded sections around the camera, up to 512 of them. Rust sorts them into a grid of 16³ cells of 8 blocks with up to 15 lamps each, so a surface picks only from the lamps near it.
 
 Order within a frame:
@@ -239,7 +243,7 @@ Order within a frame:
 1. The terrain and entity programs write color, normals, light levels and a material number per pixel.
 2. `prepare` draws the sky into a small image and `prepare1` the clouds at half size.
 3. `lv/rays` runs `light.comp` (sun visibility, one bounce and one lamp per pixel, blended with the previous frames), four passes of `blur.comp` and `join.comp`.
-4. `deferred` lights the opaque surfaces. The shadow map holds entities only.
+4. `deferred` lights the opaque surfaces. RTX has no shadow map.
 5. Water and glass write their own normals. `lv/reflections` then runs `reflect.comp`.
 6. `composite` adds water, reflections and haze, `composite1` measures the exposure and `final` adds bloom and the film curve.
 
