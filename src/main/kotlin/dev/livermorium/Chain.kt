@@ -494,6 +494,9 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     private var jumped = true
     val raySections get() = rays?.sections ?: 0
     val rayBytes get() = rays?.bytes ?: 0
+    val rayFaces get() = rays?.faces ?: 0
+    /** Rays shade the world, so they need every object that a shadow map would. */
+    val traces get() = rays != null
 
     private fun clearImages(all: Boolean) {
         val cleared = plan.images.filter { all || it.clear }
@@ -654,6 +657,10 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             add(FeatureShape(it, format, pipeline.isCull, Optional.of(BlendFunction.GLINT), shimmer) to true) }
     }
 
+    /** What rays can hit besides terrain, seen objects first. Decals and shimmer lie on a surface that is already there. */
+    private fun solids() = (draws.solid + draws.before + draws.after + draws.unseen).filter {
+        it.use in SOLID && it.pipeline.depthStencilState?.writeDepth == true }
+
     /** Null for anything that casts no shadow. Decals and shimmer lie on a surface that already does. */
     private fun caster(use: Use, pipeline: RenderPipeline): FeatureShape? {
         val stage = source.caster ?: return null
@@ -693,7 +700,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     /** True when a pack program draws this kind of object, so the game must not. */
     fun takes(use: Use): Boolean = when {
         !Casters.available -> false
-        use == Use.SPOT -> source.caster != null && "entity" in plan.casts
+        use == Use.SPOT -> traces || source.caster != null && "entity" in plan.casts
         // Without the pack's terrain its other buffers stay empty, and it would light these objects wrongly.
         source.terrain == null -> false
         else -> use.plan in source.features
@@ -1003,7 +1010,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
     // moving objects and translucent casters still draw against it every frame.
     // A program that also writes images has to see every section each time.
     private val distantMaps = if (plan.shadow?.size == 1024 && plan.shadow.pass.images.isEmpty() && plan.shadow.distance == 80f &&
-        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled && utilities.rays == null)
+        Preferences.read("@quality", "custom") == "performance" && !SodiumSupport.enabled)
         (shadowColors.values + shadowDepth!!).map { image ->
             image to own(Image(device, "lv-distant", image.texture.format, image.width, image.height))
         } else emptyList()
@@ -1048,12 +1055,11 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             }
             distantAge++
         }
-        // Rays shade the terrain, so the map only needs what the ray scene lacks.
-        val solid = if (rays != null) null else collect(Casters.opaque, if (cached) false else null)
+        val solid = collect(Casters.opaque, if (cached) false else null)
         val clear = if (solidShadow == null) null else collect(Casters.translucent)
         casters = (solid?.count ?: 0) + if (cached) distantCount else 0
         // Glass on an entity counts as solid. Packs only tint light that passes through blocks.
-        val objects = if (casters == 0 && rays == null) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
+        val objects = if (casters == 0) emptyList() else draws.unseen + (draws.solid + draws.before + draws.after).filter {
             "entity" in plan.casts || it.use == Use.BLOCK || it.use == Use.BLOCK_BLENDED }
         val shapes = objects.mapNotNull { draw -> caster(draw.use, draw.pipeline)?.let { Batch(it, draw, false) } }
         // Growing the shared indices or compiling is not possible inside a pass.
@@ -1418,7 +1424,7 @@ internal class Chain(val device: GpuDevice, val format: GpuFormat, val source: P
             run(skyPasses, main)
             rays?.let {
                 timed("lv/rays") {
-                    it.trace(state, jumped, rayInputs(0), buffers.getValue(7).front.levels[0], buffers.getValue(6).front.levels[0], width, height)
+                    it.trace(state, solids(), jumped, rayInputs(0), buffers.getValue(7).front.levels[0], buffers.getValue(6).front.levels[0], width, height)
                 }
             }
             run(opaquePasses - skyPasses.toSet(), main)

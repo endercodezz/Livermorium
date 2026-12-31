@@ -2,6 +2,7 @@ package dev.livermorium
 
 import com.google.common.collect.MapMaker
 import com.mojang.renderpearl.api.GpuFormat
+import com.mojang.renderpearl.api.buffers.GpuBuffer
 import com.mojang.renderpearl.api.device.GpuDevice
 import com.mojang.renderpearl.api.textures.GpuSampler
 import com.mojang.renderpearl.api.textures.GpuTextureView
@@ -29,6 +30,7 @@ internal class RayShaders {
     }
 
     val decode = compile("decode.comp")
+    val objects = compile("object.comp")
     /** In the order of the constants in [RayScene]. */
     val screens = listOf("light.comp", "blur.comp", "join.comp", "reflect.comp").map(::compile).toTypedArray()
 }
@@ -39,7 +41,7 @@ internal class RayInputs(val depth: GpuTextureView, val front: GpuTextureView, v
     val sky: GpuTextureView, val noise: GpuTextureView)
 
 /**
- * World terrain for hardware ray queries. Rust owns the acceleration structures and records them into the game's
+ * World terrain and objects for hardware ray queries. Rust owns the acceleration structures and records them into the game's
  * command buffer. Render thread, outside render passes. The game's buffers are borrowed for the current frame.
  */
 internal class RayScene(private val device: GpuDevice, shaders: RayShaders, table: IntArray, samplers: List<GpuSampler>) : AutoCloseable {
@@ -52,7 +54,9 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders, tabl
     private val ids = MapMaker().weakKeys().makeMap<SectionMesh, Long>()
     private var next = 0L
     private var rows = LongArray(4096 * ROW)
-    private val out = LongArray(3)
+    private val out = LongArray(4)
+    /** Tags of the own player, then batches of quads, then texture views. */
+    private val objects = LongArray(OWN + MAX_OBJECTS * OBJECT + SKINS)
     /** Light and its companion of this frame, then of the last one, then two for filtering. */
     private var images = emptyList<PackImage>()
     private var width = 0
@@ -65,13 +69,16 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders, tabl
     var bytes = 0L
         private set
     val lamps get() = lights.count
+    /** Quads of mobs, players and block entities in the last frame. */
+    var faces = 0
+        private set
     private val id: Long
 
     init {
         val vk = backend.vkDevice()
         val physical = vk.physicalDevice
         val answer = Native.sceneOpen(longArrayOf(VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
-            physical.instance.address(), physical.address(), vk.address()), table, shaders.decode, shaders.screens)
+            physical.instance.address(), physical.address(), vk.address()), table, shaders.decode, shaders.objects, shaders.screens)
         id = checkNotNull(answer.toLongOrNull()) { answer }
     }
 
@@ -108,6 +115,38 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders, tabl
         return count
     }
 
+    /** Write [draws] into [objects]. Returns the number of batches and of textures. */
+    private fun collect(draws: List<FeatureDraw>, atlas: GpuTextureView): Pair<Int, Int> {
+        Features.own.copyInto(objects)
+        val skins = LinkedHashMap<Long, Int>()
+        val blocks = view(atlas)
+        var count = 0
+        for (draw in draws) {
+            if (count == MAX_OBJECTS) break
+            val vertices = draw.vertices ?: continue
+            val format = draw.pipeline.getVertexFormatBinding(0) ?: continue
+            val buffer = vertices.buffer() as? VulkanGpuBuffer ?: continue
+            if (buffer.usage() and GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER == 0 || format.getElement("Position")?.offset() != 0) continue
+            val image = view((draw.texture ?: continue).first)
+            val skin = if (image == blocks) 0 else skins[image] ?: if (skins.size == SKINS) continue else
+                (skins.size + 1).also { skins[image] = it }
+            val flags = draw.pipeline.shaderDefines.flags
+            fun place(name: String, used: Boolean = true) = format.getElement(name)?.takeIf { used }?.let { it.offset() / 4 } ?: 63
+            // Sorting only changes the order of whole quads. The shared indices follow the vertices.
+            val first = draw.base + if (draw.indices == null) draw.first / 6 * 4 else 0
+            val at = OWN + count++ * OBJECT
+            objects[at] = buffer.vkBuffer()
+            objects[at + 1] = (vertices.offset() + first.toLong() * format.vertexSize) / 4
+            objects[at + 2] = format.vertexSize / 4L
+            objects[at + 3] = draw.count / 6L
+            objects[at + 4] = listOf(place("UV0"), place("Color"), place("UV1", "NO_OVERLAY" !in flags),
+                place("UV2", "EMISSIVE" !in flags), place("Normal")).foldRight(0L) { part, all -> all shl 6 or part.toLong() }
+            objects[at + 5] = skin.toLong()
+        }
+        skins.keys.forEachIndexed { i, image -> objects[OWN + count * OBJECT + i] = image }
+        return count to skins.size
+    }
+
     private fun resize(w: Int, h: Int) {
         if (w == width && h == height) return
         val old = images
@@ -137,18 +176,20 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders, tabl
     }
 
     /** Fill [light] with arriving light and visible sun, and [air] with the sunlit share of the view, for the opaque image. */
-    fun trace(state: FrameState, jump: Boolean, inputs: RayInputs, light: GpuTextureView, air: GpuTextureView, w: Int, h: Int) {
+    fun trace(state: FrameState, draws: List<FeatureDraw>, jump: Boolean, inputs: RayInputs, light: GpuTextureView, air: GpuTextureView, w: Int, h: Int) {
         retire()
         resize(w, h)
         val count = collect(state.block)
         lights.update(state.block)
+        val (batches, skins) = collect(draws, inputs.atlas)
         val error = Native.sceneRecord(id, rows, count, state.rays(jump || fresh, lights.count > 0), lights.data, lights.count,
-            Volumes.commands(device).address(), out)
+            objects, batches, skins, Volumes.commands(device).address(), out)
         // Even a failed recording can reference objects of its slot.
         slot = out[0].toInt()
         check(error.isEmpty()) { error }
         sections = out[1].toInt()
         bytes = out[2]
+        faces = out[3].toInt()
         val (now, info, past, pastInfo) = images.map { it.view }
         val (first, second) = images.drop(4).map { it.view }
         run(inputs, listOf(Pass(LIGHT, 0, past, pastInfo, now, info), Pass(BLUR, 1, now, info, first, second),
@@ -181,6 +222,10 @@ internal class RayScene(private val device: GpuDevice, shaders: RayShaders, tabl
     companion object {
         // Match scene.rs.
         private const val ROW = 8
+        private const val OWN = 4
+        private const val OBJECT = 6
+        private const val MAX_OBJECTS = 1024
+        private const val SKINS = 64
         private const val MAX_ROWS = 65536
         private const val LIGHT = 0
         private const val BLUR = 1

@@ -205,6 +205,7 @@ extern "system" fn Java_dev_livermorium_Native_sceneOpen(
     handles: JLongArray,
     table: JIntArray,
     decode: JByteArray,
+    objects: JByteArray,
     screens: JObjectArray,
 ) -> jstring {
     response(env, |env| {
@@ -219,6 +220,9 @@ extern "system" fn Java_dev_livermorium_Native_sceneOpen(
         env.get_int_array_region(&table, 0, &mut materials)
             .map_err(|e| e.to_string())?;
         let decode = env.convert_byte_array(&decode).map_err(|e| e.to_string())?;
+        let objects = env
+            .convert_byte_array(&objects)
+            .map_err(|e| e.to_string())?;
         let count = env
             .get_array_length(&screens)
             .map_err(|e| e.to_string())?
@@ -234,7 +238,7 @@ extern "system" fn Java_dev_livermorium_Native_sceneOpen(
             programs.push(code);
         }
         // Render-thread call with internal shaders only.
-        let made = unsafe { scene::Scene::new(args, &materials, &decode, &programs) }?;
+        let made = unsafe { scene::Scene::new(args, &materials, [&decode, &objects], &programs) }?;
         let mut guard = SCENES.lock().map_err(|_| "Scene lock")?;
         let (next, scenes) = guard.get_or_insert_with(Default::default);
         *next += 1;
@@ -243,7 +247,8 @@ extern "system" fn Java_dev_livermorium_Native_sceneOpen(
     })
 }
 
-/// Records one frame. "out" receives the frame slot to retire or -1, then sections and bytes.
+/// Records one frame. "objects" holds the tags of the own player, batches and texture views.
+/// "out" receives the frame slot to retire or -1, then sections, bytes and faces of objects.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_sceneRecord(
     env: JNIEnv,
@@ -254,11 +259,14 @@ extern "system" fn Java_dev_livermorium_Native_sceneRecord(
     block: JFloatArray,
     lights: JFloatArray,
     lit: i32,
+    objects: JLongArray,
+    batches: i32,
+    skins: i32,
     commands: i64,
     out: JLongArray,
 ) -> jstring {
     response(env, |env| {
-        env.set_long_array_region(&out, 0, &[-1, 0, 0])
+        env.set_long_array_region(&out, 0, &[-1, 0, 0, 0])
             .map_err(|e| e.to_string())?;
         let count = usize::try_from(count).map_err(|_| "Invalid section count")?;
         let lit = usize::try_from(lit).map_err(|_| "Invalid light count")?;
@@ -280,6 +288,21 @@ extern "system" fn Java_dev_livermorium_Native_sceneRecord(
         let mut lamps = vec![0.0; lit * scene::LIGHT];
         env.get_float_array_region(&lights, 0, &mut lamps)
             .map_err(|e| e.to_string())?;
+        let batches = usize::try_from(batches).map_err(|_| "Invalid object count")?;
+        let skins = usize::try_from(skins).map_err(|_| "Invalid texture count")?;
+        if batches > scene::MAX_OBJECTS || skins > scene::SKINS {
+            return Err("Too many objects".into());
+        }
+        let mut moving = vec![0; scene::OWN + batches * scene::OBJECT + skins];
+        env.get_long_array_region(&objects, 0, &mut moving)
+            .map_err(|e| e.to_string())?;
+        let (own, moving) = moving.split_at(scene::OWN);
+        let (moving, skins) = moving.split_at(batches * scene::OBJECT);
+        let mut tags = [0; scene::OWN * 8];
+        for (to, from) in tags.as_chunks_mut::<8>().0.iter_mut().zip(own) {
+            *to = from.to_ne_bytes();
+        }
+        let moving = (moving.as_chunks::<{ scene::OBJECT }>().0, skins, tags);
         let mut guard = SCENES.lock().map_err(|_| "Scene lock")?;
         let scene = guard
             .as_mut()
@@ -288,10 +311,11 @@ extern "system" fn Java_dev_livermorium_Native_sceneRecord(
         let rows = batch.as_chunks::<{ scene::ROW }>().0;
         let lamps = lamps.as_chunks::<{ scene::LIGHT }>().0;
         // Render-thread call with handles the game keeps alive for this submission.
-        let (slot, result) = unsafe { scene.record(rows, offset, &bytes, lamps, commands as u64) };
-        let [sections, used] = scene.stats();
+        let (slot, result) =
+            unsafe { scene.record(rows, offset, &bytes, lamps, moving, commands as u64) };
+        let [sections, used, faces] = scene.stats(slot);
         let slot = slot.map_or(-1, |s| s as i64);
-        env.set_long_array_region(&out, 0, &[slot, sections, used])
+        env.set_long_array_region(&out, 0, &[slot, sections, used, faces])
             .map_err(|e| e.to_string())?;
         result.map(|()| String::new())
     })

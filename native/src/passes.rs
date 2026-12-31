@@ -191,7 +191,6 @@ fn rtx() -> Sources {
     );
     let bright = (blended.0, file!("gbuffers_spidereyes.fsh"));
     let drawn = [
-        ("shadow", (file!("shadow.vsh"), file!("shadow.fsh"))),
         (
             "gbuffers_terrain",
             (file!("gbuffers_terrain.vsh"), file!("gbuffers_terrain.fsh")),

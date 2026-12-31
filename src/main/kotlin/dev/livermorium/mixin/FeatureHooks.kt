@@ -22,6 +22,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView
 import dev.livermorium.Features
 import dev.livermorium.Identified
 import dev.livermorium.ObjectMotion
+import dev.livermorium.RaySupport
 import dev.livermorium.RenderedItem
 import dev.livermorium.Tagged
 import dev.livermorium.Walls
@@ -283,6 +284,11 @@ interface BuilderAccess {
 /** Every object's vertices pass through one staging buffer before they reach the GPU. */
 @Mixin(StagedVertexBuffer::class)
 abstract class StagingHooks {
+    // Rays read the vertices of mobs right where the game put them.
+    @ModifyArg(method = ["<init>"], index = 1, at = [At("INVOKE", ordinal = 1, target =
+        "Lnet/minecraft/client/renderer/StagedVertexBuffer\$GpuBufferPool;<init>(Ljava/util/function/Supplier;I)V")])
+    private fun readable(usage: Int) = if (RaySupport.disabled) usage else usage or GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER
+
     @Inject(method = ["getVertexBuilder"], at = [At("RETURN")])
     private fun append(draw: StagedVertexBuffer.Draw, ci: CallbackInfoReturnable<VertexConsumer>) = ObjectMotion.appending(draw) {
         (draw as Any as StagedDrawAccess).livermoriumCount() + (ci.returnValue as BuilderAccess).livermoriumVertices()

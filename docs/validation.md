@@ -650,14 +650,16 @@ FSR 1 was not compared with other upscalers, and its effect on frame rate was no
 
 Windows 11, RTX 5060 Ti, driver 610.88, Vulkan, hidden client starting at 854×480.
 
-- `rtx` checks the shadows of a slab and a full block, the removal of a block, the shadow of a pig, a resize to 1100×620, a resource reload, FSR 1 Quality and the Nether, End and Overworld. It then checks the zoom key and the GPU overlay. It passed on 26.4.1 and 26.4.
+- `rtx` checks the shadows of a slab and a full block, the removal of a block, the shadow of a pig, how it goes with the pig, a pig behind the camera and the player's own body in a wall of iron, a resize to 1100×620, a resource reload, FSR 1 Quality and the Nether, End and Overworld. It then checks the zoom key and the GPU overlay. It passed on 26.4.1 and 26.4.
 - On 26.4.1, `rtx` and `life` passed under Khronos validation with synchronization checks and no errors were reported. The loader log confirmed the layer in the `rtx` run.
 - With Sodium 0.9.4, RTX is refused with a reason and the game's own image stays.
 - `rtxlook` drew 13 views at 1920×1080 and 12 chunks. The whole effect took 3.6 to 6.8 ms of GPU time, one reading per view. Tracing and filtering took 1.9 to 4.6 ms of it, reflections 0.1 to 0.8 ms. The slowest view was a jungle with 822 sections.
 - `rtxload` at 1920×1080 and 16 chunks measured 5.3 ms with 512 sections. Their ray data took 45 MB. Video memory in use on the whole card was 2759 MiB with effects off, 2815 MiB with Sunlight and 3346 MiB with RTX, one reading each. RTX therefore added about 590 MiB.
 - `image`, `rays`, `features`, `fsr` and `lights` passed again without layers.
+- In the same `rtxload` run, 150 cows in view (9,000 faces) raised the whole effect from about 5.1 to 5.8 ms and tracing from about 3.0 to 3.5 ms, four readings each.
+- After mobs joined the ray scene, `rtx` passed again on 26.4.1, on 26.4 and under Khronos synchronization checks without errors. `cast`, `features`, `taa`, `motion`, `pack`, `lights`, `items`, `terrain` and `life` passed on 26.4.1.
 
-The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
+Shadows of fast mobs trail for a few frames. Multiplayer with many skins was not tested. The pictures were judged by eye from still images. Noise and ghosting in motion, long sessions, 1440p and 4K, Linux, AMD, Intel and older RTX cards were not tested. The overlay was only tested with an NVIDIA driver. The F7 and C keys were driven by the test, not pressed by hand.
 
 ## Livermorium shader pack
 

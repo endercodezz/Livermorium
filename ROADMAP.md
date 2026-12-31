@@ -195,10 +195,10 @@ Very heavy packs at a comfortable frame rate. This is a main direction for the m
 - [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
 - [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 
-Ray-traced light builds on the [terrain ray scene](#performance-and-hardware). The [pig shadow test](docs/validation.md#ray-traced-effect) covers the entity shadow map. Only terrain currently participates in ray queries.
+Ray-traced light builds on the [terrain ray scene](#performance-and-hardware). The [checks](docs/validation.md#ray-traced-effect) cover terrain, mobs and the player.
 
 - [x] L: Sun shadows, ambient occlusion and reflections, in the built-in RTX effect. See [the checks](docs/validation.md#ray-traced-effect).
-- [ ] M: Add mob and player geometry to the ray scene. Check shadows and reflections as entities move and leave the scene.
+- [x] M: Add mob and player geometry to the ray scene. See [the checks](docs/validation.md#ray-traced-effect).
 - [x] L: Colored light from torches and other lamps near the camera.
 - [ ] L: Many more lamps with RTXDI.
 - [x] M: One bounce of light with a history of past frames.

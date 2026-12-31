@@ -31,7 +31,7 @@ object GpuSmoke {
         check(("Ray Query [1, 0, 0, 1]" in probe) == (rayState == RaySupport.State.ENABLED)) { probe }
         val metrics = RaySupport.metrics
         if (rayState == RaySupport.State.ENABLED) {
-            check(RaySupport.features.size == 3 && RaySupport.features.all { it.supported && it.enabled })
+            check(RaySupport.features.size == RaySupport.required.features().size && RaySupport.features.all { it.supported && it.enabled })
             checkNotNull(metrics)
             check(metrics.blasBytes > 0 && metrics.tlasBytes > 0 && metrics.scratchBytes > 0)
             check((metrics.blasNs >= 0 && metrics.tlasNs >= 0) || (metrics.blasNs == -1L && metrics.tlasNs == -1L))

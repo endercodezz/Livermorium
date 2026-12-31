@@ -1,11 +1,23 @@
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Mesh { uvec4 v[]; };
 layout(set = 0, binding = 2, std430) readonly buffer Sections { uvec2 sections[]; };
 struct Lamp { vec4 place; vec4 kind; }; // Position from the camera's block and material, then reach and size.
 layout(set = 0, binding = 3, std430) readonly buffer Lights { Lamp lamps[512]; uint cells[]; };
+
+// Textures of objects. Zero in a face means the block atlas, so the first one here is one.
+layout(set = 0, binding = 17) uniform sampler2D skins[64];
+const uint OBJECT = 0x100u, OWN = 0x200u;
+// Skip the player behind the camera. For rays that start inside that body.
+bool ghost = false;
+
+vec4 paint(uint kind, vec2 uv, float lod) {
+    uint skin = kind & 255u;
+    return skin == 0u ? textureLod(atlas, uv, lod) : textureLod(skins[nonuniformEXT(min(skin, 64u) - 1u)], uv, lod);
+}
 
 // Two triangles per face: 0 1 2 and 2 3 0.
 ivec3 corners(int triangle) { return (triangle >> 1) * 5 + ((triangle & 1) == 0 ? ivec3(0, 1, 2) : ivec3(2, 3, 0)); }
@@ -14,12 +26,15 @@ vec2 uvAt(Mesh mesh, ivec3 c, vec2 b) {
     return unpackUnorm2x16(mesh.v[c.x].w) * (1.0 - b.x - b.y) + unpackUnorm2x16(mesh.v[c.y].w) * b.x + unpackUnorm2x16(mesh.v[c.z].w) * b.y;
 }
 
-// Solid terrain is opaque to the hardware. Only cut-out faces come back for an alpha test.
+// Solid terrain is opaque to the hardware. Only cut-out faces and objects come back for an alpha test.
 #define FOLLOW(ray) while (rayQueryProceedEXT(ray)) { \
     if (rayQueryGetIntersectionTypeEXT(ray, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue; \
     Mesh mesh = Mesh(sections[rayQueryGetIntersectionInstanceCustomIndexEXT(ray, false)]); \
-    vec2 uv = uvAt(mesh, corners(rayQueryGetIntersectionPrimitiveIndexEXT(ray, false)), rayQueryGetIntersectionBarycentricsEXT(ray, false)); \
-    if (textureLod(atlas, uv, 0.0).a >= 0.5) rayQueryConfirmIntersectionEXT(ray); }
+    int triangle = rayQueryGetIntersectionPrimitiveIndexEXT(ray, false); \
+    uint kind = mesh.v[(triangle >> 1) * 5 + 4].w; \
+    if (ghost && (kind & OWN) != 0u) continue; \
+    vec2 uv = uvAt(mesh, corners(triangle), rayQueryGetIntersectionBarycentricsEXT(ray, false)); \
+    if (paint(kind, uv, 0.0).a >= 0.5) rayQueryConfirmIntersectionEXT(ray); }
 
 bool blocked(vec3 origin, vec3 dir, float reach) {
     rayQueryEXT ray;
@@ -28,7 +43,7 @@ bool blocked(vec3 origin, vec3 dir, float reach) {
     return rayQueryGetIntersectionTypeEXT(ray, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
-struct Hit { float t; vec3 albedo; vec3 normal; vec2 light; int id; float glow; };
+struct Hit { float t; vec3 albedo; vec3 normal; vec2 light; int id; float glow; bool object; };
 
 // The nearest surface, or a negative distance.
 Hit seek(vec3 origin, vec3 dir, float reach, float spread) {
@@ -48,10 +63,11 @@ Hit seek(vec3 origin, vec3 dir, float reach, float spread) {
     n /= max(length(n), 1e-9);
     hit.normal = dot(n, dir) > 0.0 ? -n : n;
     float lod = clamp(log2(max(hit.t * spread * 16.0, 1.0)), 0.0, 4.0);
-    vec3 texel = textureLod(atlas, uvAt(mesh, c, rayQueryGetIntersectionBarycentricsEXT(ray, true)), lod).rgb;
+    vec3 texel = paint(info.w, uvAt(mesh, c, rayQueryGetIntersectionBarycentricsEXT(ray, true)), lod).rgb;
     hit.albedo = toLinear(texel * unpackUnorm4x8(info.x).rgb);
     hit.light = unpackUnorm2x16(info.y);
     hit.id = int(info.z & 255u);
+    hit.object = (info.w & OBJECT) != 0u;
     hit.glow = float(info.z >> 8) / 15.0;
     if (hit.glow > 0.0 && hit.id != 4) hit.glow *= smoothstep(0.5, 0.92, max(texel.r, max(texel.g, texel.b)));
     return hit;

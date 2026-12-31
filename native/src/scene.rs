@@ -1,4 +1,4 @@
-//! Terrain for hardware ray queries. The render thread records every command into the game's own command
+//! Terrain and objects for hardware ray queries. The render thread records every command into the game's own command
 //! buffer. The game reports when a frame has left the GPU, and only then its objects are reused or freed.
 use ash::{
     khr::acceleration_structure,
@@ -45,6 +45,15 @@ pub const SAMPLED: usize = 11;
 pub const STORED: usize = 2;
 pub const PASS: usize = 4 + SAMPLED + STORED;
 pub const MAX_PASSES: usize = 12;
+/// Longs per batch of objects: buffer, first word, words per vertex, faces, places of the vertex parts, texture and flags.
+pub const OBJECT: usize = 6;
+pub const MAX_OBJECTS: usize = 1024;
+/// Faces of mobs and other objects per frame. Later batches stay out of the scene.
+pub const OBJECT_FACES: u32 = 65_536;
+/// Textures that rays can read besides the block atlas.
+pub const SKINS: usize = 64;
+/// Tags of the player whose eyes the camera uses, one bit each.
+pub const OWN: usize = 4;
 
 /// First-fit ranges inside one buffer, sorted by offset.
 #[derive(Debug, PartialEq)]
@@ -100,6 +109,18 @@ struct Mesh {
     vertices: u64,
 }
 
+/// Everything that moves, rebuilt every frame in the space of the camera.
+#[derive(Default)]
+struct Objects {
+    /// Decoded faces, then the structure.
+    storage: Buffer,
+    handle: vk::AccelerationStructureKHR,
+    address: u64,
+    scratch: Buffer,
+    capacity: u32,
+    faces: u32,
+}
+
 #[derive(Default)]
 struct Frame {
     /// Bytes: frame block, instances, section addresses.
@@ -111,6 +132,9 @@ struct Frame {
     capacity: u32,
     views: Vec<vk::BufferView>,
     retired: Vec<Mesh>,
+    objects: Objects,
+    /// Borrowed from the game for this submission.
+    skins: Vec<vk::ImageView>,
     busy: bool,
 }
 
@@ -144,6 +168,50 @@ impl Row {
     fn distance(&self) -> i64 {
         self.origin.iter().map(|v| i64::from(v + 8).pow(2)).sum()
     }
+}
+
+/// Quads of one draw call of the game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Batch {
+    buffer: u64,
+    first: i32,
+    stride: i32,
+    faces: u32,
+    parts: i32,
+    kind: i32,
+}
+
+impl Batch {
+    fn parse(row: &[i64; OBJECT]) -> Option<Self> {
+        Some(Self {
+            buffer: row[0] as u64,
+            first: i32::try_from(row[1]).ok()?,
+            stride: i32::try_from(row[2]).ok()?,
+            faces: u32::try_from(row[3]).ok()?,
+            parts: row[4] as i32,
+            kind: i32::try_from(row[5]).ok()?,
+        })
+        .filter(|b| {
+            b.buffer != 0
+                && b.first >= 0
+                && (3..=64).contains(&b.stride)
+                && b.faces > 0
+                && (0..=SKINS as i32).contains(&(b.kind & 0xff))
+        })
+    }
+}
+
+/// Batches within the budget, the last one cut to fit.
+fn fit(rows: &[[i64; OBJECT]]) -> Vec<Batch> {
+    let mut left = OBJECT_FACES;
+    rows.iter()
+        .filter_map(Batch::parse)
+        .map_while(|mut b| {
+            b.faces = b.faces.min(left);
+            left -= b.faces;
+            (b.faces > 0).then_some(b)
+        })
+        .collect()
 }
 
 /// Missing sections to build now, nearest first.
@@ -233,7 +301,8 @@ pub struct Scene {
     /// For the decode program, then the one all screen programs share.
     layouts: [vk::DescriptorSetLayout; 2],
     pipeline_layouts: [vk::PipelineLayout; 2],
-    decode: vk::Pipeline,
+    /// For terrain, then for objects.
+    decode: [vk::Pipeline; 2],
     screens: Vec<vk::Pipeline>,
 }
 
@@ -242,6 +311,9 @@ unsafe impl Send for Scene {}
 
 const DECODE: usize = 0;
 const SCREEN: usize = 1;
+/// Bytes of push constants, enough for either decode program.
+const PUSH: usize = 64;
+const SKIN_SLOT: u32 = (4 + SAMPLED + STORED) as u32;
 
 impl Scene {
     /// # Safety
@@ -249,7 +321,7 @@ impl Scene {
     pub unsafe fn new(
         args: [i64; 4],
         table: &[i32],
-        decode: &[u8],
+        decode: [&[u8]; 2],
         screens: &[Vec<u8>],
     ) -> Result<Self> {
         if args.contains(&0) {
@@ -300,11 +372,13 @@ impl Scene {
                 states: table.len() as u32,
                 lights: Vec::new(),
                 grid: grid(&[]),
-                decode: vk::Pipeline::null(),
+                decode: Default::default(),
                 screens: Vec::new(),
             };
             scene.layout()?;
-            scene.decode = scene.pipeline(DECODE, decode)?;
+            for (i, code) in decode.into_iter().enumerate() {
+                scene.decode[i] = scene.pipeline(DECODE, code)?;
+            }
             for code in screens {
                 let pipeline = scene.pipeline(SCREEN, code)?;
                 scene.screens.push(pipeline);
@@ -330,6 +404,7 @@ impl Scene {
         .into_iter()
         .chain((0..SAMPLED).map(|i| (4 + i as u32, T::COMBINED_IMAGE_SAMPLER)))
         .chain((0..STORED).map(|i| ((4 + SAMPLED + i) as u32, T::STORAGE_IMAGE)))
+        .chain([(SKIN_SLOT, T::COMBINED_IMAGE_SAMPLER)])
         .collect();
         for (i, types) in [vec![(0, T::UNIFORM_TEXEL_BUFFER)], screen]
             .iter()
@@ -341,13 +416,13 @@ impl Scene {
                     vk::DescriptorSetLayoutBinding::default()
                         .binding(*slot)
                         .descriptor_type(*ty)
-                        .descriptor_count(1)
+                        .descriptor_count(if *slot == SKIN_SLOT { SKINS as u32 } else { 1 })
                         .stage_flags(vk::ShaderStageFlags::COMPUTE)
                 })
                 .collect();
             let push = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::COMPUTE)
-                .size(32)];
+                .size(PUSH as u32)];
             unsafe {
                 self.layouts[i] = api(self.dev.create_descriptor_set_layout(
                     &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
@@ -489,6 +564,8 @@ impl Scene {
             return;
         };
         f.busy = false;
+        f.skins.clear();
+        f.objects.faces = 0;
         let retired = mem::take(&mut f.retired);
         let views = mem::take(&mut f.views);
         unsafe {
@@ -501,8 +578,8 @@ impl Scene {
         }
     }
 
-    /// Sections in the scene and the bytes behind them.
-    pub fn stats(&self) -> [i64; 2] {
+    /// Sections in the scene, the bytes behind them and the faces of objects in a frame.
+    pub fn stats(&self, frame: Option<usize>) -> [i64; 3] {
         let free: u64 = self
             .blocks
             .iter()
@@ -510,7 +587,12 @@ impl Scene {
             .map(|r| r.1)
             .sum();
         let all: u64 = self.blocks.iter().map(|b| b.buffer.size).sum();
-        [self.meshes.len() as i64, (all - free) as i64]
+        let faces = frame.map_or(0, |i| self.frames[i].objects.faces);
+        [
+            self.meshes.len() as i64,
+            (all - free) as i64,
+            i64::from(faces),
+        ]
     }
 
     unsafe fn barrier(&self, cmd: vk::CommandBuffer) {
@@ -548,7 +630,10 @@ impl Scene {
                 let sizes = [
                     (T::UNIFORM_TEXEL_BUFFER, 64),
                     (T::UNIFORM_BUFFER, MAX_PASSES as u32),
-                    (T::COMBINED_IMAGE_SAMPLER, (MAX_PASSES * SAMPLED) as u32),
+                    (
+                        T::COMBINED_IMAGE_SAMPLER,
+                        (MAX_PASSES * (SAMPLED + SKINS)) as u32,
+                    ),
                     (T::STORAGE_IMAGE, (MAX_PASSES * STORED) as u32),
                     (T::ACCELERATION_STRUCTURE_KHR, MAX_PASSES as u32),
                     (T::STORAGE_BUFFER, 2 * MAX_PASSES as u32),
@@ -577,6 +662,7 @@ impl Scene {
                     self.free(b);
                 }
                 self.frames[index].pool = old.pool;
+                self.frames[index].objects = old.objects;
                 let host = self.buffer(
                     HEAD as u64 + u64::from(capacity) * 72,
                     U::UNIFORM_BUFFER
@@ -639,16 +725,32 @@ impl Scene {
         offset: [f32; 3],
         block: &[u8; FRAME],
         lights: &[[f32; LIGHT]],
+        objects: (&[[i64; OBJECT]], &[i64], [u8; OWN * 8]),
         commands: u64,
     ) -> (Option<usize>, Result<()>) {
         let mut rows: Vec<Row> = rows.iter().filter_map(Row::parse).collect();
-        let count = (rows.len() as u64).min(self.max_instances) as u32;
+        let count = (rows.len() as u64 + 1).min(self.max_instances) as u32;
         let frame = match unsafe { self.slot(count) } {
             Ok(frame) => frame,
             Err(e) => return (None, Err(e)),
         };
-        self.frames[frame].busy = true;
-        let result = unsafe { self.fill(frame, &mut rows, offset, block, lights, commands) };
+        let f = &mut self.frames[frame];
+        f.busy = true;
+        f.skins = objects
+            .1
+            .iter()
+            .take(SKINS)
+            .map(|v| vk::ImageView::from_raw(*v as u64))
+            .collect();
+        let result = unsafe {
+            self.move_objects(
+                vk::CommandBuffer::from_raw(commands),
+                frame,
+                &fit(objects.0),
+                &objects.2,
+            )
+            .and_then(|()| self.fill(frame, &mut rows, offset, block, lights, commands))
+        };
         (Some(frame), result)
     }
 
@@ -668,22 +770,7 @@ impl Scene {
             if self.scratch.size == 0 {
                 self.scratch = self.buffer(SCRATCH + self.alignment, U::STORAGE_BUFFER, false)?;
             }
-            if self.indices.size == 0 {
-                let bytes = u64::from(MAX_FACES) * 24;
-                self.indices = self.buffer(
-                    bytes,
-                    U::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR,
-                    true,
-                )?;
-            }
-            if !self.indices_ready {
-                let out = self.indices.mapped as *mut [u32; 6];
-                for face in 0..MAX_FACES {
-                    out.add(face as usize)
-                        .write([0, 1, 2, 2, 3, 0].map(|i| face * 5 + i));
-                }
-                self.indices_ready = true;
-            }
+            self.prepare_indices()?;
             // Sections that left the area or were rebuilt. Earlier frames may still trace them,
             // but those were submitted before this one and retire first.
             let live: HashSet<i64> = rows.iter().map(|r| r.id).collect();
@@ -774,12 +861,12 @@ impl Scene {
                 return Ok(());
             }
             self.dev
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.decode);
+                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.decode[0]);
             for (row, _) in &made {
                 let set = match views.get(&row.buffer) {
                     Some(set) => *set,
                     None => {
-                        let set = self.source(frame, row.buffer)?;
+                        let set = self.source(frame, row.buffer, vk::Format::R32G32B32A32_UINT)?;
                         views.insert(row.buffer, set);
                         set
                     }
@@ -793,13 +880,13 @@ impl Scene {
                     &[],
                 );
                 let target = self.meshes[&row.id].vertices;
-                let mut push = [0; 32];
+                let mut push = [0; PUSH];
                 push[..8].copy_from_slice(&target.to_ne_bytes());
                 push[8..16].copy_from_slice(&self.table.address.to_ne_bytes());
                 push[16..20].copy_from_slice(&row.start.to_ne_bytes());
                 push[20..24].copy_from_slice(&row.models.to_ne_bytes());
                 push[24..28].copy_from_slice(&row.faces.to_ne_bytes());
-                push[28..].copy_from_slice(&self.states.to_ne_bytes());
+                push[28..32].copy_from_slice(&self.states.to_ne_bytes());
                 self.dev.cmd_push_constants(
                     cmd,
                     self.pipeline_layouts[DECODE],
@@ -836,10 +923,19 @@ impl Scene {
     }
 
     fn triangles(&self, row: &Row, vertices: u64) -> vk::AccelerationStructureGeometryKHR<'static> {
+        self.quads(row.faces, row.cutout, vertices)
+    }
+
+    fn quads(
+        &self,
+        faces: u32,
+        cutout: bool,
+        vertices: u64,
+    ) -> vk::AccelerationStructureGeometryKHR<'static> {
         let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
             .vertex_format(vk::Format::R32G32B32_SFLOAT)
             .vertex_stride(VERTEX)
-            .max_vertex(row.faces * 5 - 1)
+            .max_vertex(faces * 5 - 1)
             .vertex_data(vk::DeviceOrHostAddressConstKHR {
                 device_address: vertices,
             })
@@ -849,7 +945,7 @@ impl Scene {
             });
         vk::AccelerationStructureGeometryKHR::default()
             .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
-            .flags(if row.cutout {
+            .flags(if cutout {
                 vk::GeometryFlagsKHR::NO_DUPLICATE_ANY_HIT_INVOCATION
             } else {
                 vk::GeometryFlagsKHR::OPAQUE
@@ -857,8 +953,164 @@ impl Scene {
             .geometry(vk::AccelerationStructureGeometryDataKHR { triangles })
     }
 
+    /// Decode the quads the game drew and build one structure from them.
+    /// # Safety
+    /// As [record]. The slot is not in use by the GPU.
+    unsafe fn move_objects(
+        &mut self,
+        cmd: vk::CommandBuffer,
+        frame: usize,
+        batches: &[Batch],
+        own: &[u8; OWN * 8],
+    ) -> Result<()> {
+        use vk::BufferUsageFlags as U;
+        let faces: u32 = batches.iter().map(|b| b.faces).sum();
+        if faces == 0 {
+            return Ok(());
+        }
+        unsafe {
+            self.prepare_indices()?;
+            if self.frames[frame].objects.capacity < faces {
+                let old = mem::take(&mut self.frames[frame].objects);
+                self.drop_objects(old);
+                let capacity = faces.next_power_of_two().clamp(1024, OBJECT_FACES);
+                let geometry = [self.quads(capacity, true, 0)];
+                let info = moving(&geometry);
+                let mut sizes = vk::AccelerationStructureBuildSizesInfoKHR::default();
+                self.rt.get_acceleration_structure_build_sizes(
+                    vk::AccelerationStructureBuildTypeKHR::DEVICE,
+                    &info,
+                    &[capacity * 2],
+                    &mut sizes,
+                );
+                let body = (u64::from(capacity) * FACE).next_multiple_of(256);
+                // Stored in the frame at once, so a failure halfway leaves nothing behind.
+                let storage = self.buffer(
+                    body + sizes.acceleration_structure_size,
+                    U::ACCELERATION_STRUCTURE_STORAGE_KHR
+                        | U::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+                        | U::STORAGE_BUFFER,
+                    false,
+                )?;
+                self.frames[frame].objects.storage = storage;
+                self.frames[frame].objects.scratch = self.buffer(
+                    sizes.build_scratch_size + self.alignment,
+                    U::STORAGE_BUFFER,
+                    false,
+                )?;
+                let handle = api(self.rt.create_acceleration_structure(
+                    &vk::AccelerationStructureCreateInfoKHR::default()
+                        .ty(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL)
+                        .buffer(storage.handle)
+                        .offset(body)
+                        .size(sizes.acceleration_structure_size),
+                    None,
+                ))?;
+                let o = &mut self.frames[frame].objects;
+                o.handle = handle;
+                o.address = self.rt.get_acceleration_structure_device_address(
+                    &vk::AccelerationStructureDeviceAddressInfoKHR::default()
+                        .acceleration_structure(handle),
+                );
+                o.capacity = capacity;
+            }
+            self.barrier(cmd);
+            self.dev
+                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.decode[1]);
+            let mut views: HashMap<u64, vk::DescriptorSet> = HashMap::new();
+            let mut target = self.frames[frame].objects.storage.address;
+            for batch in batches {
+                let set = match views.get(&batch.buffer) {
+                    Some(set) => *set,
+                    None => {
+                        let set = self.source(frame, batch.buffer, vk::Format::R32_UINT)?;
+                        views.insert(batch.buffer, set);
+                        set
+                    }
+                };
+                self.dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pipeline_layouts[DECODE],
+                    0,
+                    &[set],
+                    &[],
+                );
+                let mut push = [0; PUSH];
+                push[..8].copy_from_slice(&target.to_ne_bytes());
+                push[8..12].copy_from_slice(&batch.first.to_ne_bytes());
+                push[12..16].copy_from_slice(&batch.stride.to_ne_bytes());
+                push[16..20].copy_from_slice(&batch.faces.to_ne_bytes());
+                push[20..24].copy_from_slice(&batch.parts.to_ne_bytes());
+                push[24..28].copy_from_slice(&batch.kind.to_ne_bytes());
+                push[32..].copy_from_slice(own);
+                self.dev.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layouts[DECODE],
+                    vk::ShaderStageFlags::COMPUTE,
+                    0,
+                    &push,
+                );
+                self.dev.cmd_dispatch(cmd, batch.faces.div_ceil(64), 1, 1);
+                target += u64::from(batch.faces) * FACE;
+            }
+            self.barrier(cmd);
+            let o = &self.frames[frame].objects;
+            let geometry = [self.quads(faces, true, o.storage.address)];
+            let info = moving(&geometry)
+                .dst_acceleration_structure(o.handle)
+                .scratch_data(vk::DeviceOrHostAddressKHR {
+                    device_address: o.scratch.address.next_multiple_of(self.alignment),
+                });
+            let range = [
+                vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(faces * 2)
+            ];
+            self.rt
+                .cmd_build_acceleration_structures(cmd, &[info], &[&range]);
+            self.frames[frame].objects.faces = faces;
+        }
+        Ok(())
+    }
+
+    unsafe fn drop_objects(&self, objects: Objects) {
+        unsafe {
+            self.rt.destroy_acceleration_structure(objects.handle, None);
+            self.free(objects.storage);
+            self.free(objects.scratch);
+        }
+    }
+
+    /// The same six indices for every face, shared by all structures.
+    unsafe fn prepare_indices(&mut self) -> Result<()> {
+        if self.indices.size == 0 {
+            self.indices = unsafe {
+                self.buffer(
+                    u64::from(MAX_FACES) * 24,
+                    vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR,
+                    true,
+                )?
+            };
+        }
+        if !self.indices_ready {
+            let out = self.indices.mapped as *mut [u32; 6];
+            for face in 0..MAX_FACES {
+                unsafe {
+                    out.add(face as usize)
+                        .write([0, 1, 2, 2, 3, 0].map(|i| face * 5 + i));
+                }
+            }
+            self.indices_ready = true;
+        }
+        Ok(())
+    }
+
     /// Descriptor set that reads one of the game's face buffers.
-    unsafe fn source(&mut self, frame: usize, buffer: u64) -> Result<vk::DescriptorSet> {
+    unsafe fn source(
+        &mut self,
+        frame: usize,
+        buffer: u64,
+        format: vk::Format,
+    ) -> Result<vk::DescriptorSet> {
         if self.frames[frame].views.len() >= 64 {
             return Err("Too many terrain buffers".into());
         }
@@ -866,7 +1118,7 @@ impl Scene {
             let view = api(self.dev.create_buffer_view(
                 &vk::BufferViewCreateInfo::default()
                     .buffer(vk::Buffer::from_raw(buffer))
-                    .format(vk::Format::R32G32B32A32_UINT)
+                    .format(format)
                     .range(vk::WHOLE_SIZE),
                 None,
             ))?;
@@ -895,14 +1147,19 @@ impl Scene {
         let instances = (f.host.mapped + HEAD) as *mut vk::AccelerationStructureInstanceKHR;
         let addresses = (f.host.mapped + HEAD + f.capacity as usize * 64) as *mut u64;
         let mut count = 0;
-        for row in rows {
-            let Some(mesh) = self.meshes.get(&row.id) else {
-                continue;
-            };
-            if count >= f.capacity {
-                break;
-            }
+        // Objects first, so that a full scene drops distant terrain instead.
+        let moving = (f.objects.faces > 0).then_some((
+            [0.0; 3],
+            f.objects.address,
+            f.objects.storage.address,
+        ));
+        let sections = rows.iter().filter_map(|row| {
+            let mesh = self.meshes.get(&row.id)?;
             let at = [0, 1, 2].map(|i| row.origin[i] as f32 + offset[i]);
+            Some((at, mesh.address, mesh.vertices))
+        });
+        let limit = u64::from(f.capacity).min(self.max_instances) as usize;
+        for (at, structure, vertices) in moving.into_iter().chain(sections).take(limit) {
             unsafe {
                 instances
                     .add(count as usize)
@@ -915,10 +1172,10 @@ impl Scene {
                             0, 0,
                         ),
                         acceleration_structure_reference: vk::AccelerationStructureReferenceKHR {
-                            device_handle: mesh.address,
+                            device_handle: structure,
                         },
                     });
-                addresses.add(count as usize).write(mesh.vertices);
+                addresses.add(count as usize).write(vertices);
             }
             count += 1;
         }
@@ -986,6 +1243,16 @@ impl Scene {
                         .image_layout(vk::ImageLayout::GENERAL)]
                 })
                 .collect();
+            // Every slot needs a valid image. The atlas fills the rest.
+            let skins: Vec<_> = (0..SKINS)
+                .map(|i| match f.skins.get(i) {
+                    Some(view) => vk::DescriptorImageInfo {
+                        image_view: *view,
+                        ..images[2][0]
+                    },
+                    None => images[2][0],
+                })
+                .collect();
             unsafe {
                 let set = self.set(frame, SCREEN)?;
                 let write = |slot: u32, ty: T| {
@@ -1012,6 +1279,7 @@ impl Scene {
                     };
                     writes.push(write(4 + i as u32, ty).image_info(image));
                 }
+                writes.push(write(SKIN_SLOT, T::COMBINED_IMAGE_SAMPLER).image_info(&skins));
                 self.dev.update_descriptor_sets(&writes, &[]);
                 self.dev.cmd_bind_pipeline(cmd, point, pipeline);
                 let layout = self.pipeline_layouts[SCREEN];
@@ -1051,6 +1319,13 @@ fn top_level<'a>(
         .geometries(geometry)
 }
 
+/// Rebuilt every frame, so building matters more than tracing.
+fn moving<'a>(
+    geometry: &'a [vk::AccelerationStructureGeometryKHR<'a>],
+) -> vk::AccelerationStructureBuildGeometryInfoKHR<'a> {
+    bottom_level(geometry).flags(vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_BUILD)
+}
+
 fn bottom_level<'a>(
     geometry: &'a [vk::AccelerationStructureGeometryKHR<'a>],
 ) -> vk::AccelerationStructureBuildGeometryInfoKHR<'a> {
@@ -1068,7 +1343,8 @@ impl Drop for Scene {
             for mesh in meshes {
                 self.drop_mesh(mesh);
             }
-            for f in &self.frames {
+            for f in mem::take(&mut self.frames) {
+                self.drop_objects(f.objects);
                 self.rt.destroy_acceleration_structure(f.top, None);
                 self.dev.destroy_descriptor_pool(f.pool, None);
                 for b in [f.host, f.storage, f.scratch] {
@@ -1081,7 +1357,7 @@ impl Drop for Scene {
             self.free(self.indices);
             self.free(self.scratch);
             self.free(self.table);
-            for pipeline in self.screens.iter().chain([&self.decode]) {
+            for pipeline in self.screens.iter().chain(&self.decode) {
                 self.dev.destroy_pipeline(*pipeline, None);
             }
             for i in 0..2 {
@@ -1144,6 +1420,30 @@ mod tests {
         assert_eq!(ids(choose(&mut rows, |id| id == 2)), [3, 4]);
         assert_eq!(ids(choose(&mut rows, |_| false)), [2, 3]);
         assert!(choose(&mut rows, |_| true).is_empty());
+    }
+
+    #[test]
+    fn batches_are_checked_and_cut_to_the_budget() {
+        let batch = |faces: i64| [9, 36, 9, faces, 0, 1];
+        let many = i64::from(OBJECT_FACES) - 10;
+        let kept = fit(&[batch(many), batch(0), batch(30), batch(5)]);
+        assert_eq!(
+            kept.iter().map(|b| i64::from(b.faces)).collect::<Vec<_>>(),
+            [many, 10]
+        );
+        for (at, value) in [
+            (0, 0),
+            (1, -1),
+            (2, 2),
+            (2, 65),
+            (3, -4),
+            (5, SKINS as i64 + 1),
+            (5, 1 << 40),
+        ] {
+            let mut broken = batch(6);
+            broken[at] = value;
+            assert_eq!(Batch::parse(&broken), None, "{at} {value}");
+        }
     }
 
     #[test]
