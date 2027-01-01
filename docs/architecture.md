@@ -224,9 +224,11 @@ Written for this project, in `Taa.kt` and `taa/resolve.frag`.
 
 ## World color before the HUD
 
-On the render thread, `WorldFrame.request` asks for one pair of textures from the next render. After the hand, outlines and game post effects, the renderer copies the display-sized color into a separate texture on the game's device. The game draws the GUI into its usual target. The callback can record GPU commands using both textures before the frame ends. It must not retain either handle. A menu-only frame drops the request.
+On the render thread, `WorldFrame.request` asks for the next frame's world color, finished image and optional HUD. After the hand, outlines and game post effects, the renderer copies the display-sized color on the game's device. The game draws the GUI into its usual target. The callback can record GPU commands using the borrowed textures before the frame ends. It must not retain their handles. A menu-only frame drops the request.
 
-Consecutive requests reuse the copy while the device, size and format match. The first idle frame or renderer shutdown releases it. No prior pixels serve as history. The second texture is the complete composite. A transparent HUD layer and asynchronous presentation still need separate work.
+For a requested frame, replay the prepared GUI draws over transparent black and opaque white. Ordinary alpha blending alone cannot represent a crosshair that inverts the background. For each normalized RGB channel use `mix(transparent, white, world)` in attachment color space. This interpolates the two measured outputs, including a negative slope for inversion. It assumes each output channel depends linearly on the corresponding background channel plus a constant. Menu blur samples neighbouring pixels, so the callback receives no HUD in that case. Use the game's finished image when the HUD is unavailable.
+
+Consecutive requests reuse the three color targets while the device, size and format match. The first idle frame or renderer shutdown releases them. No prior pixels serve as history. The presentation path is unchanged.
 
 ## NVIDIA DLSS
 

@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation
 import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.blaze3d.pipeline.RenderTarget
 import com.mojang.blaze3d.vertex.SectionBufferBuilder
 import com.mojang.renderpearl.api.buffers.GpuBuffer
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice
@@ -20,6 +21,7 @@ import dev.livermorium.WorldEffects
 import dev.livermorium.WorldFrame
 import dev.livermorium.WorldObjects
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.render.GuiRenderer
 import net.minecraft.client.renderer.CloudRenderer
 import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.LevelRenderer
@@ -52,6 +54,22 @@ import java.util.EnumMap
 import java.util.Optional
 import java.util.OptionalDouble
 import java.util.concurrent.CompletableFuture
+import java.util.function.Supplier
+
+@Mixin(GuiRenderer::class)
+abstract class HudHooks {
+    @Inject(method = ["draw"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/GameRenderer;processBlurEffect()V")])
+    private fun blur(ci: CallbackInfo) = WorldFrame.blur()
+
+    @WrapOperation(method = ["draw"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/gui/render/GuiRenderer;executeDrawRange(Ljava/util/function/Supplier;Lcom/mojang/blaze3d/pipeline/RenderTarget;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;II)V")])
+    private fun range(renderer: GuiRenderer, label: Supplier<String>, target: RenderTarget, transform: GpuBufferSlice,
+        start: Int, end: Int, original: Operation<Void>) {
+        original.call(renderer, label, target, transform, start, end)
+        WorldFrame.replay(target) { layer -> original.call(renderer, label, layer, transform, start, end) }
+    }
+}
 
 @Mixin(FrontendGpuDevice::class)
 interface DeviceAccess {
