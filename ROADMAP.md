@@ -194,7 +194,8 @@ FSR 3.1, FSR 4 and XeSS use the same data as DLSS, so AMD and Intel cards benefi
 
 Latency and frame generation:
 
-- [ ] M: Reflex. Frame generation requires it, and it lowers input lag on its own.
+- [x] S: Add opt-in [Vulkan low latency pacing and frame markers](docs/validation.md#vulkan-low-latency) on the game's swapchain.
+- [ ] M: Complete Reflex integration. Measure latency with pacing on and off, expose supported controls and verify the Streamline path required for frame generation.
 - [ ] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the notes](docs/nvidia-rtx.md#vulkan-support-by-feature).
 - [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
 - [ ] M: Multi Frame Generation on RTX 50.

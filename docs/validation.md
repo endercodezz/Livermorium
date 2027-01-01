@@ -823,6 +823,15 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight c
 
 With the HUD visible, 262,549 pixels differed at 640×480, 578,326 at 1100×620 and 344,547 at 854×480. With the HUD hidden at 854×480, zero pixels differed. After three resource reloads with the HUD visible, the counts were 340,350, 339,651 and 337,264. Counts vary with GUI content. The hidden client completed dimension changes and shutdown. Minimize and fullscreen were skipped.
 
+## Vulkan low latency
+
+Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, Java 25, hidden client, eight chunks, Sunlight Performance with a 60 FPS limit. Run the Gradle wrapper with `runClient -PgpuTest -PworldTest=life -Preflex -PrunSuffix=vulkan` and repeat with `-PrunSuffix=dxgi`. The test checks the actual surface type and counts successful or suboptimal presents with pacing. The Vulkan run used `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and `VK_LOADER_DEBUG=layer` with the local layer directory in `VK_LAYER_PATH`.
+
+- Vulkan presentation passed at 640×480, 1100×620 and 854×480. The paced present count rose from 645 to 675 to 704. No complete driver reports were available at those early checks. After each of three reloads, all 64 sampled reports had ordered simulation, input, render submission and presentation markers with IDs belonging to the live swapchain. The loader confirmed the Khronos device layer. No Vulkan validation errors were logged. The loader separately reported a missing Epic overlay manifest.
+- DXGI presentation stayed inactive for low latency, with zero paced presents and zero reports through all six checks. Both clients completed dimension changes and shutdown. The Vulkan log recorded the final detach after 1,901 paced presents on the last swapchain.
+
+This checks [the low latency integration](nvidia-rtx.md#vulkan-low-latency), not a latency reduction. Physical input, display response, fullscreen, minimize, unsupported drivers and the timeout path remain untested.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
