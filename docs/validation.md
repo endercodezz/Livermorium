@@ -785,7 +785,7 @@ Same system as [Object motion](#object-motion). Run `-PgpuTest -PworldTest=movin
 | Campfire smoke, see-through | 13.3, −10.1 | 14, −10 |
 | Water while the camera moves | −11.6, 4.5 | −11, 5 |
 
-Exactly one frame moved each time, and the whole picture had known motion. The test also passed with Sodium 0.9.4 and under the [Khronos synchronization checks](#vulkan-ray-query) without errors. Water and glass drawn by a pack now count as known in the `motion` test.
+Exactly one frame moved each time, and the whole picture had known motion. The test also passed on Minecraft 26.4, with Sodium 0.9.4 and under the [Khronos synchronization checks](#vulkan-ray-query) without errors. Water and glass drawn by a pack now count as known in the `motion` test.
 
 Not checked: heavy rain, thousands of particles and the CPU time they take, moving see-through blocks, and water with improved transparency, which has the motion of its background.
 
@@ -808,7 +808,7 @@ The last two rows compare with a still DLSS image instead. For scale, the same v
 - With the signs of the camera offset flipped, Performance was 1.73 to 2.60 away instead of 0.99, measured before the final mipmap bias.
 - Starting NGX stopped the game for 1.05 s once.
 - Sunlight, the Livermorium pack and RTX ran with DLAA and Quality. Six window sizes in a row, a resource reload, RCAS, split view, pausing and leaving while DLSS runs passed. One of these resizes used to turn DLSS off.
-- A run under the [Khronos synchronization checks](#vulkan-ray-query) reported no errors.
+- A run under the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. Minecraft 26.4 passed with the same results.
 - Without `nvngx_dlss.dll`, and in an ordinary build, the saved choice was ignored, the world kept its full size and the menu gave the reason.
 - The Livermorium pack measures its exposure from a mipmap. That level now follows the image size, because smaller worlds came out darker.
 
