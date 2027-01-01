@@ -117,6 +117,8 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
             check(vulkan == label.endsWith("-vulkan"))
             println("WORLD low latency $event active=${Reflex.active} presents=${Reflex.completed} reports=${Reflex.reportedFrames()}")
             check(Reflex.active == vulkan)
+            val path = if (vulkan) "Vulkan" else "DXGI"
+            check(GpuMonitor.lines().any { it.startsWith("$path · Reflex:") })
             check(if (vulkan) Reflex.completed > presented else Reflex.completed == 0L)
             presented = Reflex.completed
         }
@@ -136,6 +138,18 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
     yield(after(300))
     checkHud(false)
     mc.gui.hud.toggle()
+    if (java.lang.Boolean.getBoolean("livermorium.reflex")) {
+        val previous = Preferences.read("@fsr", "Off")
+        Preferences.save("@fsr", "quality")
+        select("Sunlight")
+        GpuMonitor.toggle()
+        yield(after(700))
+        check(GpuMonitor.lines().any { "568×320 → 854×480" in it })
+        shoot("monitor")
+        GpuMonitor.toggle()
+        Preferences.save("@fsr", previous)
+        select("Sunlight")
+    }
     // Minimizing and fullscreen need a visible window: run with -PshowWindow.
     if (java.lang.Boolean.getBoolean("lv.showWindow")) {
         SDLVideo.SDL_MinimizeWindow(mc.window.handle())
