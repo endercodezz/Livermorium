@@ -4,7 +4,7 @@ use ash::{
     khr::acceleration_structure,
     vk::{self, Handle},
 };
-use cases::{Hit, INSTANCES, Scene, Shape};
+use cases::{Hit, INSTANCES, PICTURE, Scene, Shape};
 use std::{mem, ptr};
 
 mod cases;
@@ -76,6 +76,9 @@ struct Probe {
     pipeline: vk::Pipeline,
     shader: vk::ShaderModule,
     fence: vk::Fence,
+    image: vk::Image,
+    image_memory: vk::DeviceMemory,
+    view: vk::ImageView,
     /// Set while the GPU may still use the objects above.
     in_flight: bool,
 }
@@ -109,6 +112,9 @@ impl Drop for Probe {
             for &s in self.structures.iter().rev() {
                 self.rt.destroy_acceleration_structure(s, None);
             }
+            d.destroy_image_view(self.view, None);
+            d.destroy_image(self.image, None);
+            d.free_memory(self.image_memory, None);
             for b in &self.buffers {
                 d.destroy_buffer(b.handle, None);
                 d.free_memory(b.memory, None);
@@ -116,6 +122,29 @@ impl Drop for Probe {
         }
     }
 }
+
+fn memory_type(
+    memory: &vk::PhysicalDeviceMemoryProperties,
+    req: vk::MemoryRequirements,
+    flags: vk::MemoryPropertyFlags,
+) -> Result<u32> {
+    (0..memory.memory_type_count)
+        .find(|&i| {
+            req.memory_type_bits & (1 << i) != 0
+                && memory.memory_types[i as usize]
+                    .property_flags
+                    .contains(flags)
+        })
+        .ok_or_else(|| "No suitable memory for ray probe".into())
+}
+
+const COLOR: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
+    aspect_mask: vk::ImageAspectFlags::COLOR,
+    base_mip_level: 0,
+    level_count: 1,
+    base_array_layer: 0,
+    layer_count: 1,
+};
 
 fn aligned(address: u64, alignment: u64) -> Result<u64> {
     if address == 0 || !alignment.is_power_of_two() {
@@ -150,14 +179,7 @@ impl Probe {
             });
             let b = self.buffers.last_mut().unwrap();
             let req = d.get_buffer_memory_requirements(handle);
-            let index = (0..self.memory.memory_type_count)
-                .find(|&i| {
-                    req.memory_type_bits & (1 << i) != 0
-                        && self.memory.memory_types[i as usize]
-                            .property_flags
-                            .contains(flags)
-                })
-                .ok_or("No suitable memory for ray probe")?;
+            let index = memory_type(&self.memory, req, flags)?;
             let mut addr = vk::MemoryAllocateFlagsInfo::default()
                 .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
             let alloc = vk::MemoryAllocateInfo::default()
@@ -182,7 +204,8 @@ impl Probe {
         let b = self.buffer(
             bytes + alignment - 1,
             vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
-                | vk::BufferUsageFlags::STORAGE_BUFFER,
+                | vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST,
             true,
         )?;
         let address = aligned(b.address, alignment)?;
@@ -334,8 +357,9 @@ impl Probe {
             T::ACCELERATION_STRUCTURE_KHR,
             T::STORAGE_BUFFER,
             T::STORAGE_BUFFER,
+            T::STORAGE_IMAGE,
         ];
-        let bindings: [_; 3] = std::array::from_fn(|i| {
+        let bindings: [_; 4] = std::array::from_fn(|i| {
             vk::DescriptorSetLayoutBinding::default()
                 .binding(i as u32)
                 .descriptor_type(types[i])
@@ -358,8 +382,13 @@ impl Probe {
                     .max_sets(sets),
                 None,
             ))?;
+            let push = [vk::PushConstantRange::default()
+                .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                .size(4)];
             self.pipeline_layout = api(d.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&[self.layout]),
+                &vk::PipelineLayoutCreateInfo::default()
+                    .set_layouts(&[self.layout])
+                    .push_constant_ranges(&push),
                 None,
             ))?;
             self.shader = api(
@@ -382,6 +411,137 @@ impl Probe {
                         return Err(format!("Ray pipeline error {}", e.as_raw()));
                     }
                 };
+        }
+        Ok(())
+    }
+
+    fn create_image(&mut self) -> Result<()> {
+        use vk::ImageUsageFlags as U;
+        let format = vk::Format::R8G8B8A8_UNORM;
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format)
+            .extent(picture_extent())
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .usage(U::STORAGE | U::TRANSFER_SRC | U::TRANSFER_DST);
+        let d = &self.dev;
+        // Each handle is stored before the next fallible call, so Drop frees all of them.
+        unsafe {
+            self.image = api(d.create_image(&info, None))?;
+            let req = d.get_image_memory_requirements(self.image);
+            let flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+            let alloc = vk::MemoryAllocateInfo::default()
+                .allocation_size(req.size)
+                .memory_type_index(memory_type(&self.memory, req, flags)?);
+            self.image_memory = api(d.allocate_memory(&alloc, None))?;
+            api(d.bind_image_memory(self.image, self.image_memory, 0))?;
+            let view = vk::ImageViewCreateInfo::default()
+                .image(self.image)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(format)
+                .subresource_range(COLOR);
+            self.view = api(d.create_image_view(&view, None))?;
+        }
+        Ok(())
+    }
+
+    fn image_barrier(
+        &self,
+        cmd: vk::CommandBuffer,
+        from: (vk::PipelineStageFlags, vk::AccessFlags, vk::ImageLayout),
+        to: (vk::PipelineStageFlags, vk::AccessFlags),
+    ) {
+        let barrier = vk::ImageMemoryBarrier::default()
+            .src_access_mask(from.1)
+            .dst_access_mask(to.1)
+            .old_layout(from.2)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(self.image)
+            .subresource_range(COLOR);
+        let none = vk::DependencyFlags::empty();
+        unsafe {
+            self.dev
+                .cmd_pipeline_barrier(cmd, from.0, to.0, none, &[], &[], &[barrier]);
+        }
+    }
+
+    /// Fills the image with a color that is neither a hit nor a miss.
+    fn clear_image(&self, cmd: vk::CommandBuffer) {
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        self.image_barrier(
+            cmd,
+            (S::TOP_OF_PIPE, A::empty(), L::UNDEFINED),
+            (S::TRANSFER, A::TRANSFER_WRITE),
+        );
+        let clear = vk::ClearColorValue { float32: [0.0; 4] };
+        unsafe {
+            self.dev
+                .cmd_clear_color_image(cmd, self.image, L::GENERAL, &clear, &[COLOR]);
+        }
+        self.image_barrier(
+            cmd,
+            (S::TRANSFER, A::TRANSFER_WRITE, L::GENERAL),
+            (S::COMPUTE_SHADER, A::SHADER_WRITE),
+        );
+    }
+
+    /// Copies the finished picture into a host buffer.
+    fn copy_image(&mut self, cmd: vk::CommandBuffer) -> Result<Buffer> {
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        let [width, height] = PICTURE;
+        let blank = vec![[0u8; 4]; (width * height) as usize];
+        let pixels = self.input(&blank, 1)?.0;
+        self.image_barrier(
+            cmd,
+            (S::COMPUTE_SHADER, A::SHADER_WRITE, L::GENERAL),
+            (S::TRANSFER, A::TRANSFER_READ),
+        );
+        let region = vk::BufferImageCopy::default()
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_extent(picture_extent());
+        unsafe {
+            self.dev.cmd_copy_image_to_buffer(
+                cmd,
+                self.image,
+                L::GENERAL,
+                pixels.handle,
+                &[region],
+            );
+            self.dev.cmd_pipeline_barrier(
+                cmd,
+                S::TRANSFER,
+                S::HOST,
+                vk::DependencyFlags::empty(),
+                &[vk::MemoryBarrier::default()
+                    .src_access_mask(A::TRANSFER_WRITE)
+                    .dst_access_mask(A::HOST_READ)],
+                &[],
+                &[],
+            );
+        }
+        Ok(pixels)
+    }
+
+    /// Reads plain values that the GPU wrote before the fence.
+    fn read<T: Copy>(&self, from: Buffer, into: &mut [T]) -> Result<()> {
+        unsafe {
+            let map = api(self.dev.map_memory(
+                from.memory,
+                0,
+                vk::WHOLE_SIZE,
+                vk::MemoryMapFlags::empty(),
+            ))?;
+            ptr::copy_nonoverlapping(map.cast::<T>(), into.as_mut_ptr(), into.len());
+            self.dev.unmap_memory(from.memory);
         }
         Ok(())
     }
@@ -411,6 +571,9 @@ impl Probe {
                     .buffer(b.handle)
                     .range(vk::WHOLE_SIZE)]
             });
+            let image = [vk::DescriptorImageInfo::default()
+                .image_view(self.view)
+                .image_layout(vk::ImageLayout::GENERAL)];
             let write = vk::WriteDescriptorSet::default().dst_set(set);
             d.update_descriptor_sets(
                 &[
@@ -427,12 +590,25 @@ impl Probe {
                         .dst_binding(2)
                         .descriptor_type(T::STORAGE_BUFFER)
                         .buffer_info(&buffers[1]),
+                    write
+                        .dst_binding(3)
+                        .descriptor_type(T::STORAGE_IMAGE)
+                        .image_info(&image),
                 ],
                 &[],
             );
             let point = vk::PipelineBindPoint::COMPUTE;
             d.cmd_bind_pipeline(cmd, point, self.pipeline);
             d.cmd_bind_descriptor_sets(cmd, point, self.pipeline_layout, 0, &[set], &[]);
+            // Zero keeps the image as it is.
+            let width = if scene.picture { PICTURE[0] } else { 0 };
+            d.cmd_push_constants(
+                cmd,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &width.to_ne_bytes(),
+            );
             d.cmd_dispatch(cmd, scene.rays.len() as u32, 1, 1);
             d.cmd_pipeline_barrier(
                 cmd,
@@ -488,6 +664,7 @@ impl Probe {
         // Every scene rebuilds this one in place, so stale instances would show up as hits.
         // Sizes depend on the count alone, so the structure exists before its first instances.
         let top = self.allocate(kind, instances(0), INSTANCES as u32)?;
+        self.create_image()?;
         self.pipeline(code, scenes.len() as u32)?;
         let mut shapes = [0; 2];
         let mut times = Some([0; 2]);
@@ -544,28 +721,44 @@ impl Probe {
                 let address = self.input(&placed, 16)?.1;
                 self.build(cmd, kind, instances(address), &top, placed.len() as u32);
                 self.built(cmd, 2);
+                if i == 0 {
+                    self.clear_image(cmd);
+                }
                 let result = self.dispatch(cmd, scene, top.handle)?;
+                let picture = if scene.picture {
+                    Some(self.copy_image(cmd)?)
+                } else {
+                    None
+                };
                 api(self.dev.end_command_buffer(cmd))?;
                 self.submit(queue, cmd)?;
                 times = self.time(times);
 
-                let mut hits = vec![Hit::UNWRITTEN; scene.rays.len()];
-                let map = api(self.dev.map_memory(
-                    result.memory,
-                    0,
-                    vk::WHOLE_SIZE,
-                    vk::MemoryMapFlags::empty(),
-                ))?;
-                ptr::copy_nonoverlapping(map.cast::<Hit>(), hits.as_mut_ptr(), hits.len());
-                self.dev.unmap_memory(result.memory);
-                scene.verify(&hits)?;
-                self.metrics.rays += hits.len() as u64;
+                if let Some(buffer) = picture {
+                    let mut pixels = vec![[0u8; 4]; scene.rays.len()];
+                    self.read(buffer, &mut pixels)?;
+                    cases::verify_picture(&pixels)?;
+                } else {
+                    let mut hits = vec![Hit::UNWRITTEN; scene.rays.len()];
+                    self.read(result, &mut hits)?;
+                    scene.verify(&hits)?;
+                }
+                self.metrics.rays += scene.rays.len() as u64;
             }
         }
         self.metrics.build_ns = times;
         let rays = self.metrics.rays;
         let report = format!("Ray Query {rays}/{rays} in {} scenes", scenes.len());
         Ok((report, self.metrics))
+    }
+}
+
+fn picture_extent() -> vk::Extent3D {
+    let [width, height] = PICTURE;
+    vk::Extent3D {
+        width,
+        height,
+        depth: 1,
     }
 }
 
@@ -691,6 +884,9 @@ pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<(String, Metrics)> {
             pipeline: vk::Pipeline::null(),
             shader: vk::ShaderModule::null(),
             fence: vk::Fence::null(),
+            image: vk::Image::null(),
+            image_memory: vk::DeviceMemory::null(),
+            view: vk::ImageView::null(),
             in_flight: false,
         }
         .run(vk::Queue::from_raw(queue as u64), family, &words)

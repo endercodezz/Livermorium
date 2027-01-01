@@ -36,6 +36,12 @@ Skipping the TLAS rebuild made the test fail on the moved block. Khronos validat
 
 Run it with `gradlew test --tests "*RayProbeTest" -i` and look for `RAY PROBE`. The updated diagnostics screen and the probe inside the game compile but have not been run in a client yet. AMD and Intel GPUs were not tested.
 
+### Ray traced picture
+
+The seventh scene draws three overlapping blocks into a 48×36 image. On the same system and driver, all 1,728 pixels matched the fixed mask, and the whole probe passed 1,786 of 1,786 rays. The validation layer reported no errors with the two new variables above.
+
+Three deliberate faults were caught. A wrong row width and a picture that was never drawn failed the comparison. Removing the barrier before the image copy gave a read-after-write hazard. This run was headless as well, so the probe inside the game remains untested.
+
 ### Ray diagnostics screen
 
 These numbers come from the earlier probe with one triangle and two TLAS.
