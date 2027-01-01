@@ -42,6 +42,18 @@ The seventh scene draws three overlapping blocks into a 48×36 image. On the sam
 
 Three deliberate faults were caught. A wrong row width and a picture that was never drawn failed the comparison. Removing the barrier before the image copy gave a read-after-write hazard. This run was headless as well, so the probe inside the game remains untested.
 
+### Rapid section edits
+
+`RaySectionTest` runs the real terrain scene, including its decoding program, on a headless device. It keeps four frames in flight and edits a 16×16 grid of sections for 600 frames. Sections are added, rebuilt, removed and swapped at random, one of them is rebuilt in every frame, and every 60 frames all of them are rebuilt at once. Each build has its own tag and shape, and one ray per quarter of a section checks the tag and the distance. Old terrain data is overwritten as soon as its last frame has finished.
+
+On the system and driver above, 611 frames with 6,782 built sections and 625,664 rays passed. No ray found an older version. No frame built more than 120,000 faces, and the nearest sections came first. Memory of removed sections stayed in use until their last frame had finished, and the empty scene ended at zero bytes. Three other random seeds passed as well, and the validation layer reported no errors.
+
+Five deliberate faults were caught: keeping old sections, reusing the ID of an edited section, freeing a section at once, retiring a frame before its fence and ignoring the face budget.
+
+A rebuilt section leaves the scene at once, so when more changes than one frame may build, rays see a gap until its turn comes. The test accepts that gap. It uses synthetic terrain of up to 1,000 faces per section and does not fill the memory budget. Edits inside the game, AMD and Intel GPUs were not tested.
+
+Run it with `gradlew test --tests "*RaySectionTest" -i` and look for `RAY SECTIONS`.
+
 ### Ray diagnostics screen
 
 These numbers come from the earlier probe with one triangle and two TLAS.
