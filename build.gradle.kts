@@ -1,4 +1,5 @@
 import groovy.json.JsonSlurper
+import java.security.MessageDigest
 
 plugins {
     id("net.fabricmc.fabric-loom") version "1.19.7"
@@ -34,6 +35,8 @@ require(windows || System.getProperty("os.name") == "Linux")
 require(System.getProperty("os.arch") in setOf("amd64", "x86_64"))
 val platform = if (windows) "windows" else "linux"
 val library = System.mapLibraryName("livermorium")
+// A local copy of NVIDIA's DLSS SDK, see scripts/dlss-sdk.ps1. It never enters the repository.
+val dlssSdk = providers.environmentVariable("LIVERMORIUM_DLSS_SDK").orNull?.takeIf { it.isNotEmpty() }?.let(::file)
 val nativeBuild = tasks.register<Exec>("nativeBuild") {
     commandLine("cargo", "build", "--locked", "--release", "--target-dir", ".tmp/target")
 }
@@ -68,6 +71,17 @@ val notices = tasks.register("nativeNotices") {
     }
 }
 
+/** The library and its hash, which names the folder the client unpacks it to. */
+val dlssLibrary = tasks.register<Sync>("dlssLibrary") {
+    into(layout.buildDirectory.dir("dlss"))
+    if (dlssSdk != null) from(dlssSdk.resolve("lib/Windows_x86_64/rel/nvngx_dlss.dll"))
+    doLast {
+        val folder = outputs.files.singleFile
+        val hash = MessageDigest.getInstance("SHA-256").digest(folder.resolve("nvngx_dlss.dll").readBytes())
+        folder.resolve("nvngx_dlss.sha256").writeText(hash.joinToString("") { "%02x".format(it) })
+    }
+}
+
 tasks.processResources {
     // The ray programs share the sky and the water of the Livermorium pack.
     from("shaderpacks/livermorium/shaders/lib/sky.glsl") { into("dev/livermorium/rt") }
@@ -90,12 +104,23 @@ tasks.processResources {
     from("LICENSE") { into("META-INF") }
     dependsOn(nativeBuild)
     from(".tmp/target/release/$library") { into("natives/$platform") }
-    filesMatching("fabric.mod.json") { expand("version" to project.version) }
+    if (dlssSdk != null) {
+        // NVIDIA allows its library only inside the mod and under its own license.
+        from(dlssLibrary) { into("natives/windows") }
+        from(dlssSdk.resolve("LICENSE.txt")) { into("META-INF/nvidia-dlss") }
+        from("licenses") {
+            into("META-INF/nvidia-dlss")
+            rename { it.removePrefix("NVIDIA-DLSS-") }
+        }
+    }
+    val licenses = listOf("Apache-2.0") + if (dlssSdk == null) emptyList() else listOf("LicenseRef-NVIDIA-RTX-SDKs")
+    val fields = mapOf("version" to project.version, "licenses" to licenses.joinToString { "\"$it\"" })
+    inputs.properties(fields)
+    filesMatching("fabric.mod.json") { expand(fields) }
 }
 
-// A local copy of NVIDIA's DLSS SDK, never part of the repository. Its license does not allow sharing such a build as it is.
-val dlssSdk = providers.environmentVariable("LIVERMORIUM_DLSS_SDK").orNull?.takeIf { it.isNotEmpty() }
-tasks.jar { archiveClassifier.set("$platform-x86_64" + if (dlssSdk == null) "" else "-dlss-private") }
+// Windows builds without DLSS say so in their name, so that nobody publishes one by mistake.
+tasks.jar { archiveClassifier.set("$platform-x86_64" + if (windows && dlssSdk == null) "-no-dlss" else "") }
 val examplePack = tasks.register<Zip>("examplePack") {
     from("examples/amber")
     archiveFileName.set("Amber.zip")
@@ -136,7 +161,6 @@ tasks.test {
 
 loom {
     runs.named("client") {
-        if (dlssSdk != null) jvmArguments.add("-Dlivermorium.dlss=" + file("$dlssSdk/lib/Windows_x86_64/rel").absolutePath)
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true",
