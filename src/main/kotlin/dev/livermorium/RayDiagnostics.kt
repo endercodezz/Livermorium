@@ -63,11 +63,11 @@ internal class RayDiagnostics(private val parent: Screen) : Screen(ui("ray.title
             return
         }
         row(-13, ui("ray.scene").string, ui("ray.memory").string, ui("ray.time").string, accent)
-        row(1, "BLAS × 1", bytes(stats.blasBytes), duration(stats.blasNs))
-        row(14, "TLAS × 2", bytes(stats.tlasBytes), duration(stats.tlasNs))
+        row(1, "BLAS × 2", bytes(stats.blasBytes), duration(stats.blasNs))
+        row(14, "TLAS × 1", bytes(stats.tlasBytes), duration(stats.tlasNs))
         row(27, ui("ray.temp").string, bytes(stats.scratchBytes), "—")
         row(40, ui("ray.total").string, bytes(stats.blasBytes + stats.tlasBytes + stats.scratchBytes), "—", muted)
-        center(58, ui("ray.hits").string, accent)
+        center(58, ui("ray.hits", stats.rays).string, accent)
         if (stats.blasNs < 0) center(72, ui("ray.noTime").string, muted)
     }
 }

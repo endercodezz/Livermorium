@@ -247,7 +247,7 @@ extern "system" fn Java_dev_livermorium_Native_trace(
 ) -> jstring {
     response(env, |env| {
         if env.get_array_length(&handles).map_err(|e| e.to_string())? != 6
-            || env.get_array_length(&metrics).map_err(|e| e.to_string())? != 5
+            || env.get_array_length(&metrics).map_err(|e| e.to_string())? != 6
             || env.get_array_length(&code).map_err(|e| e.to_string())? > 65536
         {
             return Err("Invalid ray probe batch".into());

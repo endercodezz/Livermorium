@@ -75,8 +75,8 @@ class RayProbeTest {
                 VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
                 physical.instance.address(), physical.address(), device.address(), queue.address(), family.toLong()))
             println("RAY PROBE ${name(physical, stack)} | $report | ${RaySupport.metrics}")
-            check(report.startsWith("Ray Query [")) { report }
-            check(checkNotNull(RaySupport.metrics).let { it.blasBytes > 0 && it.tlasBytes > 0 && it.scratchBytes > 0 })
+            check(report.startsWith("Ray Query ")) { report }
+            check(checkNotNull(RaySupport.metrics).let { it.blasBytes > 0 && it.tlasBytes > 0 && it.scratchBytes > 0 && it.rays > 0 })
         } finally {
             RaySupport.clearMetrics()
             vkDestroyDevice(device, null)
