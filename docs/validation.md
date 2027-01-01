@@ -856,6 +856,22 @@ The active runs lasted six seconds per row and the fixed control lasted three. B
 
 After merging the low latency work, a second run gave the same widths, and the FSR 1 and DLSS tests passed again. Another run added `-PrunSuffix=val` and the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances). It reported nothing in Livermorium's own commands. It did report two write-after-write hazards on `nv.ngx.dlss.resource` images, where NVIDIA's library changes the layout of its own image and then clears it. The image showed no visible fault. AMD and Intel GPUs were not tested.
 
+## AMD FSR 3.1 start
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, FSR SDK 2.4.0. Fetch the library with `scripts/fsr-sdk.ps1`, then run `runClient -PgpuTest -PworldTest=fsr3 -Pfsr=.tmp/fsr-sdk/Kits/FidelityFX/signedbin` with the Gradle wrapper. The test starts and stops FSR between frames of a running world with Sunlight, then once more after a resource reload.
+
+| World | Output | GPU memory reported by FSR |
+| --- | --- | --- |
+| 427×240 | 854×480 | 12 MB |
+| 1280×720 | 1920×1080 | 79 MB |
+| 1920×1080 | 3840×2160 | 236 MB |
+
+The library offered 3.1.6 and 2.3.4, and 3.1.6 ran each time. The very first start took 1.3 seconds, and 0.8 seconds after the features changed. Every other start without the validation layer took 7 to 16 ms, also in a new client, probably because the driver had cached the programs by then. The world kept rendering, and the client shut down normally.
+
+With the Khronos validation layer and the [two synchronization variables](#blocks-overlaps-and-moved-instances), starting failed at first because two features were not enabled. With [both requested](architecture.md#amd-fsr-31), the same run passed without errors or hazards.
+
+Nothing was upscaled, so image quality, GPU time and the library's drawing commands are untested. AMD and Intel GPUs were not tested either.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.

@@ -248,6 +248,16 @@ Consecutive requests reuse the three color targets while the device, size and fo
 
 NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory. The unpacked library is there too.
 
+## AMD FSR 3.1
+
+`-Dlivermorium.fsr=<folder>` names a folder with AMD's two Vulkan libraries, which `scripts/fsr-sdk.ps1` fetches and checks. Without the property nothing changes: no features are requested and no library is loaded. The JAR does not contain the library yet, and no menu offers FSR 3.1, because this step only starts and stops it.
+
+AMD publishes finished, signed libraries, so Rust loads them while the game runs. No C++ wrapper or SDK is needed for the build. Rust loads the upscaler by its full path first. AMD's loader then reuses it instead of looking next to the Java executable. Both stay loaded until the process ends.
+
+FSR runs on the game's own device. The library asks the card, not the device, which features exist. `Fsr3.required` therefore enables what its programs use before the game creates the device: 16-bit floats and integers, and `VK_KHR_compute_shader_derivatives`. A card without them gets an error instead of FSR.
+
+`Native.fsrProbe` belongs to the render thread. It lists the versions, picks FSR 3, creates an upscaler, asks for its version and memory and destroys it. It records no GPU commands, so nothing can still be in use when it is destroyed.
+
 ## Dynamic resolution
 
 The selected FSR 1 or DLSS preset is the starting point. Each active chain with a target FPS owns one RenderPearl timer on the render thread. It samples GPU work from the start of world rendering through the upscale and sharpening passes, independently of the timing overlay. The hand drawn later by the game, HUD, presentation, frame limiter and CPU work outside this interval are excluded.

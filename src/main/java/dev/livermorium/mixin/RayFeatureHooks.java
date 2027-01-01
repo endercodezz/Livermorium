@@ -3,6 +3,7 @@ package dev.livermorium.mixin;
 import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import dev.livermorium.Compute;
+import dev.livermorium.Fsr3;
 import dev.livermorium.RaySupport;
 import dev.livermorium.Volumes;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,5 +30,10 @@ abstract class RayFeatureHooks {
         result.getReturnValue().add(Volumes.geometry);
         result.getReturnValue().add(Volumes.features);
         result.getReturnValue().add(Volumes.blending);
+    }
+
+    @Inject(method = "optionalFeatureSets", at = @At("RETURN"))
+    private static void requestFsr(CallbackInfoReturnable<Set<FeatureSet>> result) {
+        if (Fsr3.requested) result.getReturnValue().add(Fsr3.required);
     }
 }

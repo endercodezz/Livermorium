@@ -187,6 +187,7 @@ Upscaling and antialiasing:
 
 FSR 3.1, FSR 4 and XeSS use the same data as DLSS, so AMD and Intel cards benefit too. Unlike the finished FSR 1, they build each image from several frames. See [the comparison and plan](docs/upscalers.md).
 
+- [x] S: Start and stop FSR 3.1 on the game's device. See [the checks](docs/validation.md#amd-fsr-31-start).
 - [ ] L: FSR 3.1 on Windows for cards from any vendor. FSR 1 stays as a simple fallback.
 - [ ] M: FSR 4 on supported Radeon cards, experimental until tested on one.
 - [ ] M: XeSS, once it can be tested on Intel Arc.
