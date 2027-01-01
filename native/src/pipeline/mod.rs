@@ -171,7 +171,7 @@ pub fn plan(files: &Sources, dimension: &str, settings: &BTreeMap<&str, &str>) -
         .collect();
     merged.extend(settings);
     let mut notes = Vec::new();
-    let pack = Pack::open(files, dimension, &merged)?;
+    let pack = Pack::open(files, dimension, &mut merged)?;
     let declared = Images::parse(&pack.props, files)?;
     let stages = pack.stages()?;
     let has_shadow = stages.shadow;

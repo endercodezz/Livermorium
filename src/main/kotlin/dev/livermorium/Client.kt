@@ -257,8 +257,8 @@ object Client {
             else RaySupport.test(device) + " | " + module
         }.onFailure { log.warn("Vulkan probe failed", it) }.getOrElse { it.message ?: "Probe failed" }
         log.info("Vulkan probe | {}", report)
-        result = if (report.startsWith("Ray Query [")) ui("ray.passed", report.substringAfter(" | "))
-            else Component.literal(report)
+        result = RaySupport.metrics?.let { ui("ray.passed", it.rays, report.substringAfter(" | ")) }
+            ?: Component.literal(report)
         return report
     }
 

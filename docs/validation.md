@@ -28,7 +28,35 @@ Windows 11, GeForce RTX 5060 Ti, driver 610.88, Vulkan 1.4.341, hidden 854×480 
 
 No Vulkan validation errors or synchronization hazards appeared in these runs. The loader reported a missing third-party overlay manifest. The opt-out run uses the same capable GPU. Hardware without ray query support and manual menu interaction remain untested. These probes trace only built-in test geometry.
 
+### Blocks, overlaps and moved instances
+
+`RayProbeTest` ran the extended probe on a headless device on Windows 11, GeForce RTX 5060 Ti, driver 610.88, JDK 25.0.1. All 58 rays in six scenes returned the expected instance, face and distance, including block sides, near misses, overlapping blocks, moved and removed blocks and an empty scene. See [what each scene checks](architecture.md#vulkan-ray-diagnostic). The probe used 5,632 bytes for two BLAS, 2,304 bytes for the TLAS and 5,632 bytes of scratch space.
+
+Skipping the TLAS rebuild made the test fail on the moved block. Khronos validation layer 1.4.370 reported no errors with `VK_LAYER_VALIDATE_SYNC=1` and `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`. With the write access removed from the barrier after the builds, the same settings reported a read-after-write hazard in every submission. The `VK_LAYER_ENABLES` setting above missed that hazard, so use the two new variables to check shader access.
+
+Run it with `gradlew test --tests "*RayProbeTest" -i` and look for `RAY PROBE`. The updated diagnostics screen and the probe inside the game compile but have not been run in a client yet. AMD and Intel GPUs were not tested.
+
+### Ray traced picture
+
+The seventh scene draws three overlapping blocks into a 48×36 image. On the same system and driver, all 1,728 pixels matched the fixed mask, and the whole probe passed 1,786 of 1,786 rays. The validation layer reported no errors with the two new variables above.
+
+Three deliberate faults were caught. A wrong row width and a picture that was never drawn failed the comparison. Removing the barrier before the image copy gave a read-after-write hazard. This run was headless as well, so the probe inside the game remains untested.
+
+### Rapid section edits
+
+`RaySectionTest` runs the real terrain scene, including its decoding program, on a headless device. It keeps four frames in flight and edits a 16×16 grid of sections for 600 frames. Sections are added, rebuilt, removed and swapped at random, one of them is rebuilt in every frame, and every 60 frames all of them are rebuilt at once. Each build has its own tag and shape, and one ray per quarter of a section checks the tag and the distance. Old terrain data is overwritten as soon as its last frame has finished.
+
+On the system and driver above, 611 frames with 6,782 built sections and 625,664 rays passed. No ray found an older version. No frame built more than 120,000 faces, and the nearest sections came first. Memory of removed sections stayed in use until their last frame had finished, and the empty scene ended at zero bytes. Three other random seeds passed as well, and the validation layer reported no errors.
+
+Five deliberate faults were caught: keeping old sections, reusing the ID of an edited section, freeing a section at once, retiring a frame before its fence and ignoring the face budget.
+
+A rebuilt section leaves the scene at once, so when more changes than one frame may build, rays see a gap until its turn comes. The test accepts that gap. It uses synthetic terrain of up to 1,000 faces per section and does not fill the memory budget. Edits inside the game, AMD and Intel GPUs were not tested.
+
+Run it with `gradlew test --tests "*RaySectionTest" -i` and look for `RAY SECTIONS`.
+
 ### Ray diagnostics screen
+
+These numbers come from the earlier probe with one triangle and two TLAS.
 
 One 26.4.1 run with `-PgpuTest` and the validation settings above logged 2,304 bytes for one BLAS, 4,096 bytes for both TLAS and 5,888 bytes of scratch space (12,288 bytes combined). The measured build intervals were 48,256 ns and 47,232 ns respectively. These single measurements include synchronization and are specific to the tiny probe. They do not predict chunk costs.
 
@@ -801,6 +829,15 @@ With the same hardware and settings, run `runClient -PgpuTest -PworldTest=life -
 
 The largest observed difference was one step at 640×480, 1100×620 and 854×480, after closing settings and after each of three resource reloads. With the HUD hidden, the transparent target was all zero, the white target stayed white and RGB matched exactly. The blurred settings screen returned no HUD layer. The client completed dimension changes and shutdown. This checks reconstruction on the current frame only. It does not measure the cost of continuous capture or test generated frames.
 
+## Vulkan low latency
+
+Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, Java 25, hidden client, eight chunks, Sunlight Performance with a 60 FPS limit. Run the Gradle wrapper with `runClient -PgpuTest -PworldTest=life -Preflex -PrunSuffix=vulkan` and repeat with `-PrunSuffix=dxgi`. The test checks the actual surface type and counts successful or suboptimal presents with pacing. The Vulkan run used `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and `VK_LOADER_DEBUG=layer` with the local layer directory in `VK_LAYER_PATH`.
+
+- Vulkan presentation passed at 640×480, 1100×620 and 854×480. The paced present count rose from 645 to 675 to 704. No complete driver reports were available at those early checks. After each of three reloads, all 64 sampled reports had ordered simulation, input, render submission and presentation markers with IDs belonging to the live swapchain. The loader confirmed the Khronos device layer. No Vulkan validation errors were logged. The loader separately reported a missing Epic overlay manifest.
+- DXGI presentation stayed inactive for low latency, with zero paced presents and zero reports through all six checks. Both clients completed dimension changes and shutdown. The Vulkan log recorded the final detach after 1,901 paced presents on the last swapchain.
+
+This checks [the low latency integration](nvidia-rtx.md#vulkan-low-latency), not a latency reduction. Physical input, display response, fullscreen, minimize, unsupported drivers and the timeout path remain untested.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
@@ -826,6 +863,49 @@ The last two rows compare with a still DLSS image instead. For scale, the same v
 - The Livermorium pack measures its exposure from a mipmap. That level now follows the image size, because smaller worlds came out darker.
 
 Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR together with DLSS, view bobbing, long play and crowds. DLSS only runs on Windows.
+
+### Heavy pack frame rates
+
+Photon and Rethinking Voxels exercise compute shaders, volume textures and colored lighting. They are two demanding test cases, not a ranking of all packs. Use the [DLSS build environment](../README.md#build-with-dlss) and run `runClient -PgpuTest -PworldTest=heavy` with the Gradle wrapper. The client expects these local files under `.tmp/packs/`.
+
+| Pack | ZIP | SHA-256 |
+| --- | --- | --- |
+| Photon 1.4 | `photon-shader.zip` | `da0929b38f5fd99befaaa8cd141cbf60e1fad05b92d916d0eeeee7c79f86c0fd` |
+| Rethinking Voxels r0.1-beta9 | `rethinking-voxels.zip` | `a8cd9d4338c7d3d1fffecc4525348a31ea3d219ef31382c51d5ddc3b4b0114e1` |
+
+Run with the code in `59fdca1` on Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, Java 25 and the bundled DLSS library. The hidden client used vanilla terrain, default pack settings, eight chunks and 376 loaded chunks. The frozen view used seed 42 at (1500.5, 130, −1500.5), yaw 0°, pitch 20°, clear weather and time 6000. Output was 1920×1080 with VSync, frame limiting, Frame timing and frame generation off.
+
+After a warm-up, measure each configuration for five seconds following a GC request and 2.5 seconds to settle. Round two reverses the row order. FPS is 1000 divided by the mean interval in milliseconds between render frames. The p99 columns give the 99th percentile of those intervals.
+
+| Pack | Mode | Input width | FPS 1 | FPS 2 | p99 ms 1 | p99 ms 2 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Photon | Native | 1920 | 302.06 | 316.31 | 3.982 | 3.437 |
+| Photon | DLSS Quality | 1280 | 303.40 | 324.91 | 4.377 | 3.380 |
+| Rethinking Voxels | Native | 1920 | 155.62 | 157.42 | 10.065 | 8.371 |
+| Rethinking Voxels | DLSS Quality | 1280 | 187.91 | 188.00 | 6.128 | 6.216 |
+
+Rethinking Voxels gained about 20% in mean FPS across the two rounds and reduced p99 in both. For Photon, the difference between rounds exceeded the gain within each round. Photon used 29 passes at native resolution and 28 with DLSS replacing pack antialiasing. Rethinking Voxels used 22 in both modes. These short runs measure the whole configuration and cannot isolate resolution alone.
+
+Both packs reported partial support. Photon lacked several sky, terrain and shadow programs. Rethinking Voxels lacked Distant Horizons geometry, glowing entities and lines, and read zero for some camera and object uniforms. The checks confirm active passes and shadow casters. They do not establish visual parity with Iris, input latency or performance in motion.
+
+### DLSS with ZIP packs
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Run `runClient -PgpuTest -PworldTest=dlsszip` with the Gradle wrapper. Amber is built locally. Optional inputs in `.tmp/packs/` were `bsl-shaders.zip` and `complementary-reimagined.zip` (SHA-256 prefixes `4a4d282e0adb` and `f40440916515`). Both external packs reported partial geometry support.
+
+The camera faces trees, water and stained glass at low sun. Compare each mode with the same pack at native resolution with upscaling off. Both difference columns give the mean absolute green-channel change out of 255. The second compares two readbacks with the camera still. GPU time is one sample of the DLSS pass alone. These measurements do not establish a frame rate gain.
+
+| Pack | Mode | Input width | Native difference | Still difference | DLSS ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Amber | DLAA | 854 | 1.49 | 0.05 | 0.47 |
+| Amber | Quality | 568 | 1.94 | 0.07 | 0.47 |
+| Amber | Balanced | 494 | 2.18 | 0.07 | 0.47 |
+| Amber | Performance | 428 | 2.37 | 0.20 | 0.34 |
+| BSL | DLAA | 854 | 1.03 | 0.11 | 0.48 |
+| BSL | Quality | 568 | 1.16 | 0.12 | 0.47 |
+| Complementary Reimagined | DLAA | 854 | 1.72 | 0.08 | 0.47 |
+| Complementary Reimagined | Quality | 568 | 2.36 | 0.19 | 0.47 |
+
+Each pack returned to native resolution when switched off. Complementary Reimagined with Quality kept a 666-pixel input width after resizing to 1000×560 and reloading resources. In a separate build without the SDK (`-PrunSuffix=nosdk`), Amber stayed at native width for all four saved modes, including 1000 pixels after resize and reload. Both clients shut down with a ZIP selected. Moving-camera artifacts and custom pack antialiasing schemes were not assessed.
 
 ## Code review
 

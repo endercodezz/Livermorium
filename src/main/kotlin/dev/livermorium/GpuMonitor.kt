@@ -3,6 +3,7 @@ package dev.livermorium
 import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.network.chat.Component
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -42,6 +43,22 @@ object GpuMonitor {
             listOfNotNull(known(3)?.let { "$it °C" }, known(4)?.let { "${it / 1000} W" }, known(5)?.let { "$it MHz" })
                 .takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
             add("${mc.fps} FPS · ${"%.1f".format(Client.frameMs)} ms")
+            val dxgi = mc.windowSurface().isDXGI
+            val path = if (dxgi) "DXGI" else "Vulkan"
+            val reflex = when {
+                !java.lang.Boolean.getBoolean("livermorium.reflex") -> ui("Off")
+                dxgi -> ui("monitor.vulkan_only")
+                Reflex.active -> Component.translatable("options.on")
+                else -> ui("monitor.inactive")
+            }
+            add("$path · Reflex: ${reflex.string}")
+            val w = WorldEffects.renderedWidth
+            val h = WorldEffects.renderedHeight
+            if (w > 0 && h > 0) {
+                val output = mc.gameRenderer.mainRenderTarget()
+                val size = if (w == output.width && h == output.height) "${w}×$h" else "${w}×$h → ${output.width}×${output.height}"
+                add(ui("monitor.world", size).string)
+            }
             if (WorldEffects.selected != "Off") {
                 add(ui("monitor.effect", effectName(WorldEffects.selected), "%.2f".format(WorldEffects.gpuMs)).string)
                 val rays = WorldEffects.passTimes().filter { it.first == "lv/rays" || it.first == "lv/reflections" }
@@ -55,10 +72,12 @@ object GpuMonitor {
         val mc = Minecraft.getInstance()
         if (!shown || mc.level == null || mc.gui.hud.debugOverlay.showDebugScreen()) return
         val lines = lines()
-        val wide = maxOf(120, lines.maxOf(mc.font::width))
+        val wide = maxOf(120, lines.maxOf(mc.font::width)).coerceAtMost((mc.window.guiScaledWidth - 20).coerceAtLeast(1))
         val x = mc.window.guiScaledWidth - wide - 10
         g.fill(x - 5, 4, x + wide + 5, 12 + lines.size * 10 + 5, 0xB0101418.toInt())
-        lines.forEachIndexed { i, line -> g.text(mc.font, line, x, 9 + i * 10, if (i == 0) 0xff77e8ce.toInt() else -1) }
+        lines.forEachIndexed { i, line ->
+            g.text(mc.font, mc.font.plainSubstrByWidth(line, wide), x, 9 + i * 10, if (i == 0) 0xff77e8ce.toInt() else -1)
+        }
         val load = values.firstOrNull()?.takeIf { it >= 0 }?.toInt() ?: mc.gpuUtilization.toInt()
         val y = 9 + lines.size * 10
         g.fill(x, y, x + wide, y + 3, 0xff30383c.toInt())

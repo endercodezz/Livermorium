@@ -2,7 +2,7 @@
 
 Baseline [85d9088](https://github.com/endercodezz/Livermorium/tree/85d9088) · Minecraft Java 26.4 and 26.4.1 · Fabric · RenderPearl Vulkan
 
-**Ray query milestone.** The [built-in triangle test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. [DLAA and DLSS Super Resolution](architecture.md#nvidia-dlss) now run on the finished world.
+**Ray query milestone.** The [built-in triangle and block test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. [DLAA and DLSS Super Resolution](architecture.md#nvidia-dlss) now run on the finished world.
 
 This is a source review and an implementation plan. The repository includes no NVIDIA SDK, shader, model, binary or asset. The Windows JAR contains the [DLSS library](architecture.md#nvidia-dlss). No performance gain or device compatibility is assumed. The numbered references below pin individual source snapshots. They are independent review points, not a tested set of matching SDK versions.
 
@@ -61,6 +61,14 @@ Build this in parallel with the ray-query experiment. Keep one documented conven
 **DLSS [6–9].** Start with native-resolution DLAA as a reprojection check, then render below display resolution for Super Resolution. Query feature-specific instance and device requirements early enough for RenderPearl creation. Use direct Vulkan NGX as the first candidate. Check runtime availability, SDK identity requirements, feature creation, evaluation, reset and teardown. Keep the existing full-resolution path if unavailable. This part [is done](architecture.md#nvidia-dlss). NVIDIA also wants to hear about a commercial release beforehand. Ray Reconstruction needs additional material guides and noisy lighting. Compare it against the conventional denoiser path on the same inputs instead of filtering the same signal twice.
 
 **Frame generation is a separate decision.** Streamline's DLSS-G guide [8] describes asynchronous interception of Vulkan acquire and present. Document ownership of frame IDs, HUD-less color, UI composition, latency markers, error callbacks, resize and shutdown before any integration. Do not add a presentation hook as part of DLSS SR. Measure real rendered FPS, displayed FPS and input latency separately.
+
+### Vulkan low latency
+
+The experimental Reflex path uses [VK_NV_low_latency2](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_low_latency2.html) through the game's LWJGL bindings. The launch flag gates all three mixins. RenderPearl checks the optional device extensions, present ID feature and timeline semaphore feature. It retains ownership of the device, queues and swapchain. The surface hook adds latency information to the existing creation call only when the feature set is enabled and the creation chain is empty. DXGI has no Vulkan swapchain to attach to.
+
+The render thread owns a timeline semaphore per active swapchain. Before polling input, [vkLatencySleepNV](https://docs.vulkan.org/refpages/latest/refpages/source/vkLatencySleepNV.html) asks the driver when to proceed. The client waits for the signal before marking simulation and input. A frame advances through rendering, command submission and present. Repeated polls without a present do not schedule another sleep. Frame IDs continue across resizes. Present IDs are attached only to a single swapchain with no existing extension chain. Queue submissions use implicit attribution.
+
+If the 100 ms wait expires, pacing stops for the session. The surface hook drains any outstanding signal before freeing the semaphore after the game's queue wait and before swapchain destruction. The driver reports are diagnostic only. [vkGetLatencyTimingsNV](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetLatencyTimingsNV.html) returns timestamps for previous frames, which can be absent after a resize. They do not measure the time from a physical input to a change on the display.
 
 ### Vulkan support by feature
 

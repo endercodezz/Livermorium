@@ -1,5 +1,9 @@
 # Roadmap
 
+**1.0 will be the first public release.** All 0.x versions are internal development milestones. CI artifacts are test builds only.
+
+During development, test the change at hand and record relevant measurements. Run the full compatibility and performance suite across supported configurations only during final preparation for 1.0.
+
 Sizes: **S** is an evening, **M** is a few days, **L** is a project of its own. Good first tasks are marked with a star. An item is done when it has a test or a recorded measurement in [validation](docs/validation.md).
 
 ## 0.1.0-alpha.1
@@ -12,7 +16,6 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] Check synthetic RGBA readback, target resize and resource recreation on Windows.
 - [x] Compare full frames against vanilla with water, stained glass and the HUD. Exercise resize, minimize, fullscreen, repeated reload and shutdown on Windows.
 - [x] Repeat these checks under Vulkan validation layers. See [the runs](docs/validation.md#fsr-1-and-voxel-rt).
-- [ ] Repeat these checks on Linux with a real GPU. CI builds and tests Linux without one.
 
 ## 0.1.0-alpha.3 — Fullscreen ZIP packs
 
@@ -23,14 +26,14 @@ The starting point is a working Fabric client, native Vulkan probe, frame interv
 - [x] S: Support raw 2D and 3D textures. See [custom images](docs/architecture.md#custom-images).
 - [x] M: Show the option screens that packs define.
 
-## 0.2.0 — Checklist complete, unreleased
+## 0.2.0 — Shader pack compatibility and graphics settings
 
 - [x] Add pack options and a Sunlight effect.
 - [x] Render shadow casters from world geometry, including sections outside the view. Run pack-defined shadow programs. Light opaque geometry before translucent objects. Own temporal buffers and reset them on camera jumps.
 - [x] Run the fullscreen and shadow programs of BSL 10.1.10 and Complementary Reimagined and Unbound r5.10.1 in a world.
 - [x] Exercise effects, reload, dimension changes and fallback on Windows with 26.4 and 26.4.1.
 - [x] Run pack `gbuffers` programs for terrain, water and glass, with block ids from `block.properties`.
-- [x] Compare pack output, frame time and memory with Sodium and Iris. See [validation](docs/validation.md#comparison-with-sodium-and-iris). Repeat after each large rendering change.
+- [x] Compare pack output, frame time and memory with Sodium and Iris. See [validation](docs/validation.md#comparison-with-sodium-and-iris).
 - [x] Light the ground from a torch in either hand when the pack supports it.
 
 ### Match Iris in the image
@@ -106,13 +109,14 @@ See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references
 
 Remaining checks for the [terrain ray scene](docs/architecture.md#ray-traced-effect) and the standalone Vulkan probe:
 
-- [ ] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds.
-- [ ] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
-- [ ] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
-- [ ] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask.
-- [ ] M: Stress rapid section edits under memory pressure. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion.
+- [x] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds. See [the checks](docs/validation.md#blocks-overlaps-and-moved-instances).
+- [x] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
+- [x] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
+- [x] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask. See [the checks](docs/validation.md#ray-traced-picture).
+- [x] M: Stress rapid section edits. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion. See [the checks](docs/validation.md#rapid-section-edits).
+- [ ] M: Repeat the section edits under memory pressure, with more terrain than the memory budget holds.
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
-- Maintain a mod compatibility matrix and automated fallback tests. Publish measurements only with reproducible methodology.
+- Maintain automated fallback tests. Publish measurements only with reproducible methodology.
 
 ## 0.3.0 — Better image on any card
 
@@ -137,13 +141,12 @@ Measure first:
 
 - [x] S: Benchmark render distances 16 and 32, flying, chunk loading and a crowd of mobs. Compare with and without Sodium.
 - [x] S: Split each frame into processor and GPU time, to see which one holds it back.
-- [ ] S ★: Repeat on a weak PC. The development PC is too fast to show these problems.
 
 Work together with Sodium:
 
 - [x] M: Show shadows and pack terrain with Sodium 0.9.4. See [the GPU checks](docs/validation.md#sodium-terrain-and-shadows).
 - [x] M: Supply block IDs and section fade to packs with Sodium 0.9.4. See [material and coverage checks](docs/validation.md#sodium-material-ids-and-fade).
-- [x] S: Run the world tests with Sodium in every comparison, so its updates do not break this unnoticed.
+- [x] S: Add paired world tests with and without Sodium to catch compatibility regressions.
 
 Speed up the rest. Check first what mods like EntityCulling and ImmediatelyFast already do:
 
@@ -178,14 +181,21 @@ Upscaling and antialiasing:
 
 - [x] M: DLAA at full resolution. See [how it works](docs/architecture.md#nvidia-dlss) and [the checks](docs/validation.md#nvidia-dlss).
 - [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
-- [x] S: Ship DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
-- [ ] M: DLSS with ZIP packs.
-- [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
+- [x] S: Bundle DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
+- [x] M: DLSS with ZIP packs. See [the GPU checks](docs/validation.md#dlss-with-zip-packs).
 - [ ] S: Dynamic resolution that holds a chosen frame rate.
+
+FSR 3.1, FSR 4 and XeSS use the same data as DLSS, so AMD and Intel cards benefit too. Unlike the finished FSR 1, they build each image from several frames. See [the comparison and plan](docs/upscalers.md).
+
+- [ ] L: FSR 3.1 on Windows for cards from any vendor. FSR 1 stays as a simple fallback.
+- [ ] M: FSR 4 on supported Radeon cards, experimental until tested on one.
+- [ ] M: XeSS, once it can be tested on Intel Arc.
+- [ ] M: FSR 3.1 on Linux, built from source.
 
 Latency and frame generation:
 
-- [ ] M: Reflex. Frame generation requires it, and it lowers input lag on its own.
+- [x] S: Add opt-in [Vulkan low latency pacing and frame markers](docs/validation.md#vulkan-low-latency) on the game's swapchain.
+- [ ] M: Complete Reflex integration. Measure latency with pacing on and off, expose supported controls and verify the Streamline path required for frame generation.
 - [ ] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the notes](docs/nvidia-rtx.md#vulkan-support-by-feature).
 - [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
 - [ ] M: Multi Frame Generation on RTX 50.
@@ -193,8 +203,8 @@ Latency and frame generation:
 
 Very heavy packs at a comfortable frame rate. This is a main direction for the mod: run shaders that are too slow on their own, and let upscaling and frame generation make up the difference.
 
-- [ ] M: Pick two or three of the heaviest packs as targets and record their frame rate without help. Some need [compute programs](#run-more-packs) first.
-- [ ] M: Draw the pack below screen resolution and upscale it, to raise the real frame rate first. Input lag follows real frames, so frame generation alone would look smooth but feel slow.
+- [x] M: Record [native frame rates](docs/validation.md#heavy-pack-frame-rates) for Photon and Rethinking Voxels.
+- [x] M: Render both packs below display resolution with DLSS Quality and [compare real frame rates](docs/validation.md#heavy-pack-frame-rates). Rethinking Voxels gained about 20% in the test scene. Photon needs further profiling.
 - [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
 - [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 
@@ -237,3 +247,13 @@ Keep it fast. The goal is 144 FPS, which leaves 6.9 ms for a whole frame:
 - [ ] M: Use the cheaper distant shadows from [0.2.0](#match-and-beat-iris-and-sodium-in-speed).
 - [ ] M: Lower quality automatically when a frame goes over budget, without visible jumps.
 - [x] S: Choose a license for the pack. It uses Apache 2.0 like the rest of the project.
+
+## 1.0 — Final testing and first public release
+
+Run these checks on the release candidate and record the configurations, results and known limitations in [validation](docs/validation.md).
+
+- [ ] Build a compatibility matrix covering supported operating systems, GPUs, drivers, game versions, mods and shader packs. Verify fallbacks where optional features are unavailable.
+- [ ] Repeat the world effects checks on real GPUs on Windows and Linux, including image comparisons, Vulkan validation, resize, minimize, fullscreen, repeated reload and shutdown.
+- [ ] Repeat the 0.4.0 benchmarks on a low-end PC at 16 and 32 chunks, including flight, chunk loading and crowds of mobs. Compare CPU and GPU times with and without Sodium.
+- [ ] Repeat the Sodium and Iris comparisons across the selected packs and hardware. Check image quality, frame times and memory use.
+- [ ] Publish 1.0 after final testing.

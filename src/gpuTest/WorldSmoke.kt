@@ -251,6 +251,7 @@ object WorldSmoke {
             "smaa" -> smaa()
             "taa" -> taa()
             "dlss" -> dlss()
+            "dlsszip" -> dlssZip()
             "moving" -> moving()
             "motion" -> motion()
             "gtao" -> gtao()
@@ -264,7 +265,7 @@ object WorldSmoke {
             "sky" -> sky()
             "features" -> features()
             "cast" -> cast()
-            "speed", "power", "profile" -> speed()
+            "speed", "power", "profile", "heavy" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
                 packScene()

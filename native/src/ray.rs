@@ -4,7 +4,10 @@ use ash::{
     khr::acceleration_structure,
     vk::{self, Handle},
 };
+use cases::{Hit, INSTANCES, PICTURE, Scene, Shape};
 use std::{mem, ptr};
+
+mod cases;
 
 type Result<T> = std::result::Result<T, String>;
 fn api<T>(r: std::result::Result<T, vk::Result>) -> Result<T> {
@@ -25,11 +28,12 @@ pub struct Metrics {
     tlas: u64,
     scratch: u64,
     build_ns: Option<[i64; 2]>,
+    rays: u64,
 }
 
 impl Metrics {
     // Fixed JNI output. Bytes include allocation padding. Negative times mean unavailable.
-    pub fn values(&self) -> [i64; 5] {
+    pub fn values(&self) -> [i64; 6] {
         let [blas_ns, tlas_ns] = self.build_ns.unwrap_or([-1; 2]);
         [
             self.blas as i64,
@@ -37,6 +41,7 @@ impl Metrics {
             self.scratch as i64,
             blas_ns,
             tlas_ns,
+            self.rays as i64,
         ]
     }
 }
@@ -71,10 +76,25 @@ struct Probe {
     pipeline: vk::Pipeline,
     shader: vk::ShaderModule,
     fence: vk::Fence,
+    image: vk::Image,
+    image_memory: vk::DeviceMemory,
+    view: vk::ImageView,
+    /// Set while the GPU may still use the objects above.
+    in_flight: bool,
+}
+
+/// An acceleration structure and the aligned address of its scratch space.
+struct Structure {
+    handle: vk::AccelerationStructureKHR,
+    scratch: u64,
 }
 
 impl Drop for Probe {
     fn drop(&mut self) {
+        // Completion could not be established, so leaking is safer than freeing.
+        if self.in_flight {
+            return;
+        }
         // Only reached before submission or after the fence (including device loss).
         // Null handles cover partially constructed probes on all early exits.
         unsafe {
@@ -92,6 +112,9 @@ impl Drop for Probe {
             for &s in self.structures.iter().rev() {
                 self.rt.destroy_acceleration_structure(s, None);
             }
+            d.destroy_image_view(self.view, None);
+            d.destroy_image(self.image, None);
+            d.free_memory(self.image_memory, None);
             for b in &self.buffers {
                 d.destroy_buffer(b.handle, None);
                 d.free_memory(b.memory, None);
@@ -99,6 +122,29 @@ impl Drop for Probe {
         }
     }
 }
+
+fn memory_type(
+    memory: &vk::PhysicalDeviceMemoryProperties,
+    req: vk::MemoryRequirements,
+    flags: vk::MemoryPropertyFlags,
+) -> Result<u32> {
+    (0..memory.memory_type_count)
+        .find(|&i| {
+            req.memory_type_bits & (1 << i) != 0
+                && memory.memory_types[i as usize]
+                    .property_flags
+                    .contains(flags)
+        })
+        .ok_or_else(|| "No suitable memory for ray probe".into())
+}
+
+const COLOR: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
+    aspect_mask: vk::ImageAspectFlags::COLOR,
+    base_mip_level: 0,
+    level_count: 1,
+    base_array_layer: 0,
+    layer_count: 1,
+};
 
 fn aligned(address: u64, alignment: u64) -> Result<u64> {
     if address == 0 || !alignment.is_power_of_two() {
@@ -133,14 +179,7 @@ impl Probe {
             });
             let b = self.buffers.last_mut().unwrap();
             let req = d.get_buffer_memory_requirements(handle);
-            let index = (0..self.memory.memory_type_count)
-                .find(|&i| {
-                    req.memory_type_bits & (1 << i) != 0
-                        && self.memory.memory_types[i as usize]
-                            .property_flags
-                            .contains(flags)
-                })
-                .ok_or("No suitable memory for ray probe")?;
+            let index = memory_type(&self.memory, req, flags)?;
             let mut addr = vk::MemoryAllocateFlagsInfo::default()
                 .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
             let alloc = vk::MemoryAllocateInfo::default()
@@ -159,15 +198,18 @@ impl Probe {
         }
     }
 
-    fn input<T: Copy>(&mut self, data: &[T], alignment: u64) -> Result<u64> {
-        let bytes = mem::size_of_val(data) as u64;
+    fn input<T: Copy>(&mut self, data: &[T], alignment: u64) -> Result<(Buffer, u64)> {
+        // An empty scene still passes a valid address.
+        let bytes = (mem::size_of_val(data) as u64).max(1);
         let b = self.buffer(
             bytes + alignment - 1,
-            vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR,
+            vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+                | vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::TRANSFER_DST,
             true,
         )?;
         let address = aligned(b.address, alignment)?;
-        // Both callers supply fully initialized, tightly packed Vulkan input records.
+        // Every caller supplies fully initialized, tightly packed Vulkan input records.
         unsafe {
             let mapped =
                 api(self
@@ -176,32 +218,29 @@ impl Probe {
             ptr::copy_nonoverlapping(
                 data.as_ptr().cast::<u8>(),
                 mapped.cast::<u8>().add((address - b.address) as usize),
-                bytes as usize,
+                mem::size_of_val(data),
             );
             self.dev.unmap_memory(b.memory);
         }
-        Ok(address)
+        Ok((b, address))
     }
 
-    fn build(
+    /// Creates a structure with room for `count` primitives and its own scratch space.
+    fn allocate(
         &mut self,
-        cmd: vk::CommandBuffer,
         kind: vk::AccelerationStructureTypeKHR,
         geometry: vk::AccelerationStructureGeometryKHR<'_>,
-    ) -> Result<vk::AccelerationStructureKHR> {
+        count: u32,
+    ) -> Result<Structure> {
         use vk::BufferUsageFlags as U;
         let geometries = [geometry];
-        let mut info = vk::AccelerationStructureBuildGeometryInfoKHR::default()
-            .ty(kind)
-            .mode(vk::BuildAccelerationStructureModeKHR::BUILD)
-            .geometries(&geometries);
+        let info = build_info(kind, &geometries);
         let mut sizes = vk::AccelerationStructureBuildSizesInfoKHR::default();
-        // One primitive in each build. Separate scratch ranges remain live through the fence.
         unsafe {
             self.rt.get_acceleration_structure_build_sizes(
                 vk::AccelerationStructureBuildTypeKHR::DEVICE,
                 &info,
-                &[1],
+                &[count],
                 &mut sizes,
             );
             let storage = self.buffer(
@@ -226,28 +265,41 @@ impl Probe {
                 .size(sizes.acceleration_structure_size);
             let handle = api(self.rt.create_acceleration_structure(&create, None))?;
             self.structures.push(handle);
-            info.dst_acceleration_structure = handle;
-            info.scratch_data = vk::DeviceOrHostAddressKHR {
-                device_address: aligned(scratch.address, self.alignment)?,
-            };
-            let ranges = [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(1)];
-            if let Some(pool) = self.queries
-                && kind == vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL
-            {
-                self.dev
-                    .cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, pool, 0);
-            }
+            Ok(Structure {
+                handle,
+                scratch: aligned(scratch.address, self.alignment)?,
+            })
+        }
+    }
+
+    fn build(
+        &self,
+        cmd: vk::CommandBuffer,
+        kind: vk::AccelerationStructureTypeKHR,
+        geometry: vk::AccelerationStructureGeometryKHR<'_>,
+        target: &Structure,
+        count: u32,
+    ) {
+        let geometries = [geometry];
+        let mut info = build_info(kind, &geometries);
+        info.dst_acceleration_structure = target.handle;
+        info.scratch_data = vk::DeviceOrHostAddressKHR {
+            device_address: target.scratch,
+        };
+        let ranges = [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(count)];
+        unsafe {
             self.rt
                 .cmd_build_acceleration_structures(cmd, &[info], &[&ranges]);
-            if let Some(pool) = self.queries
-                && kind == vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL
-            {
-                self.dev
-                    .cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, 1);
-            }
+        }
+    }
+
+    /// Writes a timestamp, then orders everything after it behind the builds before it.
+    fn built(&self, cmd: vk::CommandBuffer, slot: u32) {
+        self.stamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, slot);
+        unsafe {
             self.dev.cmd_pipeline_barrier(
                 cmd,
-                // Keep later builds behind the BLAS timestamp as well as its writes.
+                // Keep later builds behind the timestamp as well as the writes.
                 vk::PipelineStageFlags::ALL_COMMANDS,
                 vk::PipelineStageFlags::ACCELERATION_STRUCTURE_BUILD_KHR
                     | vk::PipelineStageFlags::COMPUTE_SHADER,
@@ -258,89 +310,67 @@ impl Probe {
                 &[],
                 &[],
             );
-            Ok(handle)
         }
     }
 
-    fn scene(&mut self, cmd: vk::CommandBuffer) -> Result<[vk::AccelerationStructureKHR; 2]> {
-        use vk::AccelerationStructureTypeKHR as Kind;
-        let vertices = [-1.0f32, -1., 0., 1., -1., 0., 0., 1., 0.];
+    fn stamp(&self, cmd: vk::CommandBuffer, stage: vk::PipelineStageFlags, slot: u32) {
+        if let Some(pool) = self.queries {
+            unsafe { self.dev.cmd_write_timestamp(cmd, stage, pool, slot) };
+        }
+    }
+
+    /// Builds the BLAS of one shape and returns its address.
+    fn shape(&mut self, cmd: vk::CommandBuffer, shape: Shape) -> Result<u64> {
+        let kind = vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL;
+        let vertices = shape.vertices();
         let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
             .vertex_format(vk::Format::R32G32B32_SFLOAT)
             .vertex_stride(12)
-            .max_vertex(2)
+            .max_vertex(vertices.len() as u32 - 1)
             .vertex_data(vk::DeviceOrHostAddressConstKHR {
-                device_address: self.input(&vertices, 4)?,
+                device_address: self.input(&vertices, 4)?.1,
             })
             .index_type(vk::IndexType::NONE_KHR);
-        let blas = self.build(
-            cmd,
-            Kind::BOTTOM_LEVEL,
-            vk::AccelerationStructureGeometryKHR::default()
-                .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
-                .flags(vk::GeometryFlagsKHR::OPAQUE)
-                .geometry(vk::AccelerationStructureGeometryDataKHR { triangles }),
-        )?;
+        let geometry = vk::AccelerationStructureGeometryKHR::default()
+            .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
+            .flags(vk::GeometryFlagsKHR::OPAQUE)
+            .geometry(vk::AccelerationStructureGeometryDataKHR { triangles });
+        let count = vertices.len() as u32 / 3;
+        let blas = self.allocate(kind, geometry, count)?;
+        self.build(cmd, kind, geometry, &blas, count);
         // A BLAS address may be queried before execution. The build barrier orders the TLAS reads.
         let address = unsafe {
             self.rt.get_acceleration_structure_device_address(
                 &vk::AccelerationStructureDeviceAddressInfoKHR::default()
-                    .acceleration_structure(blas),
+                    .acceleration_structure(blas.handle),
             )
         };
         if address == 0 {
             return Err("Missing BLAS address".into());
         }
-        let mut scenes = [vk::AccelerationStructureKHR::null(); 2];
-        for (i, scene) in scenes.iter_mut().enumerate() {
-            let instance = vk::AccelerationStructureInstanceKHR {
-                transform: vk::TransformMatrixKHR {
-                    matrix: [1., 0., 0., i as f32 * 4., 0., 1., 0., 0., 0., 0., 1., 0.],
-                },
-                instance_custom_index_and_mask: vk::Packed24_8::new(0, 255),
-                instance_shader_binding_table_record_offset_and_flags: vk::Packed24_8::new(0, 0),
-                acceleration_structure_reference: vk::AccelerationStructureReferenceKHR {
-                    device_handle: address,
-                },
-            };
-            let instances = vk::AccelerationStructureGeometryInstancesDataKHR::default().data(
-                vk::DeviceOrHostAddressConstKHR {
-                    device_address: self.input(&[instance], 16)?,
-                },
-            );
-            *scene = self.build(
-                cmd,
-                Kind::TOP_LEVEL,
-                vk::AccelerationStructureGeometryKHR::default()
-                    .geometry_type(vk::GeometryTypeKHR::INSTANCES)
-                    .geometry(vk::AccelerationStructureGeometryDataKHR { instances }),
-            )?;
-        }
-        Ok(scenes)
+        Ok(address)
     }
 
-    fn dispatch(
-        &mut self,
-        cmd: vk::CommandBuffer,
-        code: &[u32],
-        scenes: [vk::AccelerationStructureKHR; 2],
-        result: Buffer,
-    ) -> Result<()> {
+    fn pipeline(&mut self, code: &[u32], sets: u32) -> Result<()> {
         use vk::DescriptorType as T;
-        let types = [T::ACCELERATION_STRUCTURE_KHR, T::STORAGE_BUFFER];
-        let bindings = [0, 1].map(|i| {
+        let types = [
+            T::ACCELERATION_STRUCTURE_KHR,
+            T::STORAGE_BUFFER,
+            T::STORAGE_BUFFER,
+            T::STORAGE_IMAGE,
+        ];
+        let bindings: [_; 4] = std::array::from_fn(|i| {
             vk::DescriptorSetLayoutBinding::default()
-                .binding(i)
-                .descriptor_type(types[i as usize])
+                .binding(i as u32)
+                .descriptor_type(types[i])
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::COMPUTE)
         });
         let sizes = types.map(|ty| vk::DescriptorPoolSize {
             ty,
-            descriptor_count: 2,
+            descriptor_count: sets,
         });
         let d = &self.dev;
-        // Each immutable descriptor set writes its own pair of words in the readback buffer.
         unsafe {
             self.layout = api(d.create_descriptor_set_layout(
                 &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
@@ -349,13 +379,8 @@ impl Probe {
             self.descriptors = api(d.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .pool_sizes(&sizes)
-                    .max_sets(2),
+                    .max_sets(sets),
                 None,
-            ))?;
-            let sets = api(d.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(self.descriptors)
-                    .set_layouts(&[self.layout; 2]),
             ))?;
             let push = [vk::PushConstantRange::default()
                 .stage_flags(vk::ShaderStageFlags::COMPUTE)
@@ -386,40 +411,205 @@ impl Probe {
                         return Err(format!("Ray pipeline error {}", e.as_raw()));
                     }
                 };
+        }
+        Ok(())
+    }
+
+    fn create_image(&mut self) -> Result<()> {
+        use vk::ImageUsageFlags as U;
+        let format = vk::Format::R8G8B8A8_UNORM;
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format)
+            .extent(picture_extent())
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .usage(U::STORAGE | U::TRANSFER_SRC | U::TRANSFER_DST);
+        let d = &self.dev;
+        // Each handle is stored before the next fallible call, so Drop frees all of them.
+        unsafe {
+            self.image = api(d.create_image(&info, None))?;
+            let req = d.get_image_memory_requirements(self.image);
+            let flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+            let alloc = vk::MemoryAllocateInfo::default()
+                .allocation_size(req.size)
+                .memory_type_index(memory_type(&self.memory, req, flags)?);
+            self.image_memory = api(d.allocate_memory(&alloc, None))?;
+            api(d.bind_image_memory(self.image, self.image_memory, 0))?;
+            let view = vk::ImageViewCreateInfo::default()
+                .image(self.image)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(format)
+                .subresource_range(COLOR);
+            self.view = api(d.create_image_view(&view, None))?;
+        }
+        Ok(())
+    }
+
+    fn image_barrier(
+        &self,
+        cmd: vk::CommandBuffer,
+        from: (vk::PipelineStageFlags, vk::AccessFlags, vk::ImageLayout),
+        to: (vk::PipelineStageFlags, vk::AccessFlags),
+    ) {
+        let barrier = vk::ImageMemoryBarrier::default()
+            .src_access_mask(from.1)
+            .dst_access_mask(to.1)
+            .old_layout(from.2)
+            .new_layout(vk::ImageLayout::GENERAL)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(self.image)
+            .subresource_range(COLOR);
+        let none = vk::DependencyFlags::empty();
+        unsafe {
+            self.dev
+                .cmd_pipeline_barrier(cmd, from.0, to.0, none, &[], &[], &[barrier]);
+        }
+    }
+
+    /// Fills the image with a color that is neither a hit nor a miss.
+    fn clear_image(&self, cmd: vk::CommandBuffer) {
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        self.image_barrier(
+            cmd,
+            (S::TOP_OF_PIPE, A::empty(), L::UNDEFINED),
+            (S::TRANSFER, A::TRANSFER_WRITE),
+        );
+        let clear = vk::ClearColorValue { float32: [0.0; 4] };
+        unsafe {
+            self.dev
+                .cmd_clear_color_image(cmd, self.image, L::GENERAL, &clear, &[COLOR]);
+        }
+        self.image_barrier(
+            cmd,
+            (S::TRANSFER, A::TRANSFER_WRITE, L::GENERAL),
+            (S::COMPUTE_SHADER, A::SHADER_WRITE),
+        );
+    }
+
+    /// Copies the finished picture into a host buffer.
+    fn copy_image(&mut self, cmd: vk::CommandBuffer) -> Result<Buffer> {
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        let [width, height] = PICTURE;
+        let blank = vec![[0u8; 4]; (width * height) as usize];
+        let pixels = self.input(&blank, 1)?.0;
+        self.image_barrier(
+            cmd,
+            (S::COMPUTE_SHADER, A::SHADER_WRITE, L::GENERAL),
+            (S::TRANSFER, A::TRANSFER_READ),
+        );
+        let region = vk::BufferImageCopy::default()
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_extent(picture_extent());
+        unsafe {
+            self.dev.cmd_copy_image_to_buffer(
+                cmd,
+                self.image,
+                L::GENERAL,
+                pixels.handle,
+                &[region],
+            );
+            self.dev.cmd_pipeline_barrier(
+                cmd,
+                S::TRANSFER,
+                S::HOST,
+                vk::DependencyFlags::empty(),
+                &[vk::MemoryBarrier::default()
+                    .src_access_mask(A::TRANSFER_WRITE)
+                    .dst_access_mask(A::HOST_READ)],
+                &[],
+                &[],
+            );
+        }
+        Ok(pixels)
+    }
+
+    /// Reads plain values that the GPU wrote before the fence.
+    fn read<T: Copy>(&self, from: Buffer, into: &mut [T]) -> Result<()> {
+        unsafe {
+            let map = api(self.dev.map_memory(
+                from.memory,
+                0,
+                vk::WHOLE_SIZE,
+                vk::MemoryMapFlags::empty(),
+            ))?;
+            ptr::copy_nonoverlapping(map.cast::<T>(), into.as_mut_ptr(), into.len());
+            self.dev.unmap_memory(from.memory);
+        }
+        Ok(())
+    }
+
+    /// Records one ray per invocation and returns the buffer that receives the hits.
+    fn dispatch(
+        &mut self,
+        cmd: vk::CommandBuffer,
+        scene: &Scene,
+        tlas: vk::AccelerationStructureKHR,
+    ) -> Result<Buffer> {
+        use vk::DescriptorType as T;
+        let rays = self.input(&scene.rays, 1)?.0;
+        let result = self.input(&vec![Hit::UNWRITTEN; scene.rays.len()], 1)?.0;
+        let d = &self.dev;
+        unsafe {
+            let set = api(d.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(self.descriptors)
+                    .set_layouts(&[self.layout]),
+            ))?[0];
+            let structures = [tlas];
+            let mut top = vk::WriteDescriptorSetAccelerationStructureKHR::default()
+                .acceleration_structures(&structures);
+            let buffers = [rays, result].map(|b| {
+                [vk::DescriptorBufferInfo::default()
+                    .buffer(b.handle)
+                    .range(vk::WHOLE_SIZE)]
+            });
+            let image = [vk::DescriptorImageInfo::default()
+                .image_view(self.view)
+                .image_layout(vk::ImageLayout::GENERAL)];
+            let write = vk::WriteDescriptorSet::default().dst_set(set);
+            d.update_descriptor_sets(
+                &[
+                    write
+                        .dst_binding(0)
+                        .descriptor_type(T::ACCELERATION_STRUCTURE_KHR)
+                        .descriptor_count(1)
+                        .push_next(&mut top),
+                    write
+                        .dst_binding(1)
+                        .descriptor_type(T::STORAGE_BUFFER)
+                        .buffer_info(&buffers[0]),
+                    write
+                        .dst_binding(2)
+                        .descriptor_type(T::STORAGE_BUFFER)
+                        .buffer_info(&buffers[1]),
+                    write
+                        .dst_binding(3)
+                        .descriptor_type(T::STORAGE_IMAGE)
+                        .image_info(&image),
+                ],
+                &[],
+            );
             let point = vk::PipelineBindPoint::COMPUTE;
             d.cmd_bind_pipeline(cmd, point, self.pipeline);
-            for (i, &set) in sets.iter().enumerate() {
-                let mut scene = vk::WriteDescriptorSetAccelerationStructureKHR::default()
-                    .acceleration_structures(&scenes[i..=i]);
-                let out = [vk::DescriptorBufferInfo::default()
-                    .buffer(result.handle)
-                    .range(16)];
-                d.update_descriptor_sets(
-                    &[
-                        vk::WriteDescriptorSet::default()
-                            .dst_set(set)
-                            .dst_binding(0)
-                            .descriptor_type(types[0])
-                            .descriptor_count(1)
-                            .push_next(&mut scene),
-                        vk::WriteDescriptorSet::default()
-                            .dst_set(set)
-                            .dst_binding(1)
-                            .descriptor_type(types[1])
-                            .buffer_info(&out),
-                    ],
-                    &[],
-                );
-                d.cmd_bind_descriptor_sets(cmd, point, self.pipeline_layout, 0, &[set], &[]);
-                d.cmd_push_constants(
-                    cmd,
-                    self.pipeline_layout,
-                    vk::ShaderStageFlags::COMPUTE,
-                    0,
-                    &(i as u32 * 2).to_ne_bytes(),
-                );
-                d.cmd_dispatch(cmd, 2, 1, 1);
-            }
+            d.cmd_bind_descriptor_sets(cmd, point, self.pipeline_layout, 0, &[set], &[]);
+            // Zero keeps the image as it is.
+            let width = if scene.picture { PICTURE[0] } else { 0 };
+            d.cmd_push_constants(
+                cmd,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &width.to_ne_bytes(),
+            );
+            d.cmd_dispatch(cmd, scene.rays.len() as u32, 1, 1);
             d.cmd_pipeline_barrier(
                 cmd,
                 vk::PipelineStageFlags::COMPUTE_SHADER,
@@ -432,83 +622,165 @@ impl Probe {
                 &[],
             );
         }
-        Ok(())
+        Ok(result)
     }
 
-    fn run(mut self, queue: vk::Queue, family: u32, code: &[u32]) -> Result<(String, Metrics)> {
-        // Synchronous opt-in diagnostic only. No game buffers or command pools are touched.
+    /// Submits and waits, so the next scene may reuse the structures of this one.
+    fn submit(&mut self, queue: vk::Queue, cmd: vk::CommandBuffer) -> Result<()> {
+        let d = &self.dev;
         unsafe {
-            self.pool = api(self.dev.create_command_pool(
-                &vk::CommandPoolCreateInfo::default().queue_family_index(family),
-                None,
-            ))?;
-            let cmd = api(self.dev.allocate_command_buffers(
-                &vk::CommandBufferAllocateInfo::default()
-                    .command_pool(self.pool)
-                    .level(vk::CommandBufferLevel::PRIMARY)
-                    .command_buffer_count(1),
-            ))?[0];
-            api(self.dev.begin_command_buffer(
-                cmd,
-                &vk::CommandBufferBeginInfo::default()
-                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
-            ))?;
-            if let Some(pool) = self.queries {
-                self.dev.cmd_reset_query_pool(cmd, pool, 0, 3);
-            }
-            let scenes = self.scene(cmd)?;
-            if let Some(pool) = self.queries {
-                self.dev
-                    .cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, 2);
-            }
-            let result = self.buffer(16, vk::BufferUsageFlags::STORAGE_BUFFER, true)?;
-            self.dispatch(cmd, code, scenes, result)?;
-            api(self.dev.end_command_buffer(cmd))?;
-            self.fence = api(self.dev.create_fence(&vk::FenceCreateInfo::default(), None))?;
-            let d = &self.dev;
-            let map = api(d.map_memory(result.memory, 0, 16, vk::MemoryMapFlags::empty()))?
-                .cast::<[u32; 4]>();
-            map.write([u32::MAX; 4]);
-            d.unmap_memory(result.memory);
+            api(d.reset_fences(&[self.fence]))?;
             api(d.queue_submit(
                 queue,
                 &[vk::SubmitInfo::default().command_buffers(&[cmd])],
                 self.fence,
             ))?;
             if let Err(e) = d.wait_for_fences(&[self.fence], true, u64::MAX) {
-                // Never destroy in-flight resources on a failed host wait.
-                if e != vk::Result::ERROR_DEVICE_LOST
-                    && let Err(other) = d.queue_wait_idle(queue)
-                    && other != vk::Result::ERROR_DEVICE_LOST
-                {
-                    mem::forget(self);
-                }
+                self.in_flight = e != vk::Result::ERROR_DEVICE_LOST
+                    && d.queue_wait_idle(queue)
+                        .is_err_and(|other| other != vk::Result::ERROR_DEVICE_LOST);
                 return Err(format!("Ray fence error {}", e.as_raw()));
             }
-            let map = api(d.map_memory(result.memory, 0, 16, vk::MemoryMapFlags::empty()))?
-                .cast::<[u32; 4]>();
-            let hits = map.read();
-            d.unmap_memory(result.memory);
-            if let Some(pool) = self.queries {
-                let mut ticks = [0u64; 3];
-                // The submission fence already completed. Never wait again for optional data.
-                if d.get_query_pool_results(pool, 0, &mut ticks, vk::QueryResultFlags::TYPE_64)
-                    .is_ok()
-                {
-                    self.metrics.build_ns =
-                        build_times(ticks, self.timestamp_bits, self.timestamp_period);
-                }
-            }
-            Ok((verify(hits)?, self.metrics))
         }
+        Ok(())
+    }
+
+    /// Adds the build times of the submission that just completed.
+    fn time(&self, total: Option<[i64; 2]>) -> Option<[i64; 2]> {
+        let mut ticks = [0u64; 3];
+        // The submission fence already completed. Never wait again for optional data.
+        unsafe {
+            self.dev
+                .get_query_pool_results(self.queries?, 0, &mut ticks, vk::QueryResultFlags::TYPE_64)
+                .ok()?;
+        }
+        let [blas, tlas] = build_times(ticks, self.timestamp_bits, self.timestamp_period)?;
+        total.map(|[b, t]| [b + blas, t + tlas])
+    }
+
+    fn run(mut self, queue: vk::Queue, family: u32, code: &[u32]) -> Result<(String, Metrics)> {
+        let scenes = cases::scenes();
+        let kind = vk::AccelerationStructureTypeKHR::TOP_LEVEL;
+        // Every scene rebuilds this one in place, so stale instances would show up as hits.
+        // Sizes depend on the count alone, so the structure exists before its first instances.
+        let top = self.allocate(kind, instances(0), INSTANCES as u32)?;
+        self.create_image()?;
+        self.pipeline(code, scenes.len() as u32)?;
+        let mut shapes = [0; 2];
+        let mut times = Some([0; 2]);
+        // Synchronous opt-in diagnostic only. No game buffers or command pools are touched.
+        unsafe {
+            self.fence = api(self.dev.create_fence(&vk::FenceCreateInfo::default(), None))?;
+            self.pool = api(self.dev.create_command_pool(
+                &vk::CommandPoolCreateInfo::default().queue_family_index(family),
+                None,
+            ))?;
+            for (i, scene) in scenes.iter().enumerate() {
+                let cmd = api(self.dev.allocate_command_buffers(
+                    &vk::CommandBufferAllocateInfo::default()
+                        .command_pool(self.pool)
+                        .level(vk::CommandBufferLevel::PRIMARY)
+                        .command_buffer_count(1),
+                ))?[0];
+                api(self.dev.begin_command_buffer(
+                    cmd,
+                    &vk::CommandBufferBeginInfo::default()
+                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                ))?;
+                if let Some(pool) = self.queries {
+                    self.dev.cmd_reset_query_pool(cmd, pool, 0, 3);
+                }
+                self.stamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, 0);
+                // Later scenes place the shapes that the first submission built.
+                if i == 0 {
+                    shapes = [
+                        self.shape(cmd, Shape::Triangle)?,
+                        self.shape(cmd, Shape::Cube)?,
+                    ];
+                }
+                self.built(cmd, 1);
+                let placed: Vec<_> = scene
+                    .instances
+                    .iter()
+                    .map(|instance| {
+                        let [x, y, z] = instance.offset;
+                        vk::AccelerationStructureInstanceKHR {
+                            transform: vk::TransformMatrixKHR {
+                                matrix: [1., 0., 0., x, 0., 1., 0., y, 0., 0., 1., z],
+                            },
+                            instance_custom_index_and_mask: vk::Packed24_8::new(instance.id, 255),
+                            instance_shader_binding_table_record_offset_and_flags:
+                                vk::Packed24_8::new(0, 0),
+                            acceleration_structure_reference:
+                                vk::AccelerationStructureReferenceKHR {
+                                    device_handle: shapes[instance.shape as usize],
+                                },
+                        }
+                    })
+                    .collect();
+                let address = self.input(&placed, 16)?.1;
+                self.build(cmd, kind, instances(address), &top, placed.len() as u32);
+                self.built(cmd, 2);
+                if i == 0 {
+                    self.clear_image(cmd);
+                }
+                let result = self.dispatch(cmd, scene, top.handle)?;
+                let picture = if scene.picture {
+                    Some(self.copy_image(cmd)?)
+                } else {
+                    None
+                };
+                api(self.dev.end_command_buffer(cmd))?;
+                self.submit(queue, cmd)?;
+                times = self.time(times);
+
+                if let Some(buffer) = picture {
+                    let mut pixels = vec![[0u8; 4]; scene.rays.len()];
+                    self.read(buffer, &mut pixels)?;
+                    cases::verify_picture(&pixels)?;
+                } else {
+                    let mut hits = vec![Hit::UNWRITTEN; scene.rays.len()];
+                    self.read(result, &mut hits)?;
+                    scene.verify(&hits)?;
+                }
+                self.metrics.rays += scene.rays.len() as u64;
+            }
+        }
+        self.metrics.build_ns = times;
+        let rays = self.metrics.rays;
+        let report = format!("Ray Query {rays}/{rays} in {} scenes", scenes.len());
+        Ok((report, self.metrics))
     }
 }
 
-fn verify(hits: [u32; 4]) -> Result<String> {
-    if hits != [1, 0, 0, 1] {
-        return Err(format!("Unexpected Ray Query results {hits:?}"));
+fn picture_extent() -> vk::Extent3D {
+    let [width, height] = PICTURE;
+    vk::Extent3D {
+        width,
+        height,
+        depth: 1,
     }
-    Ok(format!("Ray Query {hits:?}"))
+}
+
+fn build_info<'a>(
+    kind: vk::AccelerationStructureTypeKHR,
+    geometries: &'a [vk::AccelerationStructureGeometryKHR<'a>],
+) -> vk::AccelerationStructureBuildGeometryInfoKHR<'a> {
+    vk::AccelerationStructureBuildGeometryInfoKHR::default()
+        .ty(kind)
+        .mode(vk::BuildAccelerationStructureModeKHR::BUILD)
+        .geometries(geometries)
+}
+
+fn instances(address: u64) -> vk::AccelerationStructureGeometryKHR<'static> {
+    let instances = vk::AccelerationStructureGeometryInstancesDataKHR::default().data(
+        vk::DeviceOrHostAddressConstKHR {
+            device_address: address,
+        },
+    );
+    vk::AccelerationStructureGeometryKHR::default()
+        .geometry_type(vk::GeometryTypeKHR::INSTANCES)
+        .geometry(vk::AccelerationStructureGeometryDataKHR { instances })
 }
 
 /// # Safety
@@ -612,6 +884,10 @@ pub unsafe fn trace(args: [i64; 6], bytes: &[u8]) -> Result<(String, Metrics)> {
             pipeline: vk::Pipeline::null(),
             shader: vk::ShaderModule::null(),
             fence: vk::Fence::null(),
+            image: vk::Image::null(),
+            image_memory: vk::DeviceMemory::null(),
+            view: vk::ImageView::null(),
+            in_flight: false,
         }
         .run(vk::Queue::from_raw(queue as u64), family, &words)
     }
@@ -629,7 +905,7 @@ mod tests {
     fn missing_timestamps_are_distinct_from_zero() {
         assert_eq!(build_times([0; 3], 0, 1.0), None);
         assert_eq!(build_times([0; 3], 64, 0.0), None);
-        assert_eq!(Metrics::default().values(), [0, 0, 0, -1, -1]);
+        assert_eq!(Metrics::default().values(), [0, 0, 0, -1, -1, 0]);
     }
     #[test]
     fn scratch_alignment() {
@@ -638,12 +914,5 @@ mod tests {
         assert!(aligned(0, 256).is_err());
         assert!(aligned(u64::MAX, 256).is_err());
         assert!(aligned(1, 3).is_err());
-    }
-    #[test]
-    fn requires_both_transforms() {
-        assert!(verify([1, 0, 0, 1]).is_ok());
-        for invalid in [[1, 0, 1, 0], [0; 4], [1; 4], [u32::MAX; 4]] {
-            assert!(verify(invalid).is_err());
-        }
     }
 }

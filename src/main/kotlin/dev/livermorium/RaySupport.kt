@@ -32,7 +32,7 @@ object RaySupport {
     internal var features = emptyList<Feature>()
         private set
     internal data class Metrics(val blasBytes: Long, val tlasBytes: Long, val scratchBytes: Long,
-                                val blasNs: Long, val tlasNs: Long)
+                                val blasNs: Long, val tlasNs: Long, val rays: Long)
     internal var metrics: Metrics? = null
         private set
 
@@ -71,33 +71,52 @@ object RaySupport {
         val vk = device.vkDevice()
         val physical = vk.physicalDevice
         val queue = device.graphicsQueue()
+        val report = trace(longArrayOf(
+            VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
+            physical.instance.address(), physical.address(), vk.address(),
+            queue.vkQueue().address(), queue.queueFamilyIndex().toLong()
+        ))
+        metrics?.let { LoggerFactory.getLogger("Livermorium").info("Ray probe {}", it) }
+        return report
+    }
+
+    // The caller owns the device and keeps its queue idle. The headless test passes its own.
+    internal fun trace(handles: LongArray): String {
         val code = compileShader("ray-test.comp", shaderc_compute_shader, """
             #version 460
             #extension GL_EXT_ray_query : require
             layout(local_size_x=1) in;
+            struct Ray { vec3 origin; float near; vec3 direction; float far; };
+            struct Hit { uint instance; uint primitive; float distance; };
             layout(set=0,binding=0) uniform accelerationStructureEXT scene;
-            layout(set=0,binding=1,std430) writeonly buffer Output { uint hits[]; };
-            layout(push_constant) uniform Offset { uint base; };
+            layout(set=0,binding=1,std430) readonly buffer Input { Ray rays[]; };
+            layout(set=0,binding=2,std430) writeonly buffer Output { Hit hits[]; };
+            layout(set=0,binding=3,rgba8) writeonly uniform image2D picture;
+            layout(push_constant) uniform Target { uint width; };
             void main() {
                 uint lane = gl_GlobalInvocationID.x;
-                vec3 origin = vec3(4.0 * float(lane), 0.0, 1.0);
+                Ray r = rays[lane];
                 rayQueryEXT ray;
                 rayQueryInitializeEXT(ray, scene, gl_RayFlagsOpaqueEXT, 255u,
-                    origin, 0.001, vec3(0.0, 0.0, -1.0), 2.0);
+                    r.origin, r.near, r.direction, r.far);
                 while (rayQueryProceedEXT(ray)) {}
-                hits[base + lane] = rayQueryGetIntersectionTypeEXT(ray, true)
-                    == gl_RayQueryCommittedIntersectionTriangleEXT ? 1u : 0u;
+                Hit hit = Hit(0xffffffffu, 0u, 0.0);
+                vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+                if (rayQueryGetIntersectionTypeEXT(ray, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+                    hit = Hit(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(ray, true)),
+                        uint(rayQueryGetIntersectionPrimitiveIndexEXT(ray, true)),
+                        rayQueryGetIntersectionTEXT(ray, true));
+                    // Two triangles make one side of a block.
+                    color = vec4(float(hit.instance) / 255.0, float(hit.primitive / 2u) / 255.0, 1.0, 1.0);
+                }
+                hits[lane] = hit;
+                if (width != 0u) imageStore(picture, ivec2(lane % width, lane / width), color);
             }
         """.trimIndent())
-        val values = LongArray(5)
-        val report = Native.trace(longArrayOf(
-            VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
-            physical.instance.address(), physical.address(), vk.address(),
-            queue.vkQueue().address(), queue.queueFamilyIndex().toLong()
-        ), code, values)
+        val values = LongArray(6)
+        val report = Native.trace(handles, code, values)
         if (!report.startsWith("Error:")) {
-            metrics = Metrics(values[0], values[1], values[2], values[3], values[4])
-            LoggerFactory.getLogger("Livermorium").info("Ray probe {}", metrics)
+            metrics = Metrics(values[0], values[1], values[2], values[3], values[4], values[5])
         }
         return report
     }
