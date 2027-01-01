@@ -848,21 +848,51 @@ The active runs lasted six seconds per row and the fixed control lasted three. B
 
 After merging the low latency work, a second run gave the same widths, and the FSR 1 and DLSS tests passed again. Another run added `-PrunSuffix=val` and the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances). It reported nothing in Livermorium's own commands. It did report two write-after-write hazards on `nv.ngx.dlss.resource` images, where NVIDIA's library changes the layout of its own image and then clears it. The image showed no visible fault. AMD and Intel GPUs were not tested.
 
-## AMD FSR 3.1 start
+## AMD FSR 3.1
 
-Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, FSR SDK 2.4.0. Fetch the library with `scripts/fsr-sdk.ps1`, then run `runClient -PgpuTest -PworldTest=fsr3 -Pfsr=.tmp/fsr-sdk/Kits/FidelityFX/signedbin` with the Gradle wrapper. The test starts and stops FSR between frames of a running world with Sunlight, then once more after a resource reload.
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, FSR SDK 2.4.0, FSR 3.1.6. Fetch the library with `scripts/fsr-sdk.ps1`, then run `runClient -PgpuTest -PworldTest=<test> -Pfsr=.tmp/fsr-sdk/Kits/FidelityFX/signedbin` with the Gradle wrapper. A build with the DLSS SDK adds DLSS to the comparison.
 
-| World | Output | GPU memory reported by FSR |
+`fsr3` compares a still view at 854×480 with the same view at full size after 80 frames of TAA. The numbers are the mean difference of the green channel in steps of 255, so lower is better. Turning and walking compare a frame in motion with the same mode at rest.
+
+| Mode | World width | From full size | Turning | Walking |
+| --- | --- | --- | --- | --- |
+| FSR 3.1 native | 854 | 0.69 | 0.93 | 0.97 |
+| FSR 3.1 Quality | 568 | 0.89 | 1.12 | 1.09 |
+| FSR 3.1 Balanced | 502 | 1.07 | 1.13 | 1.09 |
+| FSR 3.1 Performance | 426 | 1.37 | 1.17 | 1.06 |
+| DLAA | 854 | 0.39 | 0.53 | 0.71 |
+| DLSS Quality | 568 | 0.65 | 0.59 | 0.73 |
+| DLSS Balanced | 494 | 0.79 | 0.62 | 0.76 |
+| DLSS Performance | 428 | 0.87 | 0.59 | 0.67 |
+| TAA and FSR 1 Quality | 568 | 1.75 | 1.48 | 1.68 |
+| TAA and FSR 1 Balanced | 502 | 1.95 | 1.51 | 1.58 |
+| TAA and FSR 1 Performance | 426 | 2.30 | 1.49 | 1.56 |
+
+FSR 3.1 is about twice as close to the full-size image as TAA with FSR 1, and DLSS is closer still. In the screenshots, FSR leaves slightly rough edges where DLSS draws smooth ones. TAA makes the full-size image, which may favor TAA.
+
+The signs were checked by reversing them. A reversed camera offset raised Quality from 0.90 to at least 1.41, and reversed motion raised walking from about 1.1 to 3.0. Automatic exposure changed the results by less than 0.03.
+
+`fsr3time` measures GPU time with the motion pass, while nothing else uses the GPU. Each value is one reading in milliseconds.
+
+| Mode | 1920×1080 | 3840×2160 |
 | --- | --- | --- |
-| 427×240 | 854×480 | 12 MB |
-| 1280×720 | 1920×1080 | 79 MB |
-| 1920×1080 | 3840×2160 | 236 MB |
+| FSR 3.1 native | 0.90 | 2.63 |
+| FSR 3.1 Quality | 0.55 | 2.05 |
+| FSR 3.1 Balanced | 0.52 | 1.89 |
+| FSR 3.1 Performance | 0.48 | 1.76 |
+| DLAA | 1.07 | 3.01 |
+| DLSS Quality | 1.06 | 3.88 |
+| DLSS Balanced | 1.13 | 4.08 |
+| DLSS Performance | 1.31 | 5.12 |
+| TAA, FSR 1 Quality and sharpening | 0.19 | 0.80 |
 
-The library offered 3.1.6 and 2.3.4, and 3.1.6 ran each time. The very first start took 1.3 seconds, and 0.8 seconds after the features changed. Every other start without the validation layer took 7 to 16 ms, also in a new client, probably because the driver had cached the programs by then. The world kept rendering, and the client shut down normally.
+These are the costs of upscaling alone, not of the whole frame. FSR reported 75 MiB of GPU memory for Quality at 1920×1080 and 293 MiB at 3840×2160. Its first start took 85 ms in this run and later ones 7 to 15 ms. Before the driver had cached the programs, an earlier run took 1.3 seconds.
 
-With the Khronos validation layer and the [two synchronization variables](#blocks-overlaps-and-moved-instances), starting failed at first because two features were not enabled. With [both requested](architecture.md#amd-fsr-31), the same run passed without errors or hazards.
+`fsr3effects` runs FSR 3.1 native and Quality with Sunlight, the Livermorium pack, RTX and Amber. It then passes six resizes, a resource reload, sharpening, split view, a pause and shutdown with FSR active. All of it passed.
 
-Nothing was upscaled, so image quality, GPU time and the library's drawing commands are untested. AMD and Intel GPUs were not tested either.
+With the Khronos validation layer and the [two synchronization variables](#blocks-overlaps-and-moved-instances), `fsr3effects` reported nothing. `fsr3` reported one hazard inside NVIDIA's own DLSS images, which is [already known](#dynamic-resolution). The storage format warnings of AMD's issue 220 did not appear. The DLSS, DLSS with ZIP packs, dynamic resolution and FSR 1 tests passed again after the shared code moved.
+
+Not tested: AMD and Intel GPUs, particles and moving mobs under FSR 3.1, packs other than Amber, minimize and fullscreen.
 
 ## NVIDIA DLSS
 
