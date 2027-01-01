@@ -64,11 +64,24 @@ Build this in parallel with the ray-query experiment. Keep one documented conven
 
 ### Vulkan low latency
 
-The experimental Reflex path uses [VK_NV_low_latency2](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_low_latency2.html) through the game's LWJGL bindings. The launch flag gates all three mixins. RenderPearl checks the optional device extensions, present ID feature and timeline semaphore feature. It retains ownership of the device, queues and swapchain. The surface hook adds latency information to the existing creation call only when the feature set is enabled and the creation chain is empty. DXGI has no Vulkan swapchain to attach to.
+Reflex uses [VK_NV_low_latency2](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_low_latency2.html) through the game's LWJGL bindings. The mode is a saved setting for all effects. RenderPearl checks the optional device extensions, present ID feature and timeline semaphore feature. It retains ownership of the device, queues and swapchain. The surface hook adds latency information to the existing creation call only when Reflex is on, the feature set is enabled and the creation chain is empty. Turning Reflex on for the first time asks the game for a new swapchain. Later changes only set the driver's sleep mode. With Reflex off no frame is marked or delayed. DXGI has no Vulkan swapchain to attach to.
 
 The render thread owns a timeline semaphore per active swapchain. Before polling input, [vkLatencySleepNV](https://docs.vulkan.org/refpages/latest/refpages/source/vkLatencySleepNV.html) asks the driver when to proceed. The client waits for the signal before marking simulation and input. A frame advances through rendering, command submission and present. Repeated polls without a present do not schedule another sleep. Frame IDs continue across resizes. Present IDs are attached only to a single swapchain with no existing extension chain. Queue submissions use implicit attribution.
 
-If the 100 ms wait expires, pacing stops for the session. The surface hook drains any outstanding signal before freeing the semaphore after the game's queue wait and before swapchain destruction. The driver reports are diagnostic only. [vkGetLatencyTimingsNV](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetLatencyTimingsNV.html) returns timestamps for previous frames, which can be absent after a resize. They do not measure the time from a physical input to a change on the display.
+If the 100 ms wait expires, the frame continues, and no new sleep starts until the driver signals the old one. Pacing stops for the session after five seconds without a signal. The surface hook waits up to a second for an outstanding signal before freeing the semaphore, after the game's queue wait and before swapchain destruction. If none comes, the semaphore is leaked instead of being destroyed in use. The driver reports are diagnostic only. [vkGetLatencyTimingsNV](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetLatencyTimingsNV.html) returns timestamps for previous frames, which can be absent after a resize. They do not measure the time from a physical input to a change on the display.
+
+### Streamline path for frame generation
+
+Checked on 2027-01-01 in the documentation and source of Streamline 2.14.0 at [the same revision](https://github.com/NVIDIA-RTX/Streamline/tree/625db07d4bca5abc67d781c42af7e7fb0761f1b6). No Streamline library has been run in Livermorium.
+
+- **The path exists.** `sl.reflex` uses the same `VK_NV_low_latency2` extension and needs no device or swapchain of its own. It adds the low latency structure to the game's swapchain, or accepts one that is already there.
+- **Our Reflex code cannot stay on with it.** The DLSS-G guide rejects any Reflex integration that does not go through Streamline. `slReflexSleep` and `slPCLSetMarker` would replace our calls at the same points of the frame. Streamline also wants the calls while Reflex is off. Only one of the two may own pacing.
+- **It must start before the device.** `slInit` comes before `vkCreateDevice`. Extensions, features and extra queues from `slGetFeatureRequirements` have to be requested there, so this depends on the startup choice and not on a later menu change. Without a separate optical flow queue, DLSS-G uses a slower interop mode.
+- **Eight Vulkan calls go through Streamline:** present, acquire, swapchain creation, destruction and images, device idle, and Win32 surface creation and destruction. RenderPearl makes most of these calls where a mixin can redirect them. SDL creates the surface itself, so that call needs another solution. This is the main open question.
+- **Turning it off matters.** Frame generation has to be off during resize and fullscreen changes, and the swapchain should be recreated afterwards.
+- **License.** The source is MIT. The DLSS-G plugin comes only as a prebuilt library and needs its own review.
+
+The next step is to run `sl.reflex` alone on the game's device and repeat [the latency test](validation.md#reflex-latency).
 
 ### Vulkan support by feature
 

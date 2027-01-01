@@ -829,16 +829,35 @@ With the same hardware and settings, run `runClient -PgpuTest -PworldTest=life -
 
 The largest observed difference was one step at 640×480, 1100×620 and 854×480, after closing settings and after each of three resource reloads. With the HUD hidden, the transparent target was all zero, the white target stayed white and RGB matched exactly. The blurred settings screen returned no HUD layer. The client completed dimension changes and shutdown. This checks reconstruction on the current frame only. It does not measure the cost of continuous capture or test generated frames.
 
-The same checks passed again together with low latency pacing and dynamic resolution, once without Reflex and once each with Vulkan and DXGI presentation and `-Preflex`. The largest difference stayed at one step. The run without Reflex used the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances), which reported no errors or hazards. Minimize, fullscreen, and AMD and Intel GPUs were not tested.
+The same checks passed again together with low latency pacing and dynamic resolution, once without Reflex and once each with Vulkan and DXGI presentation. The largest difference stayed at one step. The run without Reflex used the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances), which reported no errors or hazards. Minimize, fullscreen, and AMD and Intel GPUs were not tested.
+
+## Reflex latency
+
+Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 with Vulkan presentation, Java 25, hidden client, nothing else on the GPU. Run `runClient -PgpuTest -PworldTest=latency -PrunSuffix=vulkan`. A test thread waits for the game's own submission counter and notes when the GPU finishes each frame. The value is the time from the input poll to that moment. It leaves out the mouse, the display and the presentation queue, so it is not click-to-photon latency. Each mode ran three times for 1.8 seconds, in turns. The table shows the middle of the three medians, with the frame rate in brackets.
+
+| Scene | Off | On | Boost |
+| --- | --- | --- | --- |
+| GPU limit: Livermorium pack, 3840×2160 | 11.84 ms (167) | 9.08 ms (171) | 9.17 ms (166) |
+| CPU limit: no effect, 640×480 | 0.44 ms (3387) | 0.43 ms (3266) | 0.43 ms (3293) |
+| 60 FPS limit: Livermorium pack, 1920×1080 | 3.47 ms (60) | 3.55 ms (60) | 3.39 ms (60) |
+| VSync at 144 Hz: Livermorium pack, 1920×1080 | 3.22 ms (144) | 3.22 ms (144) | 3.20 ms (144) |
+
+- Reflex removes about 2.7 ms, or 23%, where the GPU is the limit. Nothing waits for the GPU in the other scenes, so there is nothing to remove. NVIDIA documents the same pattern. VSync can still queue finished frames for the display, which this test cannot see.
+- Boost was not faster than On here. At 60 FPS it was about 0.1 ms faster.
+- The driver's own reports name the wrong frame for GPU times. They were one frame late at first, and each swapchain made in the middle of a frame could add another. Real latency stayed the same with a shift of 1 to 17 frames, so pacing is not affected. The test does not use those fields.
+
+`-PworldTest=reflex` switches between the modes, resizes in each one and reloads resources. It then sets the allowed wait to zero, which stands for frames slower than 100 ms. Pacing continued through 54 such frames and recovered. Before this change one such frame disabled it until a restart. The same test and `life` passed with Vulkan and DXGI presentation. The Vulkan runs used the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances) and reported nothing. With DXGI the button is disabled and no frame is paced.
+
+Minimize, fullscreen, variable refresh displays, other NVIDIA cards, and AMD and Intel GPUs were not tested.
 
 ## Vulkan low latency
 
-Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, Java 25, hidden client, eight chunks, Sunlight Performance with a 60 FPS limit. Run the Gradle wrapper with `runClient -PgpuTest -PworldTest=life -Preflex -PrunSuffix=vulkan` and repeat with `-PrunSuffix=dxgi`. The test checks the actual surface type and counts successful or suboptimal presents with pacing. The Vulkan run used `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and `VK_LOADER_DEBUG=layer` with the local layer directory in `VK_LAYER_PATH`.
+Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 Vulkan, Java 25, hidden client, eight chunks, Sunlight Performance with a 60 FPS limit. Run the Gradle wrapper with `runClient -PgpuTest -PworldTest=life -PrunSuffix=vulkan` and repeat with `-PrunSuffix=dxgi`. The test checks the actual surface type and counts successful or suboptimal presents with pacing. The Vulkan run used `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` and `VK_LOADER_DEBUG=layer` with the local layer directory in `VK_LAYER_PATH`.
 
 - Vulkan presentation passed at 640×480, 1100×620 and 854×480. The paced present count rose from 645 to 675 to 704. No complete driver reports were available at those early checks. After each of three reloads, all 64 sampled reports had ordered simulation, input, render submission and presentation markers with IDs belonging to the live swapchain. The loader confirmed the Khronos device layer. No Vulkan validation errors were logged. The loader separately reported a missing Epic overlay manifest.
 - DXGI presentation stayed inactive for low latency, with zero paced presents and zero reports through all six checks. Both clients completed dimension changes and shutdown. The Vulkan log recorded the final detach after 1,901 paced presents on the last swapchain.
 
-This checks [the low latency integration](nvidia-rtx.md#vulkan-low-latency), not a latency reduction. Physical input, display response, fullscreen, minimize, unsupported drivers and the timeout path remain untested.
+This checks [the low latency integration](nvidia-rtx.md#vulkan-low-latency). [Latency](#reflex-latency) is measured separately.
 
 ## Dynamic resolution
 
