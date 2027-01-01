@@ -189,7 +189,8 @@ FSR 3.1, FSR 4 and XeSS use the same data as DLSS, so AMD and Intel cards benefi
 
 - [x] S: Start and stop FSR 3.1 on the game's device. See [how it works](docs/architecture.md#amd-fsr-31).
 - [x] L: Upscale with FSR 3.1 on Windows and compare it with DLSS. See [the checks](docs/validation.md#amd-fsr-31).
-- [ ] M: Ship AMD's library and offer FSR 3.1 in the menu, after a test on an AMD or Intel card. FSR 1 stays as a simple fallback.
+- [x] M: Ship AMD's library in the Windows JAR and offer FSR 3.1 in the menu.
+- [ ] S: Test FSR 3.1 on an AMD and an Intel card. FSR 1 stays as a simple fallback.
 - [ ] M: FSR 4 on supported Radeon cards, experimental until tested on one.
 - [ ] M: XeSS, once it can be tested on Intel Arc.
 - [ ] M: FSR 3.1 on Linux, built from source.

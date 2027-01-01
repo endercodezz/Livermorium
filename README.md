@@ -20,9 +20,10 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Graphics** saves a quality preset per effect. Performance requests a 1024-pixel shadow map at 80 blocks, Balanced 2048 at 128 and Ultra 4096 at 192. They prefer the pack's Low, Medium and Ultra profiles where available. Explicit pack options still win. Custom restores the pack settings. The frame interval is a half-second average, including time in menus. Performance can cap the game at 60, 90, 120 or 144 FPS while the effect is running. A lower game limit still wins.
 - **Vanilla | Effect** in Graphics shows the game's world on the left and the selected effect on the right. Each frame refreshes one side, so motion can differ by one frame. Pausing or switching the effect exits comparison.
-- **Upscaling** in Graphics offers NVIDIA DLSS and FSR 1. DLAA keeps the full resolution and only smooths the image. DLSS Quality, Balanced and Performance draw the world at 1/1.5, 1/1.7 or 1/2 of the window's width and height and rebuild the rest from earlier frames. DLSS works with built-in effects and [ZIP shader packs](docs/validation.md#dlss-with-zip-packs). It needs a GeForce RTX card on Windows. The Windows JAR brings everything else. If DLSS cannot run, the button tells you why.
+- **Upscaling** in Graphics offers NVIDIA DLSS, AMD FSR and FSR 1. DLAA keeps the full resolution and only smooths the image. DLSS Quality, Balanced and Performance draw the world at 1/1.5, 1/1.7 or 1/2 of the window's width and height and rebuild the rest from earlier frames. DLSS works with built-in effects and [ZIP shader packs](docs/validation.md#dlss-with-zip-packs). It needs a GeForce RTX card on Windows. The Windows JAR brings everything else. If DLSS cannot run, the button tells you why.
 - **DLSS with ZIP packs** replaces the mod's antialiasing and temporarily disables the pack's standard TAA and FXAA switches. Your saved settings stay intact. If you see shimmer or trails, check the pack for other antialiasing settings. Some packs use custom temporal filters that Livermorium cannot disable automatically.
-- **Target FPS** in Graphics turns on [dynamic resolution](docs/validation.md#dynamic-resolution). Choose FSR 1 or DLSS first, then select 30, 60, 90, 120, 144, 165 or 240 FPS. The selected upscaling preset is the starting point. The game steps between Quality, Balanced and Performance as GPU load changes. Off keeps a fixed preset and is the default for each effect. DLAA stays at native resolution. The target does not cap FPS or guarantee a frame rate when the CPU, an FPS limit or the lowest available resolution holds the game back.
+- **Target FPS** in Graphics turns on [dynamic resolution](docs/validation.md#dynamic-resolution). Choose an upscaler first, then select 30, 60, 90, 120, 144, 165 or 240 FPS. The selected upscaling preset is the starting point. The game steps between Quality, Balanced and Performance as GPU load changes. Off keeps a fixed preset and is the default for each effect. DLAA stays at native resolution. The target does not cap FPS or guarantee a frame rate when the CPU, an FPS limit or the lowest available resolution holds the game back.
+- **AMD FSR** is FSR 3.1. Like DLSS, it rebuilds the image from earlier frames and has a full-size mode, Native AA. On an RTX 5060 Ti it was [faster than DLSS but a little less clean](docs/validation.md#amd-fsr-31). It is meant for cards from any vendor, but AMD and Intel cards are untested. Windows only.
 - **FSR 1** draws the world at 1/1.5 (Quality), 1/1.7 (Balanced) or 1/2 (Performance) of the window's width and height, then upscales and sharpens it. The HUD and menus keep the full resolution. It needs an active effect and pauses during the split view and the game's own post effects, such as spectating a creeper. FSR 1 uses a single frame and does not replace antialiasing.
 - **Voxel RT** in Graphics works with Sunlight. It traces rays toward the sun or moon through a grid of full blocks around the camera and adds the contact shadows the shadow map misses. It runs in ordinary shaders and does not use RT cores. The button says when the GPU cannot run it.
 - **Options** lists what the selected effect or pack can change, including the pack's own option screens and profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
@@ -142,16 +143,17 @@ bash gradlew --project-cache-dir .tmp/project clean build
 
 Find the platform JAR in `build/libs/`. Gradle runs Cargo in release mode, packages the native library and includes dependency notices in `META-INF/native-licenses.txt`. The JVM tests load that JAR and compile every built-in effect, the Amber example and any packs in `.tmp/packs/`. For development, replace `clean build` with `runClient`. Loom uses `.tmp/run/` as the game directory. Keep local test packs in `.tmp/run/shaderpacks/`.
 
-### Build with DLSS
+### Build with DLSS and FSR 3.1
 
-Windows builds can include NVIDIA DLSS. The SDK is not in the repository. `scripts/dlss-sdk.ps1` fetches the three files it needs from [NVIDIA's repository](https://github.com/NVIDIA/DLSS/tree/v310.9.16) with Git and checks their hashes. By running it you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt).
+Windows builds can include NVIDIA DLSS and AMD FSR 3.1. Neither SDK is not in the repository. `scripts/dlss-sdk.ps1` fetches the three files it needs from [NVIDIA's repository](https://github.com/NVIDIA/DLSS/tree/v310.9.16) with Git and checks their hashes. By running it you accept [NVIDIA's license](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt).
 
 ```powershell
 $env:LIVERMORIUM_DLSS_SDK = .\scripts\dlss-sdk.ps1
+$env:LIVERMORIUM_FSR_SDK = .\scripts\fsr-sdk.ps1
 .\gradlew.bat --project-cache-dir .tmp/project clean build
 ```
 
-CI does the same. Without the variable, the build has no DLSS and its name ends with `-no-dlss`. To try another version of the library, put its `nvngx_dlss.dll` in a `livermorium` folder inside the game directory. It is used instead of the included one.
+`scripts/fsr-sdk.ps1` does the same for AMD's [libraries and license](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md). CI uses both. Without a variable, the build lacks that upscaler and its name ends with `-no-dlss`, `-no-fsr3` or both. To try another version, put `nvngx_dlss.dll` or both `amd_fidelityfx_*_vk.dll` files in a `livermorium` folder inside the game directory. They are used instead of the included ones.
 
 GPU tests need a real Vulkan device. They run without a visible window, sound or cursor capture.
 
@@ -181,7 +183,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=taa` checks edges, a still view, turning, walking, a mob that leaves and a camera jump with TAA, then resize, reload, FSR 1 and shutdown.
 - `-PworldTest=smaa` compares a world and a diagonal with SMAA off and on, then checks RCAS, resize, reload and the FSR 1 bypass.
 - `-PworldTest=fsr` checks each FSR 1 mode, standalone sharpening, upscaling without sharpening, resize and reload.
-- `-PworldTest=fsr3`, `fsr3time` and `fsr3effects` compare FSR 3.1 with DLSS, measure GPU times and check it with each kind of effect. They need [AMD's library](docs/validation.md#amd-fsr-31).
+- `-PworldTest=fsr3`, `fsr3time` and `fsr3effects` compare FSR 3.1 with DLSS, measure GPU times and check it with each kind of effect. They need [AMD's library](#build-with-dlss-and-fsr-31).
 - `-PworldTest=rays` compares Sunlight with and without Voxel RT beside slabs and full blocks, then combines it with FSR 1, resize and reload.
 - `-PworldTest=lights` runs Photon with and without colored lights, then repeats resize, reload and dimension changes. Put `photon-shader.zip` in `.tmp/packs/`.
 - `-PworldTest=voxels` runs Rethinking Voxels and checks colored lighting, resize, reload and dimension changes. Put `rethinking-voxels.zip` in `.tmp/packs/`.
@@ -211,3 +213,5 @@ See [architecture](docs/architecture.md), [validation](docs/validation.md), and 
 Copyright 2026-2027 endercodezz. Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies keep their own licenses.
 
 The Windows JAR also contains NVIDIA DLSS, an NVIDIA RTX™ technology, © NVIDIA Corporation. The Apache License does not cover it. It is under the [NVIDIA RTX SDKs License](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt), and you may not distribute it on its own. See the [notice](licenses/NVIDIA-DLSS-NOTICE.txt) and the [third-party software inside it](licenses/NVIDIA-DLSS-THIRD-PARTY.txt). NVIDIA does not sponsor or endorse this project.
+
+It also contains the FSR 3.1 libraries of the AMD FidelityFX SDK, Copyright (C) Advanced Micro Devices, Inc., under the MIT License. Their license is in `META-INF/amd-fsr` of the JAR.

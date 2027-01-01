@@ -1,6 +1,6 @@
 # FSR and XeSS
 
-Notes for the next upscalers, checked on 1 January 2027 against the SDK files, licenses and issue trackers. The mod can [upscale with FSR 3.1](architecture.md#amd-fsr-31) when a player names the library, and [the checks](validation.md#amd-fsr-31) compare it with DLSS. Nothing else here has been built or measured. For the NVIDIA side, see [how DLSS works here](architecture.md#nvidia-dlss).
+Notes for the next upscalers, checked on 1 January 2027 against the SDK files, licenses and issue trackers. The mod now [offers FSR 3.1](architecture.md#amd-fsr-31), and [the checks](validation.md#amd-fsr-31) compare it with DLSS. Nothing else here has been built or measured. For the NVIDIA side, see [how DLSS works here](architecture.md#nvidia-dlss).
 
 **Decision:** integrate AMD FSR SDK 2.4.0 first. One Vulkan library covers AMD, Intel and NVIDIA cards, and its license allows bundling. XeSS comes second, mainly for Intel Arc.
 
@@ -15,7 +15,7 @@ AMD uses one name for different techniques.
 | FSR 3.1 | Improves on FSR 2. Frame generation is separate and optional | Same as FSR 2 |
 | FSR 4 | Collects earlier frames with a neural network | Same, plus a supported Radeon GPU |
 
-The mod ships [FSR 1](architecture.md#fsr-1) because it came before motion vectors and camera jitter. Both exist now for TAA and DLSS, so FSR 3.1 comes next. It replaces FSR 2, and the same library still contains FSR 2.3.4 in case 3.1 misbehaves somewhere. FSR 1 stays as a simple fallback that needs no library, runs on Linux and keeps no history that could leave trails.
+The mod ships [FSR 1](architecture.md#fsr-1) because it came before motion vectors and camera jitter. Both exist now for TAA and DLSS, so FSR 3.1 joined it. It replaces FSR 2, and the same library still contains FSR 2.3.4 in case 3.1 misbehaves somewhere. FSR 1 stays as a simple fallback that needs no library, runs on Linux and keeps no history that could leave trails.
 
 ## Comparison
 
@@ -43,9 +43,9 @@ Both read the color, depth, motion and camera offset that DLSS already gets. AMD
 
 ## Plan
 
-1. Bring AMD's library and its license notice with the mod and offer FSR 3.1 in the menu. Upscaling itself works.
+1. Test FSR 3.1 on AMD and Intel cards. It is in the menu, but only an NVIDIA card has run it.
 2. Offer FSR 4 as experimental until someone tests it on a Radeon card.
 3. Add XeSS once someone can test it on Intel Arc.
 4. Build FSR 3.1 from source for Linux.
 
-AMD [recommends](https://gpuopen.com/amd-fsr-naming-guidelines/) a single menu entry without version numbers, so the menu would offer **AMD FSR**, which picks 3.1 or 4, next to **FSR 1**.
+AMD [recommends](https://gpuopen.com/amd-fsr-naming-guidelines/) a single menu entry without version numbers, so the menu offers **AMD FSR**, which will pick 3.1 or 4, next to **FSR 1**.
