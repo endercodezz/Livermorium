@@ -122,6 +122,11 @@ internal object FrameSamples {
             }
         }
         val intervals = frames.zipWithNext { a, b -> b.start - a.start }
+        if (WorldSmoke.part == "present") {
+            val present = frames.dropLast(1).map { it.phases[Phase.PRESENT.ordinal] }
+            val fps = "%.1f".format(Locale.ROOT, 1e9 / intervals.average())
+            println("WORLD output $name fps=$fps presentCpuMs=${stats(present)}")
+        }
         val longest = intervals.indices.maxBy { intervals[it] }
         fun ms(ns: Long) = "%.3f".format(Locale.ROOT, ns / 1e6)
         val burst = frames.maxBy { it.phases[Phase.CHUNKS.ordinal] }

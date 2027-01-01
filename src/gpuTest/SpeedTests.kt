@@ -75,6 +75,33 @@ private suspend fun SequenceScope<() -> Boolean>.sample(name: String, fly: Boole
     println("WORLD $name chunks=$chunks->${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
 }
 
+/** Same Vulkan renderer and camera, with only the game's output path changed between launches. */
+internal suspend fun SequenceScope<() -> Boolean>.presentation() {
+    Reflex.choose(ReflexMode.OFF)
+    mc.options.enableVsync().set(false)
+    mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED)
+    mc.invalidateSurfaceConfiguration()
+    packScene()
+    select(Preferences.PACK)
+    mc.framerateLimitTracker.framerateLimit = 260
+    for ((w, h) in listOf(1920 to 1080, 3840 to 2160)) {
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
+        yield { mc.window.width == w && mc.window.height == h }
+        yield(after(3000))
+        repeat(3) { round ->
+            fun verify() {
+                check(mc.windowSurface().isDXGI == label.endsWith("-dxgi")) { "Unexpected output for $label" }
+                check(mc.window.width == w && mc.window.height == h)
+                check(!Reflex.active && !mc.options.enableVsync().get())
+                check(WorldEffects.status.startsWith("Active")) { WorldEffects.status }
+            }
+            verify()
+            sample("$label-${w}x$h-$round")
+            verify()
+        }
+    }
+}
+
 /** Walk across positive and negative section boundaries, then teleport and rebuild. */
 internal suspend fun SequenceScope<() -> Boolean>.grid() {
     select("Off")

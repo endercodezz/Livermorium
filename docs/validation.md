@@ -839,6 +839,23 @@ The largest observed difference was one step at 640×480, 1100×620 and 854×480
 
 The same checks passed again together with low latency pacing and dynamic resolution, once without Reflex and once each with Vulkan and DXGI presentation. The largest difference stayed at one step. The run without Reflex used the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances), which reported no errors or hazards. Minimize, fullscreen, and AMD and Intel GPUs were not tested.
 
+## Vulkan and DXGI presentation
+
+Windows 11 26H2, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1, Fabric Loader 0.20.1, JDK 25. Both clients render with Vulkan. The DXGI path uses the game's Direct3D 12 output. The test checks `windowSurface().isDXGI` before and after every sample.
+
+Run `runClient -PgpuTest -PworldTest=present -PrunSuffix=vulkan` and repeat with `-PrunSuffix=dxgi`. Then reverse the order. Save the CSV files from `.tmp/gpu-run-present-*/` between pairs because each launch reuses the same names. Each client creates a seed 42 world at eight chunks, freezes the pack scene and uses the built-in Livermorium effect. The window stays hidden, with VSync, Reflex and the frame limiter off. At each resolution allow three seconds after resize, then take three consecutive five-second samples.
+
+The two FPS columns give the median render rate of each launch. The other columns take the median of the six sample statistics in milliseconds. Frame intervals run between render starts. GPU timestamps bracket rendering before submission. CPU time inside `GpuSurface.present()` includes any waits there. These measurements do not isolate the GPU copy or measure display latency.
+
+| Output | Resolution | FPS, first pair | FPS, reverse pair | Frame p50 | Frame p95 | GPU p50 | Present CPU p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 1920×1080 | 310.5 | 335.6 | 2.398 | 4.405 | 2.319 | 0.046 |
+| DXGI | 1920×1080 | 374.6 | 440.6 | 2.331 | 3.019 | 2.241 | 0.197 |
+| Vulkan | 3840×2160 | 149.6 | 129.3 | 7.363 | 9.120 | 7.315 | 0.061 |
+| DXGI | 3840×2160 | 124.0 | 166.0 | 7.053 | 7.746 | 7.035 | 0.318 |
+
+Vulkan spent less CPU time in present at both resolutions. DXGI had higher throughput in both 1080p pairs. At 4K the order reversed between pairs, and GPU render times varied too. Keep the game's output selection unchanged. These runs used no generated frames and cannot establish how a frame generation plugin would affect either path.
+
 ## Reflex latency
 
 Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1 with Vulkan presentation, Java 25, hidden client, nothing else on the GPU. Run `runClient -PgpuTest -PworldTest=latency -PrunSuffix=vulkan`. A test thread waits for the game's own submission counter and notes when the GPU finishes each frame. The value is the time from the input poll to that moment. It leaves out the mouse, the display and the presentation queue, so it is not click-to-photon latency. Each mode ran three times for 1.8 seconds, in turns. The table shows the middle of the three medians, with the frame rate in brackets.

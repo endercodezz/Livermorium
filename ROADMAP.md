@@ -201,7 +201,7 @@ Latency and frame generation:
 - [x] M: Offer Reflex in Graphics and [measure latency](docs/validation.md#reflex-latency) with it on and off.
 - [x] S: Read what [Streamline needs](docs/nvidia-rtx.md#streamline-path-for-frame-generation) for frame generation on Vulkan.
 - [ ] M: Run Streamline's own Reflex on the game's device, without frame generation. This comes before DLSS Frame Generation.
-- [ ] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the notes](docs/nvidia-rtx.md#vulkan-support-by-feature).
+- [x] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the paired measurements](docs/validation.md#vulkan-and-dxgi-presentation).
 - [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
 - [ ] M: Multi Frame Generation on RTX 50.
 - [ ] S: Show rendered FPS, displayed FPS and latency separately, so generated frames never hide a slow game.
