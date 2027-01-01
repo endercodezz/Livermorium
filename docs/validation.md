@@ -28,7 +28,17 @@ Windows 11, GeForce RTX 5060 Ti, driver 610.88, Vulkan 1.4.341, hidden 854×480 
 
 No Vulkan validation errors or synchronization hazards appeared in these runs. The loader reported a missing third-party overlay manifest. The opt-out run uses the same capable GPU. Hardware without ray query support and manual menu interaction remain untested. These probes trace only built-in test geometry.
 
+### Blocks, overlaps and moved instances
+
+`RayProbeTest` ran the extended probe on a headless device on Windows 11, GeForce RTX 5060 Ti, driver 610.88, JDK 25.0.1. All 58 rays in six scenes returned the expected instance, face and distance, including block sides, near misses, overlapping blocks, moved and removed blocks and an empty scene. See [what each scene checks](architecture.md#vulkan-ray-diagnostic). The probe used 5,632 bytes for two BLAS, 2,304 bytes for the TLAS and 5,632 bytes of scratch space.
+
+Skipping the TLAS rebuild made the test fail on the moved block. Khronos validation layer 1.4.370 reported no errors with `VK_LAYER_VALIDATE_SYNC=1` and `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`. With the write access removed from the barrier after the builds, the same settings reported a read-after-write hazard in every submission. The `VK_LAYER_ENABLES` setting above missed that hazard, so use the two new variables to check shader access.
+
+Run it with `gradlew test --tests "*RayProbeTest" -i` and look for `RAY PROBE`. The updated diagnostics screen and the probe inside the game compile but have not been run in a client yet. AMD and Intel GPUs were not tested.
+
 ### Ray diagnostics screen
+
+These numbers come from the earlier probe with one triangle and two TLAS.
 
 One 26.4.1 run with `-PgpuTest` and the validation settings above logged 2,304 bytes for one BLAS, 4,096 bytes for both TLAS and 5,888 bytes of scratch space (12,288 bytes combined). The measured build intervals were 48,256 ns and 47,232 ns respectively. These single measurements include synchronization and are specific to the tiny probe. They do not predict chunk costs.
 

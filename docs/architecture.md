@@ -32,13 +32,23 @@ Minecraft orders ready chunks by distance. The hook shortens that list before th
 
 Before device creation, RayFeatureHooks adds one optional RenderPearl feature set. It groups KHR ray queries, acceleration structures, deferred host operations and the core Vulkan 1.2 buffer device address feature. The Vulkan 1.2 structure is shared with the game. No ray tracing pipeline or shader binding table is required. The menu compares physical support with the feature set selected by the live device and distinguishes unknown, unsupported, supported but disabled, and enabled. Only the test confirms execution.
 
-Test Vulkan runs on the render thread outside queue submission. After the basic probe succeeds, an enabled device receives one batched JNI call with loader and game handles, queue family and a built-in GLSL compute shader compiled for Vulkan 1.2. Pack shaders never enter this path. Rust checks the compute queue, triangle format, scratch alignment and entry points. It builds one BLAS and two TLAS instances of that triangle at x = 0 and x = 4 in separate scenes. Two rays per scene travel along negative Z. The expected hit flags are [1, 0] and [0, 1].
+Test Vulkan runs on the render thread outside queue submission. After the basic probe succeeds, an enabled device receives one batched JNI call with loader and game handles, queue family and a built-in GLSL compute shader compiled for Vulkan 1.2. Pack shaders never enter this path. Rust checks the compute queue, triangle format, scratch alignment and entry points. It builds a BLAS for a triangle and one for a full block, then runs six scenes in separate submissions. [cases.rs](../native/src/ray/cases.rs) holds the geometry, the rays and the expected instance ID, face and distance of every ray:
+
+- The triangle at x = 0, then at x = 4, with one ray at each place.
+- A block away from the origin. One ray hits each of its six sides and four more pass 0.01 blocks outside the edges of that side.
+- Three overlapping blocks with their own IDs, where the closest one must win.
+- The same rays after one block moved and another was removed.
+- The same rays with no instances at all.
+
+Every scene rebuilds the same TLAS in place, so instances left over from the previous submission would show up as wrong hits. Result slots start with a value that is neither a hit nor a miss, so a ray that never ran fails the test.
+
+`RayProbeTest` runs the same probe during the Gradle build, without a client or a window. The game's device only exists inside a running client, so the test creates its own instance, device and queue and destroys them afterwards. It presents nothing and never runs inside the mod. Without a Vulkan loader or a device with ray queries, the test is skipped.
 
 The diagnostic records its own builds and dispatches with build-to-read and shader-to-host barriers. It submits synchronously on the same render thread that owns the game queue. Host-visible buffers require coherent memory. All data, descriptors, scratch and command resources stay live until the fence completes. A failed fence wait tries queue idle unless the device was lost. If completion still cannot be established, retaining the resources is safer than freeing them in flight. No game command buffers, images, device, queues or presentation resources are destroyed. This blocking diagnostic is only suitable for explicit tests.
 
-The same JNI call returns five signed 64-bit values on success. The first three count device-local allocation bytes for BLAS storage, both TLAS storage buffers and the three scratch buffers. Each buffer has its own allocation, so this includes padding. The sum is their simultaneous allocation during the probe. It excludes host inputs, readback, driver bookkeeping and unrelated game allocations.
+The same JNI call returns six signed 64-bit values on success. The first three count device-local allocation bytes for both BLAS storage buffers, the TLAS storage buffer and the three scratch buffers. Each buffer has its own allocation, so this includes padding. The sum is their simultaneous allocation during the probe. It excludes host inputs, readback, driver bookkeeping and unrelated game allocations.
 
-The last two values are GPU nanoseconds for the BLAS build and the pair of TLAS builds. The probe resets three timestamp slots, records the start, the BLAS boundary and the end of the TLAS builds before dispatch. The intervals include synchronization between builds. After the fence, Rust masks counter wrap using the queue family's valid bits and converts ticks using the device timestamp period. Both times are -1 if queries are unsupported or unavailable. The menu clears old measurements on each attempt and device change.
+The next two values are GPU nanoseconds for both BLAS builds and for all six TLAS builds together. The last one counts the rays that passed. Each submission resets three timestamp slots and records the start, the BLAS boundary and the end of the TLAS build before dispatch. The intervals include synchronization between builds. After the fence, Rust masks counter wrap using the queue family's valid bits and converts ticks using the device timestamp period. Both times are -1 if queries are unsupported or unavailable. The menu clears old measurements on each attempt and device change.
 
 ## Frame timing and background tasks
 

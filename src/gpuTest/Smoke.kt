@@ -28,12 +28,12 @@ object GpuSmoke {
         else check(rayState != RaySupport.State.DISABLED)
         val probe = Client.probe()
         check("Module OK" in probe && !probe.startsWith("Error:")) { probe }
-        check(("Ray Query [1, 0, 0, 1]" in probe) == (rayState == RaySupport.State.ENABLED)) { probe }
+        check(("Ray Query " in probe) == (rayState == RaySupport.State.ENABLED)) { probe }
         val metrics = RaySupport.metrics
         if (rayState == RaySupport.State.ENABLED) {
             check(RaySupport.features.size == RaySupport.required.features().size && RaySupport.features.all { it.supported && it.enabled })
             checkNotNull(metrics)
-            check(metrics.blasBytes > 0 && metrics.tlasBytes > 0 && metrics.scratchBytes > 0)
+            check(metrics.blasBytes > 0 && metrics.tlasBytes > 0 && metrics.scratchBytes > 0 && metrics.rays > 0)
             check((metrics.blasNs >= 0 && metrics.tlasNs >= 0) || (metrics.blasNs == -1L && metrics.tlasNs == -1L))
         } else check(metrics == null)
     }
