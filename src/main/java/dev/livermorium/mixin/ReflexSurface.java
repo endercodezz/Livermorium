@@ -25,7 +25,7 @@ abstract class ReflexSurface {
         "Lorg/lwjgl/vulkan/KHRSwapchain;vkCreateSwapchainKHR(Lorg/lwjgl/vulkan/VkDevice;Lorg/lwjgl/vulkan/VkSwapchainCreateInfoKHR;Lorg/lwjgl/vulkan/VkAllocationCallbacks;Ljava/nio/LongBuffer;)I"))
     private int configureLatency(VkDevice vk, VkSwapchainCreateInfoKHR info, VkAllocationCallbacks allocator,
                                  LongBuffer handle, Operation<Integer> create) {
-        if (!Reflex.supported(device) || info.pNext() != 0 || info.oldSwapchain() != 0)
+        if (!Reflex.wanted(device) || info.pNext() != 0 || info.oldSwapchain() != 0)
             return create.call(vk, info, allocator, handle);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var latency = VkSwapchainLatencyCreateInfoNV.calloc(stack).sType$Default().latencyModeEnable(true);
