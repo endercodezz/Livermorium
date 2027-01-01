@@ -182,8 +182,14 @@ Upscaling and antialiasing:
 - [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
 - [x] S: Bundle DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
 - [x] M: DLSS with ZIP packs. See [the GPU checks](docs/validation.md#dlss-with-zip-packs).
-- [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
 - [ ] S: Dynamic resolution that holds a chosen frame rate.
+
+FSR 3.1, FSR 4 and XeSS use the same data as DLSS, so AMD and Intel cards benefit too. Unlike the finished FSR 1, they build each image from several frames. See [the comparison and plan](docs/upscalers.md).
+
+- [ ] L: FSR 3.1 on Windows for cards from any vendor. FSR 1 stays as a simple fallback.
+- [ ] M: FSR 4 on supported Radeon cards, experimental until tested on one.
+- [ ] M: XeSS, once it can be tested on Intel Arc.
+- [ ] M: FSR 3.1 on Linux, built from source.
 
 Latency and frame generation:
 
