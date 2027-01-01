@@ -87,6 +87,23 @@ internal suspend fun SequenceScope<() -> Boolean>.image() {
     }
 }
 
+private suspend fun SequenceScope<() -> Boolean>.checkHud(visible: Boolean) {
+    var world: MotionFrame? = null
+    var composite: MotionFrame? = null
+    WorldFrame.request { before, after ->
+        check(before !== after)
+        readScreen(before) { world = it }
+        readScreen(after) { composite = it }
+    }
+    yield { world != null && composite != null }
+    val a = checkNotNull(world)
+    val b = checkNotNull(composite)
+    check(a.width == mc.window.width && a.height == mc.window.height && a.width == b.width && a.height == b.height)
+    val changed = a.colors.indices.count { (a.colors[it] xor b.colors[it]) and 0xffffff != 0 }
+    println("WORLD HUD visible=$visible ${a.width}x${a.height} changed=$changed")
+    check(if (visible) changed in 1 until a.colors.size else changed == 0)
+}
+
 internal suspend fun SequenceScope<() -> Boolean>.life() {
     WorldEffects.choose("Sunlight")
     Preferences.save("@quality", "performance")
@@ -104,7 +121,12 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
         yield(after(600))
         healthy("resize")
         check(mc.window.width == w && mc.window.height == h) { "Window did not resize" }
+        checkHud(true)
     }
+    mc.gui.hud.toggle()
+    yield(after(300))
+    checkHud(false)
+    mc.gui.hud.toggle()
     // Minimizing and fullscreen need a visible window: run with -PshowWindow.
     if (java.lang.Boolean.getBoolean("lv.showWindow")) {
         SDLVideo.SDL_MinimizeWindow(mc.window.handle())
@@ -126,6 +148,7 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
         yield { WorldEffects.status.startsWith("Active") }
         yield(after(300))
         healthy("reload")
+        checkHud(true)
     }
     select("zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())
     check(WorldEffects.status == "Active: composite > final")
