@@ -228,6 +228,7 @@ Consecutive requests reuse the copy while the device, size and format match. The
 - The camera offset repeats after 32 frames instead of 16. Terrain uses a mipmap bias of log2 of the render scale. NVIDIA suggests one more level, which measured slightly worse here.
 - A resize or a new mode creates a new feature. The old one is released after the last submission that used it. History is dropped in the same cases as for TAA.
 - An error from NGX turns DLSS off for the session and loads the effect again without it.
+- For ZIP packs, the client adds `@dlss=true` to the plan request only when DLAA or DLSS is active. Rust overrides boolean `TAA` and `FXAA` options in the merged settings before evaluating properties and compiling shaders. Numeric options and other names keep their pack values. The next plan without DLSS uses the original profile and user settings. The pack's final pass runs at world resolution before NGX.
 
 - The JAR holds `nvngx_dlss.dll` with NVIDIA's license and notices in `META-INF/nvidia-dlss`. On an NVIDIA card the client unpacks it once to a folder named after its hash and removes those of older versions. Other cards never unpack it. A library the player put in the `livermorium` folder wins.
 - The mod never asks NGX to update itself over the network.

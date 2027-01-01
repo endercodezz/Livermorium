@@ -181,7 +181,7 @@ Upscaling and antialiasing:
 - [x] M: DLAA at full resolution. See [how it works](docs/architecture.md#nvidia-dlss) and [the checks](docs/validation.md#nvidia-dlss).
 - [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
 - [x] S: Bundle DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
-- [ ] M: DLSS with ZIP packs.
+- [x] M: DLSS with ZIP packs. See [the GPU checks](docs/validation.md#dlss-with-zip-packs).
 - [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
 - [ ] S: Dynamic resolution that holds a chosen frame rate.
 
