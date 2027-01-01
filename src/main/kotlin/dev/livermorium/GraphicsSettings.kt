@@ -45,13 +45,17 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
         }.bounds(x, y + 44, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.paused
         val device = RenderSystem.getDevice()
         val dlss = if (WorldEffects.supportsDlss && Dlss.available(device)) DlssMode.entries.map { it.key } else emptyList()
-        val modes = listOf("Off") + dlss + (Fsr.modes.keys - "Off")
+        val fsr3 = if (WorldEffects.selected != "Off" && Fsr3.available(device)) Fsr3Mode.entries.map { it.key } else emptyList()
+        val modes = listOf("Off") + dlss + fsr3 + (Fsr.modes.keys - "Off")
         val mode = Preferences.read("@fsr", "Off").takeIf { it in modes } ?: "Off"
         addRenderableWidget(Button.builder(ui("upscaling", ui(if (mode in Fsr.modes && mode != "Off") "fsr_$mode" else mode))) {
             Preferences.save("@fsr", modes[(modes.indexOf(mode) + 1) % modes.size])
             WorldEffects.reload()
             rebuildWidgets()
         }.bounds(x, y + 66, 220, 20).tooltip(when {
+            mode in fsr3 && WorldEffects.selected.startsWith("zip:") ->
+                Tooltip.create(ui("fsr3_pack").append("\n").append(ui("fsr3_note")))
+            mode in fsr3 -> Tooltip.create(ui("fsr3_note"))
             dlss.isNotEmpty() && WorldEffects.selected.startsWith("zip:") ->
                 Tooltip.create(ui("dlss_pack").append("\n").append(ui("dlss_credit")))
             dlss.isNotEmpty() -> Tooltip.create(ui("dlss_credit"))
@@ -59,7 +63,7 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             else -> Tooltip.create(ui("dlss_problem", Dlss.problem.orEmpty()))
         }).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
         val upscale = mode in Fsr.modes && mode != "Off"
-        val adjustable = (upscale || mode in dlss && mode != "dlaa") && WorldEffects.selected != "Off" && !WorldEffects.split
+        val adjustable = (upscale || mode in dlss && mode != "dlaa" || mode in fsr3 && mode != "fsr3_native") && WorldEffects.selected != "Off" && !WorldEffects.split
         val target = if (adjustable) DynamicResolution.target() else 0
         addRenderableWidget(Button.builder(ui("target_fps", if (target == 0) ui("Off") else target)) {
             val targets = DynamicResolution.targets
@@ -73,14 +77,14 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             override fun updateMessage() { message = ui("sharpness", (value * 100).roundToInt()) }
             override fun applyValue() { pending[upscale] = (value * 100).roundToInt() }
         }).active = WorldEffects.selected != "Off" && !WorldEffects.split
-        // SMAA needs the native resolution. TAA also runs before FSR 1. DLSS does this work itself.
-        val smoothings = if (mode in dlss) listOf("Off") else listOfNotNull("Off", "smaa".takeIf { !upscale }, "taa".takeIf { WorldEffects.supportsTaa })
+        // SMAA needs the native resolution. TAA also runs before FSR 1. DLSS and FSR 3.1 do this work themselves.
+        val smoothings = if (mode in dlss || mode in fsr3) listOf("Off") else listOfNotNull("Off", "smaa".takeIf { !upscale }, "taa".takeIf { WorldEffects.supportsTaa })
         val smoothing = when {
             "taa" in smoothings && Preferences.read("@taa", "false") == "true" -> "taa"
             "smaa" in smoothings && Preferences.read("@smaa", "false") == "true" -> "smaa"
             else -> "Off"
         }
-        val aa = if (mode in dlss) ui("antialiasing_dlss") else if (smoothings.size == 1) ui("antialiasing_native") else ui("antialiasing", ui(smoothing))
+        val aa = if (mode in dlss) ui("antialiasing_dlss") else if (mode in fsr3) ui("antialiasing_fsr3") else if (smoothings.size == 1) ui("antialiasing_native") else ui("antialiasing", ui(smoothing))
         addRenderableWidget(Button.builder(aa) {
             val next = smoothings[(smoothings.indexOf(smoothing) + 1) % smoothings.size]
             if (!upscale) Preferences.save("@smaa", (next == "smaa").toString())
