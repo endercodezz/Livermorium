@@ -35,6 +35,7 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
     private val occlusion = utilities.gtao?.let { Occlusion(canvas, it, state) }
     private val motion = utilities.motion?.let { MotionImage(canvas, it, source.terrain != null, resources.black) }
     private val post = PostProcess(canvas, motion, state)
+    private val dynamic = DynamicResolution.create(utilities)?.let { canvas.own(it) }
     private val comparison = Comparison(canvas)
     /** Hardware ray queries for the RTX effect. It reads traced light from colortex7, lit air from 6 and reflections from 8. */
     private val rays = utilities.rays?.let { canvas.own(RayScene(device, it, source.blockIds, listOf(canvas.nearest, canvas.linear, canvas.repeat))) }
@@ -54,7 +55,7 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
     private var replaced = false
 
     /** The world's size for an output size. */
-    fun worldSize(w: Int, h: Int) = post.size(w, h)
+    fun worldSize(w: Int, h: Int) = post.size(w, h, dynamic?.begin(w, h))
     val posts get() = post.active
     val temporal get() = post.temporal
     val jitterPhases get() = post.phases
@@ -109,6 +110,7 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
 
     /** Start the next frame without history. */
     fun forget() {
+        dynamic?.reset()
         state.forget()
         post.forget()
         comparison.forget()
@@ -246,10 +248,13 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
         }
     }
 
-    fun resolveWorld(input: RenderTarget, output: RenderTarget) = phases[3].measure { post.resolve(input, output) }
+    fun resolveWorld(input: RenderTarget, output: RenderTarget) {
+        try { phases[3].measure { post.resolve(input, output) } } finally { dynamic?.end() }
+    }
 
     /** The world bypasses all post-processing passes for this frame. */
     fun skipPost() {
+        dynamic?.reset()
         phases[3].ms = 0f
         post.skip()
     }

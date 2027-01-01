@@ -42,11 +42,20 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     val phases get() = if (dlss != null) 32 else Jitter.LENGTH
 
     /** The size of the world for an output of [w] by [h]. Even numbers only, or the output size itself. */
-    fun size(w: Int, h: Int): Pair<Int, Int> = when {
-        dlss != null -> dlss.size(w, h)
-        ratio == 1.0 -> w to h
+    fun size(w: Int, h: Int, level: Int?): Pair<Int, Int> {
+        if (dlss != null) {
+            if (level != null) {
+                val mode = DynamicResolution.modes[level]
+                dlss.select(mode)
+                canvas.lodBias = mode.lodBias
+            }
+            return dlss.size(w, h)
+        }
+        val scale = if (level == null) ratio else DynamicResolution.ratios[level]
+        if (scale == 1.0) return w to h
+        if (level != null) canvas.lodBias = Fsr.bias(scale)
         // With an odd width the seam of the game's sky disc can fall on the middle column.
-        else -> ((w / ratio).toInt() and 1.inv()) to ((h / ratio).toInt() and 1.inv())
+        return ((w / scale).toInt() and 1.inv()) to ((h / scale).toInt() and 1.inv())
     }
 
     /** Compile one pipeline per call. Returns the number left. */

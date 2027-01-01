@@ -248,6 +248,7 @@ object WorldSmoke {
             "packlook" -> packLook()
             "packspeed" -> packSpeed()
             "fsr" -> fsr()
+            "dynamic" -> dynamicResolution()
             "smaa" -> smaa()
             "taa" -> taa()
             "dlss" -> dlss()
