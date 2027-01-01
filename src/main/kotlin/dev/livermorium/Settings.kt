@@ -24,7 +24,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
 
     override fun init() {
         val x = width / 2 - 110
-        val y = height / 2 - 15
+        val y = height / 2 - 21
         fun effect() = Component.literal(font.plainSubstrByWidth(ui("effect", effectName(WorldEffects.selected)).string, 208))
         addRenderableWidget(Button.builder(effect()) {
             val effects = Preferences.effects
@@ -67,7 +67,7 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
         super.extractRenderState(g)
         val info = RenderSystem.getDevice().deviceInfo
         fun line(offset: Int, text: String, color: Int = -1) {
-            g.centeredText(font, font.plainSubstrByWidth(text, width - 12), width / 2, height / 2 + offset, color)
+            g.centeredText(font, font.plainSubstrByWidth(text, width - 12), width / 2, height / 2 - 6 + offset, color)
         }
         line(-112, "LIVERMORIUM   /   ${Client.version}", 0xff77e8ce.toInt())
         line(-99, info.backendName() + "  /  " + info.name() + "  /  " + info.driverInfo())
@@ -80,7 +80,8 @@ class Settings(private val parent: Screen?) : Screen(Component.literal("Livermor
             Controls.toggle.isUnbound -> ui("bind_toggle").string
             else -> ui("paused", Controls.toggle.translatedKeyMessage).string
         })
-        line(109, ui("drop").string)
+        line(108, ui("drop").string)
+        if (Dlss.included) line(117, ui("dlss_credit").string, 0xffa0a0a0.toInt())
         line(-87, Client.result.string, 0xff77e8ce.toInt())
     }
 }

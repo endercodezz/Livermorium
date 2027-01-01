@@ -52,7 +52,8 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             WorldEffects.reload()
             rebuildWidgets()
         }.bounds(x, y + 66, 220, 20).tooltip(when {
-            dlss.isNotEmpty() || WorldEffects.selected == "Off" -> null
+            dlss.isNotEmpty() -> Tooltip.create(ui("dlss_credit"))
+            WorldEffects.selected == "Off" -> null
             !WorldEffects.supportsDlss -> Tooltip.create(ui("dlss_pack"))
             else -> Tooltip.create(ui("dlss_problem", Dlss.problem.orEmpty()))
         }).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split

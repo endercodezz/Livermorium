@@ -13,6 +13,7 @@
   "livermorium.fsr_balanced": "FSR 1 Balanced",
   "livermorium.fsr_performance": "FSR 1 Performance",
   "livermorium.dlss_problem": "NVIDIA DLSS is unavailable. %s",
+  "livermorium.dlss_credit": "NVIDIA DLSS, an NVIDIA RTX™ technology. © NVIDIA Corporation",
   "livermorium.dlss_pack": "NVIDIA DLSS does not work with shader packs from ZIP files yet.",
   "livermorium.antialiasing_dlss": "Antialiasing · Done by DLSS",
   "livermorium.antialiasing": "Antialiasing · %s",
