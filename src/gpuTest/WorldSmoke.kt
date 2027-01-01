@@ -249,6 +249,7 @@ object WorldSmoke {
             "fsr" -> fsr()
             "smaa" -> smaa()
             "taa" -> taa()
+            "dlss" -> dlss()
             "motion" -> motion()
             "gtao" -> gtao()
             "hdr" -> hdr()

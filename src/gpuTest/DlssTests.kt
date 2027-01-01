@@ -1,0 +1,156 @@
+package dev.livermorium
+
+import dev.livermorium.WorldSmoke.after
+import dev.livermorium.WorldSmoke.command
+import dev.livermorium.WorldSmoke.index
+import dev.livermorium.WorldSmoke.label
+import dev.livermorium.WorldSmoke.mc
+import dev.livermorium.WorldSmoke.ready
+import dev.livermorium.WorldSmoke.select
+import dev.livermorium.WorldSmoke.shoot
+import dev.livermorium.WorldSmoke.shotWidth
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.math.abs
+import org.lwjgl.sdl.SDLVideo
+
+/** The finished frame at the size of the window. */
+private fun readScreen(done: (MotionFrame) -> Unit) {
+    val device = com.mojang.blaze3d.systems.RenderSystem.getDevice()
+    val color = mc.gameRenderer.mainRenderTarget().colorTexture!!
+    val w = color.getWidth(0)
+    val h = color.getHeight(0)
+    val pixels = device.createBuffer({ "dlss test" },
+        com.mojang.renderpearl.api.buffers.GpuBuffer.USAGE_MAP_READ or com.mojang.renderpearl.api.buffers.GpuBuffer.USAGE_COPY_DST, w * h * 4L)
+    device.createCommandEncoder().copyTextureToBuffer(color, pixels, 0L, 0)
+    com.mojang.blaze3d.systems.RenderSystem.queueFencedTask {
+        val colors = IntArray(w * h)
+        pixels.use { it.map(true, false).use { view -> for (i in colors.indices) colors[i] = view.data().getInt(i * 4) } }
+        done(MotionFrame(w, h, true, colors, FloatArray(0)))
+    }
+}
+
+internal suspend fun SequenceScope<() -> Boolean>.dlss() {
+    println("WORLD DLSS problem=${Dlss.problem}")
+    packScene()
+    command("tick unfreeze")
+    command("gamemode spectator @s")
+    command("fill -12 200 16 12 214 16 white_concrete")
+    command("fill -4 203 14 4 208 14 black_concrete")
+    command("fill -6 200 9 -6 206 9 iron_bars")
+    command("fill 5 200 12 9 205 12 bookshelf")
+    yield(after(1500))
+    command("tick freeze")
+    mc.gui.hud.toggle()
+    mc.options.bobView().set(false)
+    if (!Client.timing) Client.toggle()
+    suspend fun SequenceScope<() -> Boolean>.settle(effect: String, mode: String, taa: Boolean = false) {
+        WorldEffects.choose(effect)
+        Preferences.save("@fsr", mode)
+        Preferences.save("@taa", taa.toString())
+        select(effect)
+    }
+    suspend fun SequenceScope<() -> Boolean>.read(frames: Int = 0): MotionFrame {
+        repeat(frames) { yield { true } }
+        var result: MotionFrame? = null
+        readScreen { result = it }
+        yield { result != null }
+        return result!!
+    }
+    val yaw = 14f
+    look(0.5, 201.0, 0.5, yaw, -8f)
+    Motion.enabled = true
+    settle("Identity", "Off")
+    val raw = read(5)
+    settle("Identity", "Off", true)
+    val smooth = read(80)
+    shoot("off")
+    println("WORLD DLSS raw=${difference(raw, smooth)} steps=${steps(raw)} taa=${steps(smooth)}")
+    // Against a converged image at full size. A wrong jitter sign or wrong motion at least doubles the smaller modes.
+    val stills = HashMap<String, MotionFrame>()
+    for ((mode, limit) in listOf("dlaa" to 0.7, "dlss_quality" to 1.2, "dlss_balanced" to 1.3, "dlss_performance" to 1.4)) {
+        settle("Identity", mode)
+        val still = read(70)
+        val next = read(1)
+        stills[mode] = still
+        println("WORLD DLSS $mode at=${WorldEffects.renderedWidth} reference=${difference(still, smooth)} flicker=${difference(still, next)} " +
+            "steps=${steps(still)} ${WorldEffects.passTimes()}")
+        shoot(mode)
+        check(Dlss.problem == null && WorldEffects.passTimes().any { it.first == "lv/dlss" }) { "DLSS did not run: ${Dlss.problem}" }
+        check((mode == "dlaa") == (WorldEffects.renderedWidth == still.width)) { "$mode rendered ${WorldEffects.renderedWidth}" }
+        check(difference(still, smooth).first < limit) { "$mode is far from the full image" }
+        check(difference(still, next).let { it.first < 0.3 && it.second < 0.001 }) { "$mode flickers" }
+    }
+    // While the camera moves, every frame has to look like the same view at rest.
+    val rest = stills.getValue("dlss_performance")
+    for (i in 24 downTo 0) {
+        look(0.5, 201.0, 0.5, yaw + i * 0.7f, -8f)
+        yield { true }
+    }
+    val turning = read()
+    shoot("turning")
+    for (i in 24 downTo 0) {
+        look(0.5 + i * 0.05, 201.0, 0.5, yaw, -8f)
+        yield { true }
+    }
+    val walking = read()
+    shoot("walking")
+    look(0.5, 201.0, 60.5, yaw + 180, -8f)
+    yield { true }
+    look(0.5, 201.0, 0.5, yaw, -8f)
+    yield { true }
+    val back = read()
+    println("WORLD DLSS turning=${difference(turning, rest)} walking=${difference(walking, rest)} jump=${difference(back, rest)}")
+    check(listOf(turning, walking).all { difference(it, rest).second < 0.05 }) { "Movement smears the image" }
+    check(difference(back, rest).second < 0.06) { "The jump kept old history" }
+
+    for (effect in listOfNotNull("Sunlight", Preferences.PACK, Preferences.RTX.takeIf { WorldEffects.canTraceHardware })) {
+        settle(effect, "Off")
+        yield(after(1500))
+        val plain = read()
+        shoot("$effect-off")
+        for (mode in listOf("dlaa", "dlss_quality")) {
+            settle(effect, mode)
+            yield(after(1500))
+            val still = read()
+            shoot("$effect-$mode")
+            println("WORLD DLSS $effect $mode plain=${difference(still, plain)} flicker=${difference(still, read(1))} ${WorldEffects.passTimes().filter { it.first.startsWith("lv/dlss") }}")
+            check(difference(still, plain).first < 5.5) { "$effect looks different with $mode" }
+            check(WorldEffects.passTimes().any { it.first == "lv/dlss" }) { "DLSS did not run with $effect: ${Dlss.problem}" }
+        }
+    }
+    SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+    yield(after(1400))
+    var loaded = false
+    mc.reloadResourcePacks().thenRun { loaded = true }
+    yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+    yield(after(1500))
+    check(WorldEffects.renderedWidth in 700..760 && WorldEffects.passTimes().any { it.first == "lv/dlss" }) { "${WorldEffects.renderedWidth}" }
+    shoot("resized")
+    WorldEffects.choose("Identity")
+    Preferences.save("@sharpness", "60")
+    settle("Identity", "dlss_quality")
+    check(WorldEffects.passTimes().let { all -> listOf("lv/dlss", "lv/sharpen").all { name -> all.any { it.first == name } } })
+    shoot("sharp")
+    Preferences.save("@sharpness", "0")
+    WorldEffects.split = true
+    yield(after(600))
+    check(WorldEffects.passTimes().none { it.first == "lv/dlss" })
+    WorldEffects.split = false
+    WorldEffects.pause()
+    yield(after(300))
+    WorldEffects.pause()
+    yield(after(600))
+    check(WorldEffects.passTimes().any { it.first == "lv/dlss" } && WorldEffects.failure == null)
+    mc.gui.setScreen(GraphicsSettings(PackSettings(Settings(null))))
+    yield(after(500))
+    shoot("menu")
+    mc.gui.setScreen(null)
+    println("WORLD dlss passed")
+    // Leave while it runs.
+    ready = { false }
+    mc.stop()
+    yield { false }
+}

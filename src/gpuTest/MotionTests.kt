@@ -18,7 +18,7 @@ import kotlin.math.abs
 import org.lwjgl.sdl.SDLVideo
 
 /** One frame of the world and its motion image. Rows run from the bottom up, as the game stores them. */
-private class MotionFrame(val width: Int, val height: Int, val valid: Boolean, val colors: IntArray, val motion: FloatArray) {
+internal class MotionFrame(val width: Int, val height: Int, val valid: Boolean, val colors: IntArray, val motion: FloatArray) {
     fun x(i: Int) = motion[i * 3]
     fun y(i: Int) = motion[i * 3 + 1]
     fun known(i: Int) = motion[i * 3 + 2] == 1f
@@ -33,7 +33,7 @@ private class MotionFrame(val width: Int, val height: Int, val valid: Boolean, v
 }
 
 /** Copies the last rendered frame. The world target must have the size of the window. */
-private fun readMotion(done: (MotionFrame) -> Unit) {
+internal fun readMotion(done: (MotionFrame) -> Unit) {
     val device = com.mojang.blaze3d.systems.RenderSystem.getDevice()
     val color = mc.gameRenderer.mainRenderTarget().colorTexture!!
     val image = checkNotNull(WorldEffects.motionTexture) { "No motion image: ${WorldEffects.status}" }
@@ -72,7 +72,7 @@ private suspend fun SequenceScope<() -> Boolean>.motionFrames(count: Int, change
 }
 
 /** The client owns its player, so a change made here shows up whole in one frame. */
-private fun look(x: Double, y: Double, z: Double, yaw: Float, pitch: Float) {
+internal fun look(x: Double, y: Double, z: Double, yaw: Float, pitch: Float) {
     val player = mc.player!!
     player.snapTo(x, y, z, yaw, pitch)
     player.setYHeadRot(yaw)
@@ -279,13 +279,13 @@ internal suspend fun SequenceScope<() -> Boolean>.motion() {
 }
 
 /** Average difference of the green channel and the share of pixels that differ by more than 24. */
-private fun difference(a: MotionFrame, b: MotionFrame): Pair<Double, Double> {
+internal fun difference(a: MotionFrame, b: MotionFrame): Pair<Double, Double> {
     val d = a.colors.indices.map { abs(a.green(it) - b.green(it)) }
     return d.average() to d.count { it > 24 }.toDouble() / d.size
 }
 
 /** Pixels between a black and a white one above and below that are neither. */
-private fun steps(frame: MotionFrame): Int {
+internal fun steps(frame: MotionFrame): Int {
     val w = frame.width
     return (w until frame.colors.size - w).count { i ->
         val a = frame.green(i - w)
