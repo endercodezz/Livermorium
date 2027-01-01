@@ -22,7 +22,7 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 10)
+        check(abi() == 11)
     }
 
     external fun abi(): Int
@@ -61,6 +61,8 @@ object Native {
     external fun dlssRun(id: Long, commands: Long, images: LongArray, values: FloatArray): String
     external fun dlssRelease(id: Long)
     external fun dlssClose()
+    /** Starts and stops FSR 3.1. [handles] as in [dlssOpen], [sizes] holds the render size, then the output size. Returns a report. */
+    external fun fsrProbe(handles: LongArray, folder: String, sizes: IntArray): String
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
     /** Load in percent, used and total bytes, degrees, milliwatts and megahertz from the NVIDIA driver, -1 where unknown. Empty for other GPUs. */
