@@ -30,14 +30,14 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 - **Antialiasing** in Graphics switches between Off, SMAA and TAA, and defaults to Off for each effect. SMAA smooths the edges of a single frame at native resolution, before sharpening and the HUD. TAA averages several frames and also calms thin lines and leaves. It works before FSR 1 as well, and is available for all built-in effects except RTX. ZIP packs bring their own. Both pause during split view and the game's own post effects. Select Identity to use them without a shader pack. If TAA looks too soft, raise the RCAS sharpness.
 - **RCAS sharpness** in Graphics applies when you leave the screen. Select Identity with FSR 1 off to sharpen the original world without a shader pack. Each effect remembers two strengths. Native resolution defaults to 0% and FSR 1 defaults to 75%. At 0%, FSR 1 still upscales. The HUD stays untouched.
 - **Frame timing** shows the p95 of the last 240 CPU frame intervals and the GPU time of the effect. Enable it and open **GPU passes** to see each active program in milliseconds. Each reading includes its mipmap generation. Rows starting with `lv/` measure the renderer's own clears, depth conversions, color transfers and FSR 1. The total includes setup.
-- **Test Vulkan** checks shader module creation and reports total device-local heap size. On a device with Ray Query enabled it also traces four rays against a test triangle. The diagnostics screen lists supported and enabled features. A passing result shows **4/4**, device-local bytes for the test BLAS, both TLAS and scratch space, and GPU build times in microseconds when available. **Run again** repeats the measurement. The test waits for GPU completion and may pause the game briefly. Start with `-Dlivermorium.disableRayQuery=true` to skip the optional feature request and ray test.
+- **Test Vulkan** checks shader module creation and reports total device-local heap size. On a device with Ray Query enabled it also traces 1,786 rays through seven small scenes with a triangle and full blocks. The diagnostics screen lists supported and enabled features. A passing result shows **1786/1786**, device-local bytes for both test BLAS, the TLAS and scratch space, and GPU build times in microseconds when available. **Run again** repeats the measurement. The test waits for GPU completion and may pause the game briefly. Start with `-Dlivermorium.disableRayQuery=true` to skip the optional feature request and ray test.
 - **Open shaderpacks** opens the folder in your file manager. You can also drop one ZIP up to 64 MiB onto the Livermorium settings screen. After validation, select it with **Effect**. Existing files are never replaced.
 - **Compatibility** lists known limitations of the active effect or the reason it failed to load. Enter a world to load the selected pack. Technical messages and pack option names may remain in English.
 - **Scan ZIPs** reports what each pack contains in `logs/latest.log`.
 
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
 
-Press **F7** in game to show or hide the GPU overlay. It lists GPU load, video memory, temperature, power and clock, the frame rate and the GPU time of the active effect. These numbers come from the NVIDIA driver, twice a second. On other cards the overlay shows only the game's own load estimate and says so.
+Press **F7** in game to toggle the GPU overlay. It shows FPS, effect GPU time, the presentation path (Vulkan or DXGI) and the experimental Reflex status. The world size shows the internal resolution followed by the output resolution when they differ. The NVIDIA driver supplies load, memory, temperature, power and clock readings twice a second. Other cards use the game's load estimate.
 
 Hold **C** to zoom in four times with a steady camera, as in OptiFine. In Creative, vanilla also uses C with a number key to save a hotbar.
 
@@ -63,6 +63,12 @@ Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole 
 - Lamps give traced light within about three chunk sections of the camera. Farther away the game's own light levels take over.
 - Traced light needs a few frames to settle after a sudden change, so fast motion can show some noise.
 - See [the measurements](docs/validation.md#ray-traced-effect) for its cost.
+
+### Experimental Vulkan low latency
+
+Add the JVM argument `-Dlivermorium.reflex=true` to try driver pacing before input polling. It defaults to off and requires Vulkan presentation and a driver with `VK_NV_low_latency2`. The client keeps the game's chosen output. DXGI presentation skips pacing. Look for `Vulkan low latency enabled on the game swapchain` in the log. Remove the argument and restart to disable it.
+
+This is an early step toward Reflex. [The GPU checks](docs/validation.md#vulkan-low-latency) cover driver markers and swapchain changes. Input latency improvements have not been measured. Frame generation is still unavailable.
 
 ### Experimental client optimizations
 
@@ -178,6 +184,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=rays` compares Sunlight with and without Voxel RT beside slabs and full blocks, then combines it with FSR 1, resize and reload.
 - `-PworldTest=lights` runs Photon with and without colored lights, then repeats resize, reload and dimension changes. Put `photon-shader.zip` in `.tmp/packs/`.
 - `-PworldTest=voxels` runs Rethinking Voxels and checks colored lighting, resize, reload and dimension changes. Put `rethinking-voxels.zip` in `.tmp/packs/`.
+- `-PworldTest=heavy` measures Photon and Rethinking Voxels at 1920×1080 in the same frozen terrain view. Supply both ZIPs named above. Run the client alone with Frame timing off. Use a fresh `-PrunSuffix` for default settings. With DLSS available it also measures Quality and reverses the order in the second round. Otherwise it records native results only. Look for `WORLD heavy` and `WORLD speed` in the log.
 - `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.

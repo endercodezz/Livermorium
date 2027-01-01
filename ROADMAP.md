@@ -109,11 +109,12 @@ See the [NVIDIA RTX engineering notes](docs/nvidia-rtx.md) for source references
 
 Remaining checks for the [terrain ray scene](docs/architecture.md#ray-traced-effect) and the standalone Vulkan probe:
 
-- [ ] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds.
-- [ ] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
-- [ ] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
-- [ ] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask.
-- [ ] M: Stress rapid section edits under memory pressure. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion.
+- [x] S: Trace a Minecraft block-sized cube. Check hit distance and face for rays from all six sides, plus misses outside its bounds. See [the checks](docs/validation.md#blocks-overlaps-and-moved-instances).
+- [x] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
+- [x] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
+- [x] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask. See [the checks](docs/validation.md#ray-traced-picture).
+- [x] M: Stress rapid section edits. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion. See [the checks](docs/validation.md#rapid-section-edits).
+- [ ] M: Repeat the section edits under memory pressure, with more terrain than the memory budget holds.
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain automated fallback tests. Publish measurements only with reproducible methodology.
 
@@ -182,12 +183,19 @@ Upscaling and antialiasing:
 - [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
 - [x] S: Bundle DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
 - [x] M: DLSS with ZIP packs. See [the GPU checks](docs/validation.md#dlss-with-zip-packs).
-- [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
 - [x] S: Adjust FSR 1 and DLSS resolution toward a chosen GPU frame budget. See [dynamic resolution](docs/validation.md#dynamic-resolution).
+
+FSR 3.1, FSR 4 and XeSS use the same data as DLSS, so AMD and Intel cards benefit too. Unlike the finished FSR 1, they build each image from several frames. See [the comparison and plan](docs/upscalers.md).
+
+- [ ] L: FSR 3.1 on Windows for cards from any vendor. FSR 1 stays as a simple fallback.
+- [ ] M: FSR 4 on supported Radeon cards, experimental until tested on one.
+- [ ] M: XeSS, once it can be tested on Intel Arc.
+- [ ] M: FSR 3.1 on Linux, built from source.
 
 Latency and frame generation:
 
-- [ ] M: Reflex. Frame generation requires it, and it lowers input lag on its own.
+- [x] S: Add opt-in [Vulkan low latency pacing and frame markers](docs/validation.md#vulkan-low-latency) on the game's swapchain.
+- [ ] M: Complete Reflex integration. Measure latency with pacing on and off, expose supported controls and verify the Streamline path required for frame generation.
 - [ ] M: Compare presenting frames through Vulkan and through the game's own Direct3D 12 output on Windows. Rendering stays in Vulkan. See [the notes](docs/nvidia-rtx.md#vulkan-support-by-feature).
 - [ ] L: DLSS Frame Generation on RTX 40 and newer. It takes over presentation, so document who owns the swapchain first.
 - [ ] M: Multi Frame Generation on RTX 50.
@@ -195,8 +203,8 @@ Latency and frame generation:
 
 Very heavy packs at a comfortable frame rate. This is a main direction for the mod: run shaders that are too slow on their own, and let upscaling and frame generation make up the difference.
 
-- [ ] M: Pick two or three of the heaviest packs as targets and record their frame rate without help. Some need [compute programs](#run-more-packs) first.
-- [ ] M: Draw the pack below screen resolution and upscale it, to raise the real frame rate first. Input lag follows real frames, so frame generation alone would look smooth but feel slow.
+- [x] M: Record [native frame rates](docs/validation.md#heavy-pack-frame-rates) for Photon and Rethinking Voxels.
+- [x] M: Render both packs below display resolution with DLSS Quality and [compare real frame rates](docs/validation.md#heavy-pack-frame-rates). Rethinking Voxels gained about 20% in the test scene. Photon needs further profiling.
 - [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
 - [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 

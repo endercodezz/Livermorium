@@ -266,7 +266,7 @@ object WorldSmoke {
             "sky" -> sky()
             "features" -> features()
             "cast" -> cast()
-            "speed", "power", "profile" -> speed()
+            "speed", "power", "profile", "heavy" -> speed()
             "uniforms" -> uniforms()
             "reference" -> {
                 packScene()

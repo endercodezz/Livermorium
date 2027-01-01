@@ -38,6 +38,12 @@ internal suspend fun SequenceScope<() -> Boolean>.measure(name: String, limit: I
     val times = frames!!.zipWithNext { a, b -> (b - a) / 1e6 }.sorted()
     frames = null
     check(times.size > 60) { "Too few frames: ${times.size}" }
+    if (part == "heavy" && name != "warm-up") {
+        check(mc.window.width == 1920 && mc.window.height == 1080)
+        check(WorldEffects.loaded && WorldEffects.failure == null) { WorldEffects.status }
+        println("WORLD heavy $name input=${WorldEffects.renderedWidth} chunks=${mc.level!!.chunkSource.loadedChunksCount} " +
+            "fps=%.2f".format(java.util.Locale.ROOT, 1000.0 / times.average()))
+    }
     println("WORLD speed $name ${mc.window.width}x${mc.window.height} frames=${times.size} endMs=$end " +
         "mean=%.3f median=%.3f p95=%.3f p99=%.3f ms gpu=%.3f".format(java.util.Locale.ROOT, times.average(),
             times[times.size / 2], times[times.size * 95 / 100], times[times.size * 99 / 100], WorldEffects.gpuMs))
@@ -351,7 +357,37 @@ internal suspend fun SequenceScope<() -> Boolean>.overlook(x: Int, z: Int) {
     check(abs(mc.player!!.y - 130) < 0.1) { "The player left the viewpoint: ${mc.player!!.y}" }
 }
 
+private suspend fun SequenceScope<() -> Boolean>.heavyPacks() {
+    check(!Client.timing) { "Disable Frame timing before measuring pack throughput" }
+    val available = Dlss.available(com.mojang.blaze3d.systems.RenderSystem.getDevice())
+    val modes = if (available) listOf("Off", "dlss_quality") else listOf("Off")
+    if (!available) println("WORLD heavy native only: ${Dlss.problem}")
+    val names = listOf("photon-shader", "rethinking-voxels")
+    // Reverse both orders to give each configuration an early and a late sample.
+    repeat(2) { round ->
+        for (name in if (round == 0) names else names.reversed()) {
+            val path = Path.of("../packs/$name.zip").toAbsolutePath().normalize()
+            check(java.nio.file.Files.isRegularFile(path)) { "Missing test pack: $path" }
+            val source = "zip:$path"
+            for (mode in if (round == 0) modes else modes.reversed()) {
+                WorldEffects.choose(source)
+                Preferences.save("@fsr", mode)
+                select(source)
+                check(WorldEffects.casters > 0) { "Missing shadow casters for $name" }
+                val width = WorldEffects.renderedWidth
+                check(if (mode == "Off") width == 1920 else width in 1270..1290 && Dlss.problem == null) {
+                    "$name $mode at $width: ${Dlss.problem}"
+                }
+                measure("$name $mode round $round")
+                check(WorldEffects.renderedWidth == width && WorldEffects.casters > 0)
+                if (round == 0) shoot("$name-$mode")
+            }
+        }
+    }
+}
+
 internal suspend fun SequenceScope<() -> Boolean>.speed() {
+    if (part == "heavy") select("Off")
     command("tick unfreeze")
     overlook(1500, -1500)
     yield(after(20_000))
@@ -360,6 +396,7 @@ internal suspend fun SequenceScope<() -> Boolean>.speed() {
     measure("warm-up")
     shoot("terrain")
     println("WORLD chunks ${mc.level!!.chunkSource.loadedChunksCount} at ${mc.player!!.position()}")
+    if (part == "heavy") return heavyPacks()
     val packs = listOf("bsl-shaders", "complementary-reimagined")
         .map { "zip:" + Path.of("../packs/$it.zip").toAbsolutePath().normalize() }
     if (part == "stalls") {
