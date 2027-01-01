@@ -133,6 +133,8 @@ private suspend fun SequenceScope<() -> Boolean>.checkHud(visible: Boolean) {
 }
 
 internal suspend fun SequenceScope<() -> Boolean>.life() {
+    val paced = label.endsWith("-vulkan") || label.endsWith("-dxgi")
+    Reflex.choose(if (paced) ReflexMode.ON else ReflexMode.OFF)
     WorldEffects.choose("Sunlight")
     Preferences.save("@quality", "performance")
     Preferences.save("@limit", "60")
@@ -140,7 +142,7 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
     check(mc.framerateLimitTracker.framerateLimit <= 60)
     var presented = 0L
     fun healthy(event: String) {
-        if (java.lang.Boolean.getBoolean("livermorium.reflex")) {
+        if (paced) {
             val vulkan = !mc.windowSurface().isDXGI
             check(vulkan == label.endsWith("-vulkan"))
             println("WORLD low latency $event active=${Reflex.active} presents=${Reflex.completed} reports=${Reflex.reportedFrames()}")
@@ -177,7 +179,7 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
     mc.gui.setScreen(null)
     yield(after(300))
     checkHud(true)
-    if (java.lang.Boolean.getBoolean("livermorium.reflex")) {
+    if (paced) {
         val previous = Preferences.read("@fsr", "Off")
         Preferences.save("@fsr", "quality")
         select("Sunlight")

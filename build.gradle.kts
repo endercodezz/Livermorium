@@ -154,11 +154,9 @@ if (gpuTest) tasks.named("runClient") {
         // Test clients stay silent and skip the first-run accessibility screen.
         val quiet = mutableMapOf("onboardAccessibility" to "false", "narrator" to "0", "soundCategory_master" to "0.0",
             "pauseOnLostFocus" to "false")
-        if (worldTest == "hdr" || worldTest == "life" && providers.gradleProperty("reflex").isPresent) {
-            val output = providers.gradleProperty("runSuffix").orNull
-            require(output == "vulkan" || output == "dxgi") { "Choose -PrunSuffix=vulkan or -PrunSuffix=dxgi" }
-            quiet["preferDXGIPresent"] = (output == "dxgi").toString()
-        }
+        val output = providers.gradleProperty("runSuffix").orNull
+        if (worldTest == "hdr") require(output == "vulkan" || output == "dxgi") { "Choose -PrunSuffix=vulkan or -PrunSuffix=dxgi" }
+        if (output == "vulkan" || output == "dxgi") quiet["preferDXGIPresent"] = (output == "dxgi").toString()
         val kept = if (options.exists()) options.readLines().filter { it.substringBefore(':') !in quiet } else emptyList()
         options.parentFile.mkdirs()
         options.writeText((kept + quiet.map { (key, value) -> "$key:$value" }).joinToString("\n", postfix = "\n"))
@@ -175,7 +173,6 @@ tasks.test {
 
 loom {
     runs.named("client") {
-        if (providers.gradleProperty("reflex").isPresent) jvmArguments.add("-Dlivermorium.reflex=true")
         providers.gradleProperty("fsr").orNull?.let { jvmArguments.add("-Dlivermorium.fsr=" + file(it).absolutePath) }
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
