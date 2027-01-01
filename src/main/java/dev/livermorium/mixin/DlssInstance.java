@@ -17,8 +17,9 @@ abstract class DlssInstance {
     @Shadow @Final private Set<String> enabledExtensions;
 
     // The set is complete here except for the portability extension of macOS.
+    // Minecraft 26.4 passes one more argument than 26.4.1, so the target leaves them out.
     @ModifyExpressionValue(method = "<init>", at = @At(value = "INVOKE",
-        target = "Lcom/mojang/renderpearl/backend/vulkan/VulkanDebug;create(ILjava/util/Set;Ljava/util/Set;)Lcom/mojang/renderpearl/backend/vulkan/VulkanDebug;"))
+        target = "Lcom/mojang/renderpearl/backend/vulkan/VulkanDebug;create"))
     private VulkanDebug requestDlss(VulkanDebug debug, @Local Set<String> available) {
         enabledExtensions.addAll(Dlss.instanceExtensions(available));
         return debug;
