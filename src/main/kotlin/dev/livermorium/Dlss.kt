@@ -1,21 +1,14 @@
 package dev.livermorium
 
-import com.mojang.blaze3d.pipeline.RenderTarget
-import com.mojang.renderpearl.api.GpuFormat
 import com.mojang.renderpearl.api.device.GpuDevice
-import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
-import com.mojang.renderpearl.api.textures.GpuTextureView
-import com.mojang.renderpearl.backend.vulkan.VulkanConst
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice
 import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets
-import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature
 import dev.livermorium.mixin.DeviceAccess
 import dev.livermorium.mixin.RayDeviceAccess
 import net.fabricmc.loader.api.FabricLoader
 import org.lwjgl.system.MemoryStack
-import org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader
 import org.lwjgl.vulkan.VK
 import org.lwjgl.vulkan.VK10
 import org.lwjgl.vulkan.VkPhysicalDevice
@@ -36,9 +29,6 @@ internal enum class DlssMode(val key: String, val quality: Int, ratio: Float) {
     companion object { fun of(key: String) = entries.find { it.key == key } }
 }
 
-/** DLSS cannot run any more. The effect goes on without it. */
-internal class DlssFailure(reason: String) : IllegalStateException(reason)
-
 /**
  * NVIDIA DLSS for the whole game: what the device must offer, and the runtime on it. Render thread only.
  * Only builds made with NVIDIA's SDK contain it. They bring its library, and a player can put a newer one in its place.
@@ -57,11 +47,6 @@ internal object Dlss {
     /** Why DLSS cannot run, or null. */
     var problem: String? = "Not checked yet"
         private set
-
-    val motion by lazy {
-        compileShader("dlss-motion.frag", shaderc_fragment_shader,
-            checkNotNull(javaClass.getResourceAsStream("dlss/motion.frag")).bufferedReader().use { it.readText() })
-    }
 
     /** True in builds made with NVIDIA's SDK, which have to name NVIDIA. */
     val included by lazy { javaClass.getResource("/natives/windows/$LIBRARY") != null }
@@ -186,23 +171,17 @@ internal object Dlss {
     fun verify(answer: String): String {
         if (!answer.startsWith("Error:")) return answer
         reject(answer)
-        throw DlssFailure(answer)
+        throw UpscalerFailure(answer)
     }
 }
 
-/** DLSS on the finished world, before the HUD. It replaces antialiasing and upscaling. */
-internal class DlssPass(private val canvas: Canvas, private var mode: DlssMode, private val motion: MotionImage, private val state: FrameState) {
-    private val device = canvas.device
-    private val backend = (device as DeviceAccess).livermoriumBackend() as VulkanDevice
-    private lateinit var vectors: CompiledRenderPipeline
-    private var moved: Image? = null
-    private var output: PackImage? = null
-    private var feature = 0L
-    private var shape = LongArray(0)
-    private var fresh = true
-    private var last = 0L
+/** DLSS in the frame. */
+internal class DlssPass(canvas: Canvas, private var mode: DlssMode, motion: MotionImage, state: FrameState) :
+    UpscalerPass(canvas, "dlss", motion, state) {
     private var asked = 0 to 0
     private var answer = 0 to 0
+    /** Smaller images need more to cover every output pixel. */
+    override val phases get() = 32
 
     fun select(next: DlssMode) {
         if (mode == next) return
@@ -211,78 +190,23 @@ internal class DlssPass(private val canvas: Canvas, private var mode: DlssMode, 
         forget()
     }
 
-    /** Returns the number of steps left. */
-    fun build(): Int {
-        if (::vectors.isInitialized) return 0
-        Dlss.open(device)
-        vectors = canvas.own(canvas.utility("dlss motion", Dlss.motion, GpuFormat.RG16_FLOAT))
-        return 1
-    }
+    override fun open() = Dlss.open(device)
 
-    /** The world's size for an output size. */
-    fun size(w: Int, h: Int): Pair<Int, Int> {
+    override fun size(w: Int, h: Int): Pair<Int, Int> {
         if (mode == DlssMode.DLAA || w < SMALLEST || h < SMALLEST) return w to h
         if (asked != w to h) {
             val (bestW, bestH, minW, minH) = Dlss.verify(Native.dlssSizes(w, h, mode.quality)).split(' ').map { it.toInt() }
-            // Even sizes only, see WorldEffects.renderWorld.
             answer = maxOf(bestW and 1.inv(), minW + (minW and 1)) to maxOf(bestH and 1.inv(), minH + (minH and 1))
             asked = w to h
         }
         return answer
     }
 
-    fun forget() { fresh = true }
-
-    private fun prepare(input: RenderTarget, w: Int, h: Int) {
-        // Above the 8-bit formats the game keeps linear light.
-        val linear = if ("FLOAT" in canvas.format.name) 1L else 0L
-        val next = longArrayOf(input.width.toLong(), input.height.toLong(), w.toLong(), h.toLong(), mode.quality.toLong(), linear)
-        if (feature != 0L && next.contentEquals(shape)) return
-        release()
-        moved = Image(device, "lv-dlss-motion", GpuFormat.RG16_FLOAT, input.width, input.height)
-        output = PackImage(device, "lv-dlss", GpuFormat.RGBA16_FLOAT, w, h, 0, storage = true, clamp = true, blur = false)
-        feature = Dlss.verify(Native.dlssCreate(Volumes.commands(device).address(), next)).toLong()
-        shape = next
+    override fun shape(w: Int, h: Int, outW: Int, outH: Int, linear: Long) =
+        longArrayOf(w.toLong(), h.toLong(), outW.toLong(), outH.toLong(), mode.quality.toLong(), linear)
+    override fun create(commands: Long, shape: LongArray) = Dlss.verify(Native.dlssCreate(commands, shape)).toLong()
+    override fun run(feature: Long, commands: Long, images: LongArray, values: FloatArray) {
+        Dlss.verify(Native.dlssRun(feature, commands, images, values))
     }
-
-    /** Draws [input] at the size [w] by [h] into [target]. Returns false when this size is too small for DLSS. */
-    fun resolve(input: RenderTarget, target: GpuTextureView, w: Int, h: Int): Boolean {
-        val source = motion.image ?: return false
-        if (minOf(w, h, input.width, input.height) < SMALLEST || source.width != input.width || source.height != input.height) return false
-        prepare(input, w, h)
-        val moved = checkNotNull(moved)
-        val output = checkNotNull(output)
-        canvas.timed("lv/dlss motion") {
-            canvas.blit("dlss motion", vectors, moved.view, GpuFormat.RG16_FLOAT, source.view, canvas.nearest, state.handDepth, 0f, 0f, 0f)
-        }
-        canvas.timed("lv/dlss") {
-            val now = System.nanoTime()
-            val jitter = WorldEffects.jitterPixels(input.width, input.height)
-            val images = listOf(input.colorTextureView!!, input.depthTextureView!!, moved.view, output.view).flatMap {
-                val view = it as VulkanGpuTextureView
-                listOf(view.vkImageView(), view.texture().vkImage(), VulkanConst.toVk(view.texture().format).toLong())
-            }.toLongArray()
-            Dlss.verify(Native.dlssRun(feature, Volumes.commands(device).address(), images, floatArrayOf(jitter.first, jitter.second,
-                ((now - last) / 1e6f).coerceIn(0.1f, 1000f), if (fresh || !motion.valid) 1f else 0f)))
-            last = now
-            fresh = false
-            canvas.show("dlss output", target, output.view)
-        }
-        return true
-    }
-
-    fun release() {
-        val old = feature
-        feature = 0
-        shape = LongArray(0)
-        fresh = true
-        // The last frames still use it.
-        if (old != 0L) backend.createCommandEncoder().queueForDestroy { Native.dlssRelease(old) }
-        moved?.close()
-        moved = null
-        output?.close()
-        output = null
-    }
-
-    private companion object { const val SMALLEST = 32 }
+    override fun destroy(feature: Long) = Native.dlssRelease(feature)
 }

@@ -19,6 +19,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     private val smaa = canvas.utilities.smaa
     private val taa = canvas.utilities.taa
     private val dlss = canvas.utilities.dlss?.let { DlssPass(canvas, it, checkNotNull(motion), state) }
+    private val upscaler: UpscalerPass? = dlss
     private lateinit var easu: CompiledRenderPipeline
     private lateinit var rcas: CompiledRenderPipeline
     private lateinit var taaPipeline: CompiledRenderPipeline
@@ -36,20 +37,20 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
 
     private val ratio get() = fsr?.ratio ?: 1.0
     private val native get() = ratio == 1.0
-    val active get() = fsr != null || smaa != null || taa != null || dlss != null
-    val temporal get() = taa != null || dlss != null
-    /** How many frames the camera takes to come back to the same offset. Smaller images need more to cover every output pixel. */
-    val phases get() = if (dlss != null) 32 else Jitter.LENGTH
+    val active get() = fsr != null || smaa != null || taa != null || upscaler != null
+    val temporal get() = taa != null || upscaler != null
+    /** How many frames the camera takes to come back to the same offset. */
+    val phases get() = upscaler?.phases ?: Jitter.LENGTH
 
     /** The size of the world for an output of [w] by [h]. Even numbers only, or the output size itself. */
     fun size(w: Int, h: Int, level: Int?): Pair<Int, Int> {
-        if (dlss != null) {
-            if (level != null) {
+        if (upscaler != null) {
+            if (level != null && dlss != null) {
                 val mode = DynamicResolution.modes[level]
                 dlss.select(mode)
                 canvas.lodBias = mode.lodBias
             }
-            return dlss.size(w, h)
+            return upscaler.size(w, h)
         }
         val scale = if (level == null) ratio else DynamicResolution.ratios[level]
         if (scale == 1.0) return w to h
@@ -60,7 +61,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
 
     /** Compile one pipeline per call. Returns the number left. */
     fun build(): Int {
-        dlss?.build()?.let { if (it > 0) return it }
+        upscaler?.build()?.let { if (it > 0) return it }
         if (taa != null && !::taaPipeline.isInitialized) {
             taaPipeline = canvas.own(canvas.utility("taa", taa.resolve, GpuFormat.RGBA16_FLOAT, samplers = listOf("source", "motion", "history")))
             return 3
@@ -173,9 +174,9 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
         }
         if (taa != null) accumulate(input, taaPipeline)
         if (smaa != null) smooth(input, checkNotNull(result), sharpen == null)
-        if (dlss != null) {
+        if (upscaler != null) {
             val target = result?.view ?: output.colorTextureView!!
-            if (!dlss.resolve(input, target, w, h) && input !== output) canvas.show("small world", target, input.colorTextureView!!)
+            if (!upscaler.resolve(input, target, w, h) && input !== output) canvas.show("small world", target, input.colorTextureView!!)
         } else if (!native) canvas.timed("lv/upscale") {
             canvas.blit("EASU", easu, result?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, canvas.nearest,
                 input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
@@ -183,7 +184,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
         if (sharpen != null) canvas.timed("lv/sharpen") {
             val source = checkNotNull(result)
             // At native size the world is already in the destination. Never sample the active attachment.
-            if (native && smaa == null && dlss == null) canvas.copy(input.colorTexture!!, source.texture, w, h)
+            if (native && smaa == null && upscaler == null) canvas.copy(input.colorTexture!!, source.texture, w, h)
             canvas.blit("RCAS", rcas, output.colorTextureView!!, format, source.view, canvas.nearest, sharpen.stops, 0f, 0f, 0f)
         }
     }
@@ -196,7 +197,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
 
     fun forget() {
         historyValid = false
-        dlss?.forget()
+        upscaler?.forget()
     }
 
     private fun releaseHistory() {
@@ -217,7 +218,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     fun release() {
         releaseHistory()
         releaseImages()
-        dlss?.release()
+        upscaler?.release()
     }
 }
 

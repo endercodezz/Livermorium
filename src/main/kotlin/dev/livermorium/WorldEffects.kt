@@ -218,10 +218,10 @@ object WorldEffects {
         notes = emptyList()
     }
 
-    /** Without DLSS the effect itself can go on, so only load it again. */
+    /** Without a vendor's upscaler the effect itself can go on, so only load it again. */
     private fun stop(e: Exception) {
-        if (e !is DlssFailure) return fail(e)
-        log.warn("Continuing without DLSS: {}", e.message)
+        if (e !is UpscalerFailure) return fail(e)
+        log.warn("Continuing without the upscaler: {}", e.message)
         reload()
     }
 
@@ -260,18 +260,19 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val dlss = Dlss.selected(RenderSystem.getDevice())
+                val vendor = dlss != null
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val sharpness = Fsr.strength(ratio > 1.0)
-                val taa = dlss == null && supportsTaa && Preferences.read("@taa", "false") == "true"
-                val smaa = dlss == null && !taa && ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
+                val taa = !vendor && supportsTaa && Preferences.read("@taa", "false") == "true"
+                val smaa = !vendor && !taa && ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
                 val gtao = supportsGtao && Preferences.read("@gtao", "false") == "true"
-                val motion = Motion.enabled || taa || dlss != null
+                val motion = Motion.enabled || taa || vendor
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
                 val request = Preferences.request(selected, dimension) + when {
                     selected == "Sunlight" -> "\u001f@rays=$mode"
-                    selected.startsWith("zip:") && dlss != null -> "\u001f@dlss=true"
+                    selected.startsWith("zip:") && vendor -> "\u001f@dlss=true"
                     else -> ""
                 }
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
@@ -283,7 +284,7 @@ object WorldEffects {
                         plan.blockTable
                         plan.itemIds
                         plan.entityIds
-                        if (dlss != null) Dlss.motion
+                        if (vendor) UpscalerPass.VECTORS
                         val fsr = if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null
                         plan to Utilities(fsr,
                             if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null,
@@ -313,7 +314,7 @@ object WorldEffects {
                 chain = Chain.open(device, color.format, plan, utilities)
             }
             if (ready) return
-            val left = try { chain!!.build() } catch (e: DlssFailure) {
+            val left = try { chain!!.build() } catch (e: UpscalerFailure) {
                 stop(e)
                 return
             }

@@ -8,10 +8,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(VulkanDevice.class)
-abstract class DlssShutdown {
-    // The encoder has waited for the GPU and released every DLSS feature.
+abstract class UpscalerShutdown {
+    // The encoder has waited for the GPU and released every upscaler.
     @Inject(method = "close", at = @At(value = "INVOKE", target = "Lorg/lwjgl/util/vma/Vma;vmaDestroyAllocator(J)V"))
-    private void closeDlss(CallbackInfo ci) {
+    private void closeUpscalers(CallbackInfo ci) {
         Dlss.closing((VulkanDevice) (Object) this);
     }
 }
