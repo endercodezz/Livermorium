@@ -191,7 +191,7 @@ internal object Dlss {
 }
 
 /** DLSS on the finished world, before the HUD. It replaces antialiasing and upscaling. */
-internal class DlssPass(private val canvas: Canvas, private val mode: DlssMode, private val motion: MotionImage, private val state: FrameState) {
+internal class DlssPass(private val canvas: Canvas, private var mode: DlssMode, private val motion: MotionImage, private val state: FrameState) {
     private val device = canvas.device
     private val backend = (device as DeviceAccess).livermoriumBackend() as VulkanDevice
     private lateinit var vectors: CompiledRenderPipeline
@@ -203,6 +203,13 @@ internal class DlssPass(private val canvas: Canvas, private val mode: DlssMode, 
     private var last = 0L
     private var asked = 0 to 0
     private var answer = 0 to 0
+
+    fun select(next: DlssMode) {
+        if (mode == next) return
+        mode = next
+        asked = 0 to 0
+        forget()
+    }
 
     /** Returns the number of steps left. */
     fun build(): Int {

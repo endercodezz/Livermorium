@@ -32,6 +32,8 @@
   "livermorium.balanced": "Balanced",
   "livermorium.ultra": "Ultra",
   "livermorium.cap": "FPS limit: %s",
+  "livermorium.target_fps": "Target FPS: %s",
+  "livermorium.dynamic_resolution": "Dynamic resolution adjusts FSR 1 or DLSS between Quality, Balanced and Performance using GPU time. Select an upscaling mode first. The target does not cap FPS.",
   "livermorium.interval": "Frame time: %s ms",
   "livermorium.timing": "Frame timing: %s",
   "livermorium.breakdown": "GPU passes",

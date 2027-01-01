@@ -130,7 +130,15 @@ internal class Canvas(val device: GpuDevice, val format: GpuFormat, val utilitie
     private val timers = linkedMapOf<String, GpuTimer>()
     private val copies = HashMap<GpuFormat, CompiledRenderPipeline>()
     private lateinit var output: CompiledRenderPipeline
-    private val sharp = HashMap<Int, GpuSampler>()
+    // Cache one sampler set per upscaling preset. A change never invalidates a submitted draw.
+    private val samplers = HashMap<Float, MutableMap<Int, GpuSampler>>()
+    private var sharp = samplers.getOrPut(utilities.lodBias) { HashMap() }
+    var lodBias = utilities.lodBias
+        set(value) {
+            if (field == value) return
+            field = value
+            sharp = samplers.getOrPut(value) { HashMap() }
+        }
 
     fun <T : AutoCloseable> own(item: T): T = item.also { owned += it }
 
@@ -142,16 +150,16 @@ internal class Canvas(val device: GpuDevice, val format: GpuFormat, val utilitie
         FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.of(0.0)))
     /** For the block atlas, with and without the mipmap bias that upscaling needs. */
     val terrain = own(terrainSampler())
-    val sharpTerrain by lazy(LazyThreadSafetyMode.NONE) { biased(utilities.lodBias) { own(terrainSampler()) } }
+    val sharpTerrain get() = sharp.getOrPut(-1) { biased(lodBias) { own(terrainSampler()) } }
 
     private fun terrainSampler() = device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
         FilterMode.NEAREST, FilterMode.NEAREST, 1, OptionalDouble.empty())
 
     /** The same terrain sampler with the mipmap bias that upscaling needs. */
     fun sharpen(sampler: GpuSampler): GpuSampler {
-        if (utilities.lodBias == 0f) return sampler
+        if (lodBias == 0f) return sampler
         return sharp.getOrPut(sampler.maxAnisotropy) {
-            biased(utilities.lodBias) {
+            biased(lodBias) {
                 own(device.createSampler(sampler.addressModeU, sampler.addressModeV, sampler.minFilter, sampler.magFilter,
                     sampler.maxAnisotropy, sampler.maxLod))
             }

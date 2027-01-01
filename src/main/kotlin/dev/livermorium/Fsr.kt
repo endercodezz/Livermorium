@@ -8,12 +8,13 @@ internal class Fsr(val ratio: Double, val strength: Int) {
     // AMD expresses attenuation in stops. Preserve the old half-stop default at 75%.
     val stops = if (strength < 50) -log2(strength.coerceAtLeast(1) / 100f) else (100 - strength) / 50f
     /** Keeps distant textures sharp. Half of what AMD recommends, because the full value makes pixel art noisy. */
-    val lodBias = -0.5f * log2(ratio).toFloat()
+    val lodBias = bias(ratio)
     // Compiled here, on the worker thread that prepares the effect.
     val easu = Shaders.easu
     val rcas = Shaders.rcas
 
     companion object {
+        fun bias(ratio: Double) = -0.5f * log2(ratio).toFloat()
         fun key(upscale: Boolean) = if (upscale) "@fsrSharpness" else "@sharpness"
         fun strength(upscale: Boolean): Int = Preferences.read(key(upscale), "").toIntOrNull()
             ?.takeIf { it in 0..100 } ?: if (upscale) 75 else 0

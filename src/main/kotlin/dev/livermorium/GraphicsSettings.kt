@@ -37,7 +37,7 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
         addRenderableWidget(Button.builder(ui("cap", if (limit == "0") ui("Off") else limit)) {
             Preferences.save("@limit", limits[(limits.indexOf(limit) + 1) % limits.size])
             rebuildWidgets()
-        }.bounds(x, y + 22, 220, 20).build()).active = quality == "performance"
+        }.bounds(x, y + 22, 108, 20).build()).active = quality == "performance"
         addRenderableWidget(Button.builder(ui("split", Component.translatable(
             if (WorldEffects.split) "options.on" else "options.off"))) {
             WorldEffects.split = !WorldEffects.split
@@ -59,6 +59,14 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             else -> Tooltip.create(ui("dlss_problem", Dlss.problem.orEmpty()))
         }).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
         val upscale = mode in Fsr.modes && mode != "Off"
+        val adjustable = (upscale || mode in dlss && mode != "dlaa") && WorldEffects.selected != "Off" && !WorldEffects.split
+        val target = if (adjustable) DynamicResolution.target() else 0
+        addRenderableWidget(Button.builder(ui("target_fps", if (target == 0) ui("Off") else target)) {
+            val targets = DynamicResolution.targets
+            Preferences.save("@targetFps", targets[(targets.indexOf(target) + 1) % targets.size].toString())
+            WorldEffects.reload()
+            rebuildWidgets()
+        }.bounds(x + 112, y + 22, 108, 20).tooltip(Tooltip.create(ui("dynamic_resolution"))).build()).active = adjustable
         val strength = pending[upscale] ?: Fsr.strength(upscale)
         addRenderableWidget(object : AbstractSliderButton(x, y + 88, 220, 20,
             ui("sharpness", strength), strength / 100.0) {

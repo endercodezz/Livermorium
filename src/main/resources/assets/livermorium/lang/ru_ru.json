@@ -32,6 +32,8 @@
   "livermorium.balanced": "Баланс",
   "livermorium.ultra": "Ультра",
   "livermorium.cap": "Лимит FPS: %s",
+  "livermorium.target_fps": "Цель FPS: %s",
+  "livermorium.dynamic_resolution": "Динамическое разрешение меняет режим FSR 1 или DLSS от качества до производительности по времени работы GPU. Сначала включите масштабирование. Цель не ограничивает FPS.",
   "livermorium.interval": "Время кадра: %s мс",
   "livermorium.timing": "Время кадра: %s",
   "livermorium.breakdown": "Проходы",

@@ -832,6 +832,22 @@ Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, driver 610.88, Minecraft 26.4.1
 
 This checks [the low latency integration](nvidia-rtx.md#vulkan-low-latency), not a latency reduction. Physical input, display response, fullscreen, minimize, unsupported drivers and the timeout path remain untested.
 
+## Dynamic resolution
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight chunks, DLSS SDK 310.9.16. Run `runClient -PgpuTest -PworldTest=dynamic` with the Gradle wrapper and the timing overlay off. The test uses Amber and, when present, `.tmp/packs/complementary-reimagined.zip` (SHA-256 prefix `f40440916515`). The workload checks depend on the GPU. A faster card may have no reason to step down at 4K.
+
+| Pack and settings | Output size | Observed world widths in pixels |
+| --- | --- | --- |
+| Amber, FSR 1 Performance, 30 FPS target | 854×480 | 426 → 502 → 568 |
+| Amber, DLSS Performance, 30 FPS target | 854×480 | 428 → 494 → 568 |
+| Amber, FSR 1 Performance, target off | 854×480 | 426 throughout |
+| Complementary Reimagined, FSR 1 Quality, 240 FPS target | 3840×2160 | 2560 → 2258 |
+| Same pack and target after resize | 854×480 | 502 → 568 |
+
+The active runs lasted six seconds per row and the fixed control lasted three. Both Amber runs preserved the saved preset. Complementary reported partial geometry support. Reload, opening the graphics menu and shutdown passed. These tests verify the direction of the response to GPU load. They do not measure sustained displayed FPS or the cost of switching presets.
+
+After merging the low latency work, a second run gave the same widths, and the FSR 1 and DLSS tests passed again. Another run added `-PrunSuffix=val` and the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances). It reported nothing in Livermorium's own commands. It did report two write-after-write hazards on `nv.ngx.dlss.resource` images, where NVIDIA's library changes the layout of its own image and then clears it. The image showed no visible fault. AMD and Intel GPUs were not tested.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.

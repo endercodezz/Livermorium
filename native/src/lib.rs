@@ -10,6 +10,7 @@ mod passes;
 mod pipeline;
 mod preprocess;
 mod ray;
+mod resolution;
 mod scene;
 mod shaderpack;
 mod spirv;
@@ -42,7 +43,27 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    9
+    10
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_livermorium_Native_resolutionStep(
+    env: JNIEnv,
+    _: JObject,
+    fps: i32,
+    level: i32,
+    samples: JLongArray,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut times = [0; resolution::WINDOW];
+        if env.get_array_length(&samples).ok() != Some(times.len() as i32)
+            || env.get_long_array_region(&samples, 0, &mut times).is_err()
+        {
+            return level;
+        }
+        resolution::choose(fps, level, times)
+    }))
+    .unwrap_or(level)
 }
 
 #[unsafe(no_mangle)]
