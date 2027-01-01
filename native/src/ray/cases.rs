@@ -147,12 +147,51 @@ fn sides() -> Scene {
             rays.push((ray(origin, on_face(face, step, 0., 0.)), expected));
         }
     }
-    let block = Instance {
+    scene("block sides", vec![block(5, offset)], rays)
+}
+
+fn block(id: u32, offset: [f32; 3]) -> Instance {
+    Instance {
         shape: Shape::Cube,
-        id: 5,
+        id,
         offset,
-    };
-    scene("block sides", vec![block], rays)
+    }
+}
+
+/// Rays through a cluster of overlapping blocks, which every scene below shares.
+fn through(hits: [Expected; 8]) -> Vec<(Ray, Expected)> {
+    let (down, up) = ([0., 0., -1.], [0., 0., 1.]);
+    let rays = [
+        ray([0.2, 0.3, 4.], down),
+        ray([0.7, 0.2, 4.], down),
+        ray([0.6, 0.8, 4.], down),
+        ray([0.3, 0.8, 4.], down),
+        ray([0.3, 1.2, 4.], down),
+        ray([0.6, 0.8, -3.], up),
+        ray([-2., 0.8, 0.4], [1., 0., 0.]),
+        ray([4.2, 0.3, 4.], down),
+    ];
+    rays.into_iter().zip(hits).collect()
+}
+
+/// The closest block must win from either direction, whatever its place in the instance list.
+fn overlapping() -> Scene {
+    let blocks = vec![
+        block(7, [0., 0., 0.]),
+        block(11, [0.5, 0., 0.25]),
+        block(23, [0.25, 0.5, -0.5]),
+    ];
+    let hits = [
+        Some((7, 5, 3.0)),
+        Some((11, 5, 2.75)),
+        Some((11, 5, 2.75)),
+        Some((7, 5, 3.0)),
+        Some((23, 5, 3.5)),
+        Some((23, 4, 2.5)),
+        Some((7, 0, 2.0)),
+        None,
+    ];
+    scene("overlapping blocks", blocks, through(hits))
 }
 
 /// Scenes in submission order.
@@ -161,6 +200,7 @@ pub fn scenes() -> Vec<Scene> {
         triangle("triangle", 0., [true, false]),
         triangle("moved triangle", 4., [false, true]),
         sides(),
+        overlapping(),
     ]
 }
 
