@@ -45,9 +45,21 @@ impl<'a> Pack<'a> {
     pub(super) fn open(
         files: &'a Sources,
         dimension: &str,
-        settings: &'a BTreeMap<&'a str, &'a str>,
+        settings: &'a mut BTreeMap<&'a str, &'a str>,
     ) -> Result<Self> {
-        let mut options: BTreeMap<String, String> = options(files)
+        let declared = options(files);
+        // A saved DLSS mode alone does not imply that the device can run it.
+        // Only override boolean switches in this plan, before both properties and GLSL.
+        if settings.get("@dlss") == Some(&"true") {
+            for name in ["TAA", "FXAA"] {
+                if let Some((_, choices)) = declared.get(name)
+                    && choices == &["true", "false"]
+                {
+                    settings.insert(name, "false");
+                }
+            }
+        }
+        let mut options: BTreeMap<String, String> = declared
             .into_iter()
             .map(|(name, (default, values))| {
                 let value = settings
