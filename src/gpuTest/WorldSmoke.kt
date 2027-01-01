@@ -252,6 +252,7 @@ object WorldSmoke {
             "fsr3time" -> fsr3Time()
             "fsr3effects" -> fsr3Effects()
             "latency" -> latency()
+            "present" -> presentation()
             "reflex" -> reflex()
             "dynamic" -> dynamicResolution()
             "smaa" -> smaa()
