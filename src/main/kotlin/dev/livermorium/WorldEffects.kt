@@ -78,8 +78,12 @@ object WorldEffects {
     }
     /** [matrix] moved like the game's projection of this frame. */
     internal fun jittered(matrix: Matrix4f) = jitter.shift(matrix)
-    /** How far the image moved in this frame, in pixels of the motion image's columns and rows. */
-    internal fun jitterPixels(width: Int, height: Int) = lastJitter.first * width / 2 to lastJitter.second * height / 2
+    /**
+     * How far the image moved in this frame, in pixels of the motion image's columns and rows. Never more than half a pixel.
+     * In the frame of a resize the offset was chosen for the old size. That frame has no history, so the cut does no harm.
+     */
+    internal fun jitterPixels(width: Int, height: Int) =
+        (lastJitter.first * width / 2).coerceIn(-0.5f, 0.5f) to (lastJitter.second * height / 2).coerceIn(-0.5f, 0.5f)
     /** The offset ends with the world, and post-processing comes after it. */
     private var lastJitter = 0f to 0f
     private fun settle() {

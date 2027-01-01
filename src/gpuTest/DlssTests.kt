@@ -35,6 +35,20 @@ private fun readScreen(done: (MotionFrame) -> Unit) {
 internal suspend fun SequenceScope<() -> Boolean>.dlss() {
     println("WORLD DLSS problem=${Dlss.problem}")
     packScene()
+    if (Dlss.problem != null) {
+        // A build without DLSS or a player without the library: a saved choice must not break anything.
+        WorldEffects.choose("Identity")
+        Preferences.save("@fsr", "dlss_quality")
+        select("Identity")
+        check(WorldEffects.renderedWidth == mc.window.width && WorldEffects.passTimes().none { "dlss" in it.first })
+        mc.gui.setScreen(GraphicsSettings(PackSettings(Settings(null))))
+        yield(after(500))
+        shoot("unavailable")
+        println("WORLD dlss passed without it")
+        ready = { false }
+        mc.stop()
+        yield { false }
+    }
     command("tick unfreeze")
     command("gamemode spectator @s")
     command("fill -12 200 16 12 214 16 white_concrete")
@@ -121,7 +135,13 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
             check(WorldEffects.passTimes().any { it.first == "lv/dlss" }) { "DLSS did not run with $effect: ${Dlss.problem}" }
         }
     }
-    SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1100, 620)
+    // Growing makes the camera offset of that frame too large for the old size.
+    for ((w, h) in listOf(480 to 270, 1000 to 560, 400 to 300, 900 to 620, 420 to 240, 1100 to 620)) {
+        SDLVideo.SDL_SetWindowSize(mc.window.handle(), w, h)
+        yield { mc.window.width == w }
+        repeat(5) { yield { true } }
+        check(Dlss.problem == null) { "DLSS stopped at $w by $h: ${Dlss.problem}" }
+    }
     yield(after(1400))
     var loaded = false
     mc.reloadResourcePacks().thenRun { loaded = true }
