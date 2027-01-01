@@ -789,6 +789,12 @@ Exactly one frame moved each time, and the whole picture had known motion. The t
 
 Not checked: heavy rain, thousands of particles and the CPU time they take, moving see-through blocks, and water with improved transparency, which has the motion of its background.
 
+## World color before the HUD
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight chunks, Sunlight Performance at a 60 FPS limit. Run `runClient -PgpuTest -PworldTest=life -PrunSuffix=hud050` with the Gradle wrapper. The test reads back two distinct textures from the same frame and counts pixels that differ in RGB.
+
+With the HUD visible, 262,549 pixels differed at 640×480, 578,326 at 1100×620 and 344,547 at 854×480. With the HUD hidden at 854×480, zero pixels differed. After three resource reloads with the HUD visible, the counts were 340,350, 339,651 and 337,264. Counts vary with GUI content. The hidden client completed dimension changes and shutdown. Minimize and fullscreen were skipped.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.

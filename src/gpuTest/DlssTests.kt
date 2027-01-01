@@ -17,12 +17,12 @@ import kotlin.math.abs
 import org.lwjgl.sdl.SDLVideo
 
 /** The finished frame at the size of the window. */
-private fun readScreen(done: (MotionFrame) -> Unit) {
+internal fun readScreen(color: com.mojang.renderpearl.api.textures.GpuTexture = mc.gameRenderer.mainRenderTarget().colorTexture!!,
+    done: (MotionFrame) -> Unit) {
     val device = com.mojang.blaze3d.systems.RenderSystem.getDevice()
-    val color = mc.gameRenderer.mainRenderTarget().colorTexture!!
     val w = color.getWidth(0)
     val h = color.getHeight(0)
-    val pixels = device.createBuffer({ "dlss test" },
+    val pixels = device.createBuffer({ "screen test" },
         com.mojang.renderpearl.api.buffers.GpuBuffer.USAGE_MAP_READ or com.mojang.renderpearl.api.buffers.GpuBuffer.USAGE_COPY_DST, w * h * 4L)
     device.createCommandEncoder().copyTextureToBuffer(color, pixels, 0L, 0)
     com.mojang.blaze3d.systems.RenderSystem.queueFencedTask {
