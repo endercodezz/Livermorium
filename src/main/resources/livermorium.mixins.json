@@ -4,7 +4,7 @@
   "package": "dev.livermorium.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": ["RayFeatureHooks", "DlssInstance", "DlssDevice", "UpscalerShutdown", "RayDeviceAccess", "LanguageHooks", "ControlsHooks", "ZoomHooks", "ZoomMouse", "MonitorHooks", "MenuKeyboard", "MenuMouse", "DeviceAccess", "StorageUsage", "VolumeTexture", "VolumeView", "VolumeSampler", "GeometryReflection", "ImageValidator", "ImageLayout", "ImageDescriptors", "ImagePool", "ComputeAccess", "ClientHooks", "LimitHooks", "WorldHooks", "LevelAccess", "LevelHooks", "SkyAccess", "SkyHooks", "SodiumArenaHooks", "SodiumModelHooks", "TerrainAccess", "TerrainHooks", "SectionHooks", "FaceHooks",
-    "PoseHooks", "EntityHooks", "EntityStateHooks", "StagedDrawAccess", "BuilderAccess", "StagingHooks", "BlockEntityAccess", "BlockEntityHooks", "ModelHooks", "ItemModelHooks", "ItemStateHooks",
+    "HudHooks", "PoseHooks", "EntityHooks", "EntityStateHooks", "StagedDrawAccess", "BuilderAccess", "StagingHooks", "BlockEntityAccess", "BlockEntityHooks", "ModelHooks", "ItemModelHooks", "ItemStateHooks",
     "SodiumMeshHooks", "SodiumVertexHooks", "SodiumFadeHooks", "SodiumItemHooks", "SodiumQuadHooks",
     "ItemHooks", "BlockModelHooks", "CustomHooks", "MovingBlockSubmits", "MovingBlockHooks", "ParticleHooks", "ParticleGroupHooks", "ParticleStateHooks",
     "BatchHooks", "GroupHooks", "DrawHooks", "PipelineHooks", "NormalHooks", "HandAccess", "HandHooks", "ExtractHooks",
