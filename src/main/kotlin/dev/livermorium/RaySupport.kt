@@ -71,6 +71,17 @@ object RaySupport {
         val vk = device.vkDevice()
         val physical = vk.physicalDevice
         val queue = device.graphicsQueue()
+        val report = trace(longArrayOf(
+            VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
+            physical.instance.address(), physical.address(), vk.address(),
+            queue.vkQueue().address(), queue.queueFamilyIndex().toLong()
+        ))
+        metrics?.let { LoggerFactory.getLogger("Livermorium").info("Ray probe {}", it) }
+        return report
+    }
+
+    // The caller owns the device and keeps its queue idle. The headless test passes its own.
+    internal fun trace(handles: LongArray): String {
         val code = compileShader("ray-test.comp", shaderc_compute_shader, """
             #version 460
             #extension GL_EXT_ray_query : require
@@ -90,14 +101,9 @@ object RaySupport {
             }
         """.trimIndent())
         val values = LongArray(5)
-        val report = Native.trace(longArrayOf(
-            VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
-            physical.instance.address(), physical.address(), vk.address(),
-            queue.vkQueue().address(), queue.queueFamilyIndex().toLong()
-        ), code, values)
+        val report = Native.trace(handles, code, values)
         if (!report.startsWith("Error:")) {
             metrics = Metrics(values[0], values[1], values[2], values[3], values[4])
-            LoggerFactory.getLogger("Livermorium").info("Ray probe {}", metrics)
         }
         return report
     }
