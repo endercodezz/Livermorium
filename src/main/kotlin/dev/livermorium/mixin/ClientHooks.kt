@@ -17,6 +17,7 @@ import com.mojang.renderpearl.frontend.FrontendGpuDevice
 import dev.livermorium.BlockIds
 import dev.livermorium.Client
 import dev.livermorium.WorldEffects
+import dev.livermorium.WorldFrame
 import dev.livermorium.WorldObjects
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.CloudRenderer
@@ -72,6 +73,13 @@ abstract class ClientHooks {
 
 @Mixin(GameRenderer::class)
 abstract class WorldHooks {
+    @Inject(method = ["render"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/GameRenderer;applyPostEffects()V", shift = At.Shift.AFTER)])
+    private fun beforeHud(ci: CallbackInfo) = WorldFrame.beforeHud(Minecraft.getInstance().gameRenderer.mainRenderTarget())
+
+    @Inject(method = ["render"], at = [At("RETURN")])
+    private fun afterHud(ci: CallbackInfo) = WorldFrame.afterHud()
+
     @WrapOperation(method = ["renderLevel"], at = [At("INVOKE", target =
         "Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V")])
     private fun world(renderer: LevelRenderer, pool: com.mojang.blaze3d.resource.GraphicsResourceAllocator, outline: Boolean,
@@ -95,7 +103,10 @@ abstract class WorldHooks {
     }
 
     @Inject(method = ["close"], at = [At("HEAD")])
-    private fun release(ci: CallbackInfo) = WorldEffects.close()
+    private fun release(ci: CallbackInfo) {
+        WorldFrame.close()
+        WorldEffects.close()
+    }
 }
 
 @Mixin(LevelRenderer::class)

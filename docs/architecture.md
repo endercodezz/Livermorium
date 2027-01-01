@@ -211,6 +211,12 @@ Written for this project, in `Taa.kt` and `taa/resolve.frag`.
 - Two RGBA16F images hold the result. The chain owns them and drops their content after a resize, reload, dimension change, pause, camera jump or any frame that skipped the pass.
 - A pack draws the hand closer than any block can be. Those pixels do not move with the world.
 
+## World color before the HUD
+
+On the render thread, `WorldFrame.request` asks for one pair of textures from the next render. After the hand, outlines and game post effects, the renderer copies the display-sized color into a separate texture on the game's device. The game draws the GUI into its usual target. The callback can record GPU commands using both textures before the frame ends. It must not retain either handle. A menu-only frame drops the request.
+
+Consecutive requests reuse the copy while the device, size and format match. The first idle frame or renderer shutdown releases it. No prior pixels serve as history. The second texture is the complete composite. A transparent HUD layer and asynchronous presentation still need separate work.
+
 ## NVIDIA DLSS
 
 `Dlss.kt`, `native/src/dlss` and `native/build.rs`. `LIVERMORIUM_DLSS_SDK` names a local copy of the SDK at build time. Without it the native library has only a stub that says so, and nothing from NVIDIA is linked. CI fetches the SDK for Windows with `scripts/dlss-sdk.ps1`, which pins the revision and the hashes. Linux builds have no DLSS. There is no C++ wrapper. Rust declares the few structures and functions of the SDK it needs, and a test checks their sizes.
