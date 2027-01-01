@@ -22,7 +22,7 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 8)
+        check(abi() == 9)
     }
 
     external fun abi(): Int
@@ -48,6 +48,18 @@ object Native {
     external fun sceneScreen(id: Long, slot: Int, passes: LongArray): String
     external fun sceneRetire(id: Long, frame: Int)
     external fun sceneClose(id: Long)
+    /** Extensions that DLSS needs, separated by spaces: of the instance while [physical] is zero, else of the device. */
+    external fun dlssExtensions(library: String, data: String, instance: Long, physical: Long): String
+    /** [handles] holds the loader function, instance, physical device and device. One runtime at a time. */
+    external fun dlssOpen(handles: LongArray, library: String, data: String): String
+    /** Best, smallest and largest render size for an output size, separated by spaces. */
+    external fun dlssSizes(width: Int, height: Int, quality: Int): String
+    /** [shape] holds render size, output size, quality and whether the color is linear. Returns an id. */
+    external fun dlssCreate(commands: Long, shape: LongArray): String
+    /** [images] holds view, image and format of color, depth, motion and output. [values] holds jitter, milliseconds and reset. */
+    external fun dlssRun(id: Long, commands: Long, images: LongArray, values: FloatArray): String
+    external fun dlssRelease(id: Long)
+    external fun dlssClose()
     external fun probe(handles: LongArray, code: ByteArray): String
     external fun inspect(path: String): String
     /** Load in percent, used and total bytes, degrees, milliwatts and megahertz from the NVIDIA driver, -1 where unknown. Empty for other GPUs. */

@@ -24,6 +24,7 @@ import kotlin.math.abs
  * "sky" checks coverage and direction of pack skies,
  * "items" checks both hands and edits the selected ZIP in place,
  * "motion" moves the last frame along the motion image and compares it with the next one,
+ * "moving" traces a falling block, a piston, particles and water,
  * "kernels" checks 3D and integer images, raw volumes and buffer sizes,
  * "lights" runs Photon with and without colored lights across dimensions, resize and reload,
  * "compute" checks shared memory, storage buffers, atomics and setup across resize and reload,
@@ -249,6 +250,8 @@ object WorldSmoke {
             "fsr" -> fsr()
             "smaa" -> smaa()
             "taa" -> taa()
+            "dlss" -> dlss()
+            "moving" -> moving()
             "motion" -> motion()
             "gtao" -> gtao()
             "hdr" -> hdr()

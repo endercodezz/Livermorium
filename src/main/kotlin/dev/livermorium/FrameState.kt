@@ -21,6 +21,8 @@ import kotlin.math.sqrt
 
 /** MC_HAND_DEPTH in pipeline/pack.rs. */
 private const val HAND_DEPTH = 0.125f
+/** Distance in blocks within which only a hand squeezed by [HAND_DEPTH] can be. */
+private const val HAND_REACH = 0.12f
 
 /** Camera, sky and history values for one plan. Render thread only. */
 internal class FrameState(private val rotation: Float, private val shadowDistance: Float,
@@ -51,6 +53,8 @@ internal class FrameState(private val rotation: Float, private val shadowDistanc
     val shadowProjection: Matrix4f = Matrix4f().ortho(-shadowDistance, shadowDistance, -shadowDistance, shadowDistance, 0.05f, 256f)
     /** Terms that turn reversed-Z depth back into a view distance, then the near and far planes. */
     val depth = floatArrayOf(0f, 0.05f, 0.05f, 256f)
+    /** Packs squeeze the hand in front of everything at this depth. */
+    val handDepth get() = depth[1] / HAND_REACH - depth[0]
     val tanHalfFov = floatArrayOf(1f, 1f)
     /** View bobbing and nausea, which the game folds into the projection. */
     private val bobbing = Matrix4f()

@@ -139,8 +139,8 @@ Known gaps are line programs, geometry stages outside shadows, custom buffer siz
 - Cache pipelines by device and driver identity, shader digest, specialization, vertex layout, attachment formats and render state. Invalidate affected entries on reload. Avoid pipeline creation on the drawing thread.
 - Prepare immutable chunk snapshots asynchronously. Drop stale jobs by world and section revision. Cull bounds against the frustum, then use conservative depth-based occlusion with visibility recovery. Batch compatible materials and preserve transparency ordering.
 - Keep world color separate from the HUD. Record shadow, opaque geometry, deferred, translucent geometry, composite and final work around the actual game boundaries. Track ping-pong attachments and preserve depth conventions.
-- The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. The [motion image](#motion-image) exists, but nothing binds it yet. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
-- Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. No SDK or vendor DLL ships in this alpha.
+- The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. The [motion image](#motion-image) feeds TAA and [DLSS](#nvidia-dlss), which check their own inputs. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
+- Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. No SDK or vendor DLL ships with the mod.
 
 ## Compute programs
 
@@ -178,12 +178,14 @@ With Performance and vanilla terrain, sections centered more than 48 blocks away
 
 ## Motion image
 
-`Motion.kt` draws one RGBA16F image at render resolution at the end of the opaque half of the world. Red and green hold the way from the current pixel to the previous one, in render pixels and without jitter. The game stores rows from the bottom up, so positive green points up on screen. Blue is one where the motion is known. Alpha holds the depth. Only TAA and the debug view turn the image on, otherwise it costs nothing.
+`Motion.kt` draws one RGBA16F image at render resolution once the world is finished, before the hand. Red and green hold the way from the current pixel to the previous one, in render pixels and without jitter. The game stores rows from the bottom up, so positive green points up on screen. Blue is one where the motion is known. Alpha holds the depth. Only TAA, DLSS and the debug view turn the image on, otherwise it costs nothing.
 
 - Terrain does not move, so its motion follows from depth and two cameras. `Reprojection` subtracts world positions and combines the matrices in doubles, then hands the shader one matrix. View bobbing and nausea are part of it. A still camera gives exactly zero. The sky only follows rotation.
 - The game draws terrain and objects in one pass. While the image is on, the objects move to a second pass and the depth between the two is kept. A pixel is terrain when that depth is still in front at the end. A pack that draws terrain itself gets a copy before and after its own terrain program instead.
 - The game builds the vertices of mobs, block entities and items on the CPU every frame. `ObjectMotion` copies their positions right before the upload and matches them with the last frame by entity id or block position, model and order. A second draw covers the same surfaces with current and last positions, so walking, turning heads and arms are included. It keeps only the surface that is in front in the depth image. At most 1,048,576 vertices are kept per frame.
-- Objects that just appeared or changed their vertex count, falling blocks, pistons, leashes, flames and text get the camera's motion with blue at zero. The game draws water, glass, particles and its hand later, so those pixels describe what is behind them. Water and glass drawn by a pack count as unknown.
+- Falling blocks and pistons go the same way. Particles are noted while the game reads them, because their vertices no longer say which particle they belong to. The particle itself is the key.
+- Water and glass do not move, so a copy of the depth before them marks their surface as known. The motion is that of the surface, not of what is behind it, and matches the depth image. In a test over a busy floor it was up to 7% worse than the floor's motion. With improved transparency the game writes no depth for them, so those pixels follow the background.
+- Objects that just appeared or changed their vertex count, leashes, flames and text get the camera's motion with blue at zero. Waves, clouds and rain get the camera's motion too.
 - After a resize, reload, dimension change, pause or a jump over 32 blocks, the first image is all zero and `motionValid` is false.
 
 ## XeGTAO
@@ -208,6 +210,20 @@ Written for this project, in `Taa.kt` and `taa/resolve.frag`.
 - After the effect has finished the world and before FSR 1, SMAA or RCAS, one pass reads the last result along the motion of the nearest surface in 3×3 pixels. It limits that color to what the 3×3 pixels show now, then mixes in 6% or more of the new frame. Unknown motion, fast motion and colors that had to change a lot take more of it.
 - Two RGBA16F images hold the result. The chain owns them and drops their content after a resize, reload, dimension change, pause, camera jump or any frame that skipped the pass.
 - A pack draws the hand closer than any block can be. Those pixels do not move with the world.
+
+## NVIDIA DLSS
+
+`Dlss.kt`, `native/src/dlss` and `native/build.rs`. `LIVERMORIUM_DLSS_SDK` names a local copy of the SDK at build time. Without it the native library has only a stub that says so, and nothing from NVIDIA is linked. CI builds that way. There is no C++ wrapper. Rust declares the few structures and functions of the SDK it needs, and a test checks their sizes.
+
+- NGX must have its say before the game creates its Vulkan instance and device. Two mixins ask it for the extensions and add them if the driver has them all, along with buffer device addresses. If anything is missing, the game starts as before and the menu shows the reason. Everything runs on the game's own device, queue and command buffer.
+- NGX starts when an effect with DLSS first loads, which takes about a second on the render thread. It stays until the device closes, and a hook shuts it down just before that.
+- DLSS reads the finished world, its depth, the motion image in two channels and the camera offset in pixels. The hand of a pack gets zero motion. It writes an RGBA16F image, which is then drawn to the game's target or handed to RCAS. The HUD and the game's own hand come later at full resolution.
+- NGX expects its inputs to be readable by shaders, while the game keeps images in the general layout. Rust moves them there and back around the call, with full barriers.
+- The camera offset repeats after 32 frames instead of 16. Terrain uses a mipmap bias of log2 of the render scale. NVIDIA suggests one more level, which measured slightly worse here.
+- A resize or a new mode creates a new feature. The old one is released after the last submission that used it. History is dropped in the same cases as for TAA.
+- An error from NGX turns DLSS off for the session and loads the effect again without it.
+
+NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory.
 
 ## FSR 1
 

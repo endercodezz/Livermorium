@@ -73,13 +73,28 @@ object WorldEffects {
     private var bypassed = false
     /** The game asks for its projection before [renderWorld], so the offset of the frame is chosen here. */
     internal fun nextJitter(matrix: Matrix4f): Matrix4f {
-        if (running && !split && !bypassed && chain!!.temporal) jitter.next(renderedWidth, renderedHeight) else jitter.stop()
+        if (running && !split && !bypassed && chain!!.temporal) jitter.next(renderedWidth, renderedHeight, chain!!.jitterPhases) else jitter.stop()
         return jitter.shift(matrix)
     }
     /** [matrix] moved like the game's projection of this frame. */
     internal fun jittered(matrix: Matrix4f) = jitter.shift(matrix)
+    /**
+     * How far the image moved in this frame, in pixels of the motion image's columns and rows. Never more than half a pixel.
+     * In the frame of a resize the offset was chosen for the old size. That frame has no history, so the cut does no harm.
+     */
+    internal fun jitterPixels(width: Int, height: Int) =
+        (lastJitter.first * width / 2).coerceIn(-0.5f, 0.5f) to (lastJitter.second * height / 2).coerceIn(-0.5f, 0.5f)
+    /** The offset ends with the world, and post-processing comes after it. */
+    private var lastJitter = 0f to 0f
+    private fun settle() {
+        lastJitter = jitter.x to jitter.y
+        jitter.stop()
+    }
     /** ZIP packs bring their own antialiasing, and RTX has its own history. */
     val supportsTaa get() = selected != "Off" && selected != Preferences.RTX && !selected.startsWith("zip:")
+
+    /** ZIP packs average frames themselves. */
+    val supportsDlss get() = selected != "Off" && !selected.startsWith("zip:")
 
     /** Terrain on RT cores through Vulkan ray queries. */
     val canTraceHardware get() = RayScene.supported(RenderSystem.getDevice())
@@ -134,7 +149,6 @@ object WorldEffects {
     fun renderWorld(output: RenderTarget, consistentDepth: Boolean, draw: () -> Unit) {
         update(output)
         val active = chain
-        val ratio = active?.ratio ?: 1.0
         if (!running || split || consistentDepth || active == null || output.width < 4 || output.height < 4) {
             renderedWidth = output.width
             renderedHeight = output.height
@@ -145,19 +159,20 @@ object WorldEffects {
             return
         }
         bypassed = false
-        if (ratio == 1.0) {
+        val (w, h) = try { active.worldSize(output.width, output.height) } catch (e: Exception) {
+            stop(e)
+            output.width to output.height
+        }
+        if (w == output.width && h == output.height) {
             renderedWidth = output.width
             renderedHeight = output.height
             draw()
-            jitter.stop()
-            if (chain === active && active.nativePost) {
-                try { active.resolveWorld(output, output) } catch (e: Exception) { fail(e) }
+            settle()
+            if (chain === active && active.posts) {
+                try { active.resolveWorld(output, output) } catch (e: Exception) { stop(e) }
             }
             return
         }
-        // Even sizes only. With an odd width the seam of the game's sky disc can fall on the middle column.
-        val w = (output.width / ratio).toInt() and 1.inv()
-        val h = (output.height / ratio).toInt() and 1.inv()
         val target = try {
             if (small?.width != w || small?.height != h) {
                 small?.destroyBuffers()
@@ -175,10 +190,10 @@ object WorldEffects {
         worldTarget = target
         try { draw() } finally {
             worldTarget = null
-            jitter.stop()
+            settle()
         }
         if (chain === active) {
-            try { active.resolveWorld(target, output); return } catch (e: Exception) { fail(e) }
+            try { active.resolveWorld(target, output); return } catch (e: Exception) { stop(e) }
         }
         target.blitAndBlendToTexture(output.colorTextureView!!)
     }
@@ -201,6 +216,13 @@ object WorldEffects {
         prepared?.first?.close()
         prepared = null
         notes = emptyList()
+    }
+
+    /** Without DLSS the effect itself can go on, so only load it again. */
+    private fun stop(e: Exception) {
+        if (e !is DlssFailure) return fail(e)
+        log.warn("Continuing without DLSS: {}", e.message)
+        reload()
     }
 
     internal fun fail(e: Throwable) {
@@ -237,12 +259,13 @@ object WorldEffects {
                 progress = ui(if (selected == "Off") "Off" else "preparing")
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
+                val dlss = Dlss.selected(RenderSystem.getDevice())
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val sharpness = Fsr.strength(ratio > 1.0)
-                val taa = supportsTaa && Preferences.read("@taa", "false") == "true"
-                val smaa = !taa && ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
+                val taa = dlss == null && supportsTaa && Preferences.read("@taa", "false") == "true"
+                val smaa = dlss == null && !taa && ratio == 1.0 && Preferences.read("@smaa", "false") == "true"
                 val gtao = supportsGtao && Preferences.read("@gtao", "false") == "true"
-                val motion = Motion.enabled || taa
+                val motion = Motion.enabled || taa || dlss != null
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
@@ -256,9 +279,11 @@ object WorldEffects {
                         plan.blockTable
                         plan.itemIds
                         plan.entityIds
-                        plan to Utilities(if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null,
+                        if (dlss != null) Dlss.motion
+                        val fsr = if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null
+                        plan to Utilities(fsr,
                             if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null,
-                            if (motion) Motion else null, if (taa) Taa else null)
+                            if (motion) Motion else null, if (taa) Taa else null, dlss, dlss?.lodBias ?: fsr?.lodBias ?: 0f)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e
@@ -284,7 +309,10 @@ object WorldEffects {
                 chain = Chain.open(device, color.format, plan, utilities)
             }
             if (ready) return
-            val left = chain!!.build()
+            val left = try { chain!!.build() } catch (e: DlssFailure) {
+                stop(e)
+                return
+            }
             if (left > 0) {
                 progress = ui("left", left)
                 status = "Preparing, $left pipelines left"

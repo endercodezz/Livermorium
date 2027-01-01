@@ -29,13 +29,18 @@ import dev.livermorium.Walls
 import dev.livermorium.WorldObjects
 import net.minecraft.client.Camera
 import net.minecraft.client.DeltaTracker
+import net.minecraft.client.particle.ParticleEngine
+import net.minecraft.client.particle.QuadParticleGroup
+import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.client.renderer.extract.LevelExtractor
 import net.minecraft.client.renderer.state.level.LevelRenderState
 import net.minecraft.world.entity.Entity
 import net.minecraft.client.renderer.StagedVertexBuffer
+import net.minecraft.client.renderer.SubmitNodeCollection
 import net.minecraft.client.renderer.SubmitNodeCollector
+import net.minecraft.client.renderer.block.MovingBlockRenderState
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher
@@ -45,13 +50,16 @@ import net.minecraft.client.renderer.feature.CustomFeatureRenderer
 import net.minecraft.client.renderer.feature.FeatureFrameContext
 import net.minecraft.client.renderer.feature.ItemFeatureRenderer
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer
+import net.minecraft.client.renderer.feature.MovingBlockFeatureRenderer
 import net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer
 import net.minecraft.client.renderer.item.ItemModelResolver
 import net.minecraft.client.renderer.item.ItemStackRenderState
 import net.minecraft.client.renderer.rendertype.PreparedRenderType
 import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.client.renderer.state.level.CameraRenderState
+import net.minecraft.client.renderer.state.level.ParticlesRenderState
 import net.minecraft.client.renderer.state.level.PlayerRenderState
+import net.minecraft.client.renderer.state.level.QuadParticleRenderState
 import net.minecraft.world.entity.ItemOwner
 import net.minecraft.world.item.Item
 import net.minecraft.world.item.ItemDisplayContext
@@ -240,6 +248,46 @@ abstract class BlockModelHooks {
         ObjectMotion.building(submit.pose(), submit.modelParts().firstOrNull())
         return original.call(submit)
     }
+}
+
+@Mixin(SubmitNodeCollection::class)
+abstract class MovingBlockSubmits {
+    @Inject(method = ["submitMovingBlock"], at = [At("HEAD")])
+    private fun moving(poses: PoseStack, state: MovingBlockRenderState, outline: Int, ci: CallbackInfo) = ObjectMotion.moving(state)
+}
+
+@Mixin(MovingBlockFeatureRenderer::class)
+abstract class MovingBlockHooks {
+    @WrapOperation(method = ["buildGroup"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/renderer/feature/MovingBlockFeatureRenderer\$Submit;movingBlockRenderState()Lnet/minecraft/client/renderer/block/MovingBlockRenderState;")])
+    private fun begin(submit: MovingBlockFeatureRenderer.Submit, original: Operation<MovingBlockRenderState>): MovingBlockRenderState =
+        original.call(submit).also { ObjectMotion.buildingBlock(it, it.blockState) }
+}
+
+@Mixin(ParticleEngine::class)
+abstract class ParticleHooks {
+    @Inject(method = ["extract"], at = [At("HEAD")])
+    private fun begin(output: ParticlesRenderState, frustum: Frustum, camera: Camera, partial: Float, ci: CallbackInfo) =
+        ObjectMotion.reading()
+}
+
+@Mixin(QuadParticleGroup::class)
+abstract class ParticleGroupHooks {
+    @WrapOperation(method = ["extractRenderState"], at = [At("INVOKE", target =
+        "Lnet/minecraft/client/particle/SingleQuadParticle;extract(Lnet/minecraft/client/renderer/state/level/QuadParticleRenderState;Lnet/minecraft/client/Camera;F)V")])
+    private fun extract(particle: SingleQuadParticle, output: QuadParticleRenderState, camera: Camera, partial: Float,
+        original: Operation<Void>) {
+        ObjectMotion.particle(particle)
+        try { original.call(particle, output, camera, partial) } finally { ObjectMotion.particle(null) }
+    }
+}
+
+@Mixin(QuadParticleRenderState::class)
+abstract class ParticleStateHooks {
+    @Inject(method = ["add"], at = [At("HEAD")])
+    private fun add(layer: SingleQuadParticle.Layer, x: Float, y: Float, z: Float, qx: Float, qy: Float, qz: Float, qw: Float,
+        scale: Float, u0: Float, u1: Float, v0: Float, v1: Float, color: Int, light: Int, ci: CallbackInfo) =
+        ObjectMotion.quad(x, y, z, qx, qy, qz, qw, scale)
 }
 
 @Mixin(CustomFeatureRenderer::class)

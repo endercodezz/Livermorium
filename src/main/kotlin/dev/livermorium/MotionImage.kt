@@ -25,6 +25,8 @@ internal class MotionImage(private val canvas: Canvas, private val shaders: Moti
     private var terrainDepth: Image? = null
     /** Only for packs that draw terrain, which comes after the objects left to the game. */
     private var earlierDepth: Image? = null
+    /** Everything before water and other see-through surfaces. */
+    private var opaqueDepth: Image? = null
     /** Current and last position of every known vertex. */
     private var vertices: GpuBuffer? = null
     val valid get() = image != null && reprojection.valid
@@ -33,7 +35,7 @@ internal class MotionImage(private val canvas: Canvas, private val shaders: Moti
     fun build(): Int {
         if (!::camera.isInitialized) {
             camera = canvas.own(canvas.utility("motion", shaders.motion, GpuFormat.RGBA16_FLOAT,
-                samplers = listOf("source", "terrain", "before"), constants = 80))
+                samplers = listOf("source", "terrain", "before", "opaque"), constants = 80))
             return 3
         }
         if (!::objects.isInitialized) {
@@ -56,6 +58,7 @@ internal class MotionImage(private val canvas: Canvas, private val shaders: Moti
         release()
         image = Image(device, "lv-motion", GpuFormat.RGBA16_FLOAT, width, height)
         terrainDepth = Image(device, "lv-terrain-depth", GpuFormat.D32_FLOAT, width, height)
+        opaqueDepth = Image(device, "lv-solid-depth", GpuFormat.D32_FLOAT, width, height)
         if (splits) earlierDepth = Image(device, "lv-earlier-depth", GpuFormat.D32_FLOAT, width, height)
     }
 
@@ -64,12 +67,13 @@ internal class MotionImage(private val canvas: Canvas, private val shaders: Moti
     /** Terrain and what came before it are alone in the depth image. */
     fun terrainDrawn(main: RenderTarget) = keep(main, terrainDepth)
     fun beforeTerrain(main: RenderTarget) = keep(main, earlierDepth)
+    fun opaqueDrawn(main: RenderTarget) = keep(main, opaqueDepth)
 
     private fun keep(main: RenderTarget, depth: Image?) {
         if (depth != null) canvas.copy(main.depthTexture!!, depth.texture, depth.width, depth.height)
     }
 
-    /** Fill the image from the camera and the objects seen in both frames. [split] when a pack program drew the terrain. */
+    /** Fill the image from the camera and the objects seen in both frames, once the world is finished. [split] when a pack program drew the terrain. */
     fun draw(main: RenderTarget, split: Boolean) {
         val target = image ?: return
         moveCamera(main, target, split)
@@ -89,6 +93,7 @@ internal class MotionImage(private val canvas: Canvas, private val shaders: Moti
                 it.setUniform("source", main.depthTextureView!!, canvas.nearest)
                 it.setUniform("terrain", terrainDepth!!.view, canvas.nearest)
                 it.setUniform("before", (if (split) earlierDepth!! else black).view, canvas.nearest)
+                it.setUniform("opaque", opaqueDepth!!.view, canvas.nearest)
                 it.pushConstants(constants)
             }
         }
@@ -141,6 +146,8 @@ internal class MotionImage(private val canvas: Canvas, private val shaders: Moti
         terrainDepth = null
         earlierDepth?.close()
         earlierDepth = null
+        opaqueDepth?.close()
+        opaqueDepth = null
     }
 
     fun close() {

@@ -1,8 +1,10 @@
 package dev.livermorium
 
+import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractSliderButton
 import net.minecraft.client.gui.components.Button
+import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import kotlin.math.roundToInt
@@ -41,28 +43,34 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             WorldEffects.split = !WorldEffects.split
             rebuildWidgets()
         }.bounds(x, y + 44, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.paused
-        val mode = Preferences.read("@fsr", "Off").takeIf { it in Fsr.modes } ?: "Off"
-        val modes = Fsr.modes.keys.toList()
-        addRenderableWidget(Button.builder(ui("fsr", ui(mode))) {
+        val device = RenderSystem.getDevice()
+        val dlss = if (WorldEffects.supportsDlss && Dlss.available(device)) DlssMode.entries.map { it.key } else emptyList()
+        val modes = listOf("Off") + dlss + (Fsr.modes.keys - "Off")
+        val mode = Preferences.read("@fsr", "Off").takeIf { it in modes } ?: "Off"
+        addRenderableWidget(Button.builder(ui("upscaling", ui(if (mode in Fsr.modes && mode != "Off") "fsr_$mode" else mode))) {
             Preferences.save("@fsr", modes[(modes.indexOf(mode) + 1) % modes.size])
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 66, 220, 20).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
-        val upscale = mode != "Off"
+        }.bounds(x, y + 66, 220, 20).tooltip(when {
+            dlss.isNotEmpty() || WorldEffects.selected == "Off" -> null
+            !WorldEffects.supportsDlss -> Tooltip.create(ui("dlss_pack"))
+            else -> Tooltip.create(ui("dlss_problem", Dlss.problem.orEmpty()))
+        }).build()).active = WorldEffects.selected != "Off" && !WorldEffects.split
+        val upscale = mode in Fsr.modes && mode != "Off"
         val strength = pending[upscale] ?: Fsr.strength(upscale)
         addRenderableWidget(object : AbstractSliderButton(x, y + 88, 220, 20,
             ui("sharpness", strength), strength / 100.0) {
             override fun updateMessage() { message = ui("sharpness", (value * 100).roundToInt()) }
             override fun applyValue() { pending[upscale] = (value * 100).roundToInt() }
         }).active = WorldEffects.selected != "Off" && !WorldEffects.split
-        // SMAA needs the native resolution. TAA also runs before FSR 1.
-        val smoothings = listOfNotNull("Off", "smaa".takeIf { !upscale }, "taa".takeIf { WorldEffects.supportsTaa })
+        // SMAA needs the native resolution. TAA also runs before FSR 1. DLSS does this work itself.
+        val smoothings = if (mode in dlss) listOf("Off") else listOfNotNull("Off", "smaa".takeIf { !upscale }, "taa".takeIf { WorldEffects.supportsTaa })
         val smoothing = when {
             "taa" in smoothings && Preferences.read("@taa", "false") == "true" -> "taa"
             "smaa" in smoothings && Preferences.read("@smaa", "false") == "true" -> "smaa"
             else -> "Off"
         }
-        val aa = if (smoothings.size == 1) ui("antialiasing_native") else ui("antialiasing", ui(smoothing))
+        val aa = if (mode in dlss) ui("antialiasing_dlss") else if (smoothings.size == 1) ui("antialiasing_native") else ui("antialiasing", ui(smoothing))
         addRenderableWidget(Button.builder(aa) {
             val next = smoothings[(smoothings.indexOf(smoothing) + 1) % smoothings.size]
             if (!upscale) Preferences.save("@smaa", (next == "smaa").toString())

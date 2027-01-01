@@ -18,9 +18,9 @@ internal class Jitter {
         private set
 
     /** The Halton sequence covers a pixel evenly after any number of frames. */
-    fun next(width: Int, height: Int) {
+    fun next(width: Int, height: Int, length: Int = LENGTH) {
         if (width <= 0 || height <= 0) return stop()
-        index = index % LENGTH + 1
+        index = index % length + 1
         x = (2 * halton(index, 2) - 1) / width
         y = (2 * halton(index, 3) - 1) / height
     }

@@ -1,6 +1,7 @@
 mod chunks;
 mod core;
 mod dispatch;
+mod dlss;
 mod glsl;
 mod gpu;
 mod ids;
@@ -41,7 +42,7 @@ fn response(mut env: JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<String, Strin
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_livermorium_Native_abi(_: JNIEnv, _: JObject) -> i32 {
-    8
+    9
 }
 
 #[unsafe(no_mangle)]
