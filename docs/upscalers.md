@@ -1,6 +1,6 @@
 # FSR and XeSS
 
-Notes for the next upscalers, checked on 1 January 2027 against the SDK files, licenses and issue trackers. Nothing here has been built or measured in the mod yet. For the NVIDIA side, see [how DLSS works here](architecture.md#nvidia-dlss).
+Notes for the next upscalers, checked on 1 January 2027 against the SDK files, licenses and issue trackers. The mod can [start FSR 3.1](architecture.md#amd-fsr-31) but does not upscale with it yet. Nothing else here has been built or measured. For the NVIDIA side, see [how DLSS works here](architecture.md#nvidia-dlss).
 
 **Decision:** integrate AMD FSR SDK 2.4.0 first. One Vulkan library covers AMD, Intel and NVIDIA cards, and its license allows bundling. XeSS comes second, mainly for Intel Arc.
 
@@ -38,6 +38,7 @@ Both read the color, depth, motion and camera offset that DLSS already gets. AMD
 - AMD's release notes include the RX 6000 series in FSR 4 support, while the limitations in its FSR 4 guide start at the RX 7000 series. Ask the library which versions it offers instead of keeping a list of cards.
 - FSR 3.1.6 triggers validation warnings about storage image formats ([issue 220](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/issues/220)). Separate them from our own errors.
 - The API guide does not list the Vulkan features FSR 4 needs. AMD's sample enables cooperative matrices, 8-bit floats and integer dot products when available. The game creates the device, so these must be requested before that, as for DLSS.
+- AMD's library asks the card what it supports, never what the device has enabled. FSR 3.1.6 also needs `VK_KHR_compute_shader_derivatives` and 16-bit integers, which AMD's guide does not mention. NVIDIA's driver accepts the programs without them, so only the validation layer shows this.
 - The development PC has an RTX 5060 Ti. It can test FSR 3.1 and the cross-vendor version of XeSS, but neither FSR 4 nor the version of XeSS for Intel GPUs.
 
 ## Plan
@@ -47,4 +48,4 @@ Both read the color, depth, motion and camera offset that DLSS already gets. AMD
 3. Add XeSS once someone can test it on Intel Arc.
 4. Build FSR 3.1 from source for Linux.
 
-Start after dynamic resolution lands, because both change the same code. AMD [recommends](https://gpuopen.com/amd-fsr-naming-guidelines/) a single menu entry without version numbers, so the menu would offer **AMD FSR**, which picks 3.1 or 4, next to **FSR 1**.
+AMD [recommends](https://gpuopen.com/amd-fsr-naming-guidelines/) a single menu entry without version numbers, so the menu would offer **AMD FSR**, which picks 3.1 or 4, next to **FSR 1**.
