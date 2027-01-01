@@ -2,9 +2,9 @@
 
 Baseline [85d9088](https://github.com/endercodezz/Livermorium/tree/85d9088) · Minecraft Java 26.4 and 26.4.1 · Fabric · RenderPearl Vulkan
 
-**Ray query milestone.** The [built-in triangle test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. DLSS Super Resolution can proceed independently once motion and depth pass validation.
+**Ray query milestone.** The [built-in triangle test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. [DLAA and DLSS Super Resolution](architecture.md#nvidia-dlss) now run on the finished world in builds made with a local SDK.
 
-This is a source review and an implementation plan. No NVIDIA SDK, shader, model, binary or asset is included. No performance gain or device compatibility is assumed. The numbered references below pin individual source snapshots. They are independent review points, not a tested set of matching SDK versions.
+This is a source review and an implementation plan. The repository and its downloads include no NVIDIA SDK, shader, model, binary or asset. No performance gain or device compatibility is assumed. The numbered references below pin individual source snapshots. They are independent review points, not a tested set of matching SDK versions.
 
 ## What we have and what is missing
 
@@ -58,7 +58,7 @@ Build this in parallel with the ray-query experiment. Keep one documented conven
 
 **NRD [4–5].** With matching axes and full render extent, convert pixel motion to UV using reciprocal width and height. Check subrects separately. Supply per-frame settings before requesting dispatches. Consume or copy instance-owned dispatch descriptions before the next query overwrites them. Bind transient and persistent pools separately and honor each dispatch's resource transitions. The Vulkan wrapper demonstrates REBLUR and RELAX. SIGMA needs a dedicated penumbra input and shadow output. A binary hard-shadow test does not need SIGMA.
 
-**DLSS [6–9].** Start with native-resolution DLAA as a reprojection check, then render below display resolution for Super Resolution. Query feature-specific instance and device requirements early enough for RenderPearl creation. Use direct Vulkan NGX as the first candidate. Check runtime availability, SDK identity requirements, feature creation, evaluation, reset and teardown. Keep the existing full-resolution path if unavailable. Ray Reconstruction needs additional material guides and noisy lighting. Compare it against the conventional denoiser path on the same inputs instead of filtering the same signal twice.
+**DLSS [6–9].** Start with native-resolution DLAA as a reprojection check, then render below display resolution for Super Resolution. Query feature-specific instance and device requirements early enough for RenderPearl creation. Use direct Vulkan NGX as the first candidate. Check runtime availability, SDK identity requirements, feature creation, evaluation, reset and teardown. Keep the existing full-resolution path if unavailable. This part [is done](architecture.md#nvidia-dlss). Before a release can include it, decide how players get the library and meet NVIDIA's terms for attribution and notices. Ray Reconstruction needs additional material guides and noisy lighting. Compare it against the conventional denoiser path on the same inputs instead of filtering the same signal twice.
 
 **Frame generation is a separate decision.** Streamline's DLSS-G guide [8] describes asynchronous interception of Vulkan acquire and present. Document ownership of frame IDs, HUD-less color, UI composition, latency markers, error callbacks, resize and shutdown before any integration. Do not add a presentation hook as part of DLSS SR. Measure real rendered FPS, displayed FPS and input latency separately.
 

@@ -773,6 +773,47 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×48
 
 Not checked: view bobbing, crowds, heavy rain and particles, long play, 4K, AMD, Intel and Linux. Swaying plants and water waves have no motion of their own, so they can look softer.
 
+## Moving blocks, particles and water
+
+Same system as [Object motion](#object-motion). Run `-PgpuTest -PworldTest=moving`. Ticks are frozen. The test moves one thing for one frame and compares the motion at its middle with the path computed from world positions, in pixels.
+
+| Moved | Motion | Expected, whole pixels |
+| --- | ---: | ---: |
+| Falling block | 11.9, 15.9 | 12, 16 |
+| Block pushed by a piston | 13.5, 0.0 | 14, 0 |
+| Flame | 13.3, −10.1 | 14, −10 |
+| Campfire smoke, see-through | 13.3, −10.1 | 14, −10 |
+| Water while the camera moves | −11.6, 4.5 | −11, 5 |
+
+Exactly one frame moved each time, and the whole picture had known motion. The test also passed with Sodium 0.9.4 and under the [Khronos synchronization checks](#vulkan-ray-query) without errors. Water and glass drawn by a pack now count as known in the `motion` test.
+
+Not checked: heavy rain, thousands of particles and the CPU time they take, moving see-through blocks, and water with improved transparency, which has the motion of its background.
+
+## NVIDIA DLSS
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Make a [build with DLSS](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
+
+| Identity | World width | No other mods | Sodium 0.9.4 |
+| --- | ---: | ---: | ---: |
+| DLAA | 854 | 0.40, 0.03% | 0.53, 0.04% |
+| Quality | 568 | 0.66, 0.05% | 0.89, 0.09% |
+| Balanced | 494 | 0.80, 0.07% | 1.09, 0.14% |
+| Performance | 428 | 0.87, 0.15% | 1.38, 0.30% |
+| Performance, turning by 0.7° a frame | 428 | 0.64, 0.10% | 0.87, 0.21% |
+| Performance, walking 0.05 blocks a frame | 428 | 0.67, 0.15% | 0.81, 0.18% |
+
+The last two rows compare with a still DLSS image instead. For scale, the same view was 0.99 away without antialiasing and 2.52 with FSR 1 Performance.
+
+- DLSS took 0.42 to 0.69 ms of GPU time at this window size. What it saves was not measured.
+- With the signs of the camera offset flipped, Performance was 1.73 to 2.60 away instead of 0.99, measured before the final mipmap bias.
+- Starting NGX stopped the game for 1.05 s once.
+- Sunlight, the Livermorium pack and RTX ran with DLAA and Quality. Six window sizes in a row, a resource reload, RCAS, split view, pausing and leaving while DLSS runs passed. One of these resizes used to turn DLSS off.
+- A run under the [Khronos synchronization checks](#vulkan-ray-query) reported no errors.
+- Without `nvngx_dlss.dll`, and in an ordinary build, the saved choice was ignored, the world kept its full size and the menu gave the reason.
+- The Livermorium pack measures its exposure from a mipmap. That level now follows the image size, because smaller worlds came out darker.
+
+Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR together with DLSS, view bobbing, long play and crowds. DLSS only runs on Windows.
+
 ## Code review
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan. The first review of the whole project found faults that a pack could trigger. Each has a test that failed before the fix.

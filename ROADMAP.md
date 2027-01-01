@@ -169,14 +169,16 @@ Prepare the data that every feature below needs:
 
 - [x] M: Render motion vectors for terrain and the sky, with a debug view. See [how they are drawn](docs/architecture.md#motion-image) and [the checks](docs/validation.md#terrain-motion).
 - [x] M: Render motion vectors for mobs, block entities and items. See [the checks](docs/validation.md#object-motion).
-- [ ] M: Render motion vectors for water, particles, falling blocks and pistons. The hand stays at display resolution and needs none.
+- [x] M: Render motion vectors for water, particles, falling blocks and pistons. The hand stays at display resolution and needs none. See [the checks](docs/validation.md#moving-blocks-particles-and-water).
 - [x] M: Add camera jitter and check depth and motion with it. It drives the built-in [TAA](docs/validation.md#temporal-antialiasing), which needs no vendor library.
 - [ ] M: Keep the HUD and the world in separate images.
 
 Upscaling and antialiasing:
 
-- [ ] M: DLAA at full resolution. It is the simplest check that the data is right.
-- [ ] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
+- [x] M: DLAA at full resolution. See [how it works](docs/architecture.md#nvidia-dlss) and [the checks](docs/validation.md#nvidia-dlss).
+- [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes. Only in [builds with a local SDK](README.md#build-with-dlss).
+- [ ] S: Decide how players get DLSS and meet NVIDIA's terms. Until then, no download contains it.
+- [ ] M: DLSS with ZIP packs.
 - [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
 - [ ] S: Dynamic resolution that holds a chosen frame rate.
 

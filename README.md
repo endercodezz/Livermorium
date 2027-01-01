@@ -20,7 +20,8 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 - **Effect** cycles through Off, the built-in effects and up to 32 ZIP files from the instance's `shaderpacks/` directory. The choice is saved. If an effect fails, it turns off, the vanilla image stays and the reason appears on this screen.
 - **Graphics** saves a quality preset per effect. Performance requests a 1024-pixel shadow map at 80 blocks, Balanced 2048 at 128 and Ultra 4096 at 192. They prefer the pack's Low, Medium and Ultra profiles where available. Explicit pack options still win. Custom restores the pack settings. The frame interval is a half-second average, including time in menus. Performance can cap the game at 60, 90, 120 or 144 FPS while the effect is running. A lower game limit still wins.
 - **Vanilla | Effect** in Graphics shows the game's world on the left and the selected effect on the right. Each frame refreshes one side, so motion can differ by one frame. Pausing or switching the effect exits comparison.
-- **FSR 1** in Graphics draws the world at 1/1.5 (Quality), 1/1.7 (Balanced) or 1/2 (Performance) of the window's width and height, then upscales and sharpens it. The HUD and menus keep the full resolution. It needs an active effect and pauses during the split view and the game's own post effects, such as spectating a creeper. FSR 1 uses a single frame and does not replace antialiasing.
+- **Upscaling** in Graphics offers NVIDIA DLSS and FSR 1. DLAA keeps the full resolution and only smooths the image. DLSS Quality, Balanced and Performance draw the world at 1/1.5, 1/1.7 or 1/2 of the window's width and height and rebuild the rest from earlier frames. DLSS replaces antialiasing. It works with every built-in effect, including RTX, but not with ZIP packs yet. It needs a GeForce RTX card on Windows and a [build that contains it](#build-with-dlss). The downloads do not. The button tells you what is missing.
+- **FSR 1** draws the world at 1/1.5 (Quality), 1/1.7 (Balanced) or 1/2 (Performance) of the window's width and height, then upscales and sharpens it. The HUD and menus keep the full resolution. It needs an active effect and pauses during the split view and the game's own post effects, such as spectating a creeper. FSR 1 uses a single frame and does not replace antialiasing.
 - **Voxel RT** in Graphics works with Sunlight. It traces rays toward the sun or moon through a grid of full blocks around the camera and adds the contact shadows the shadow map misses. It runs in ordinary shaders and does not use RT cores. The button says when the GPU cannot run it.
 - **Options** lists what the selected effect or pack can change, including the pack's own option screens and profiles. `SCENE_GAIN` sets how bright the game's image is when it enters a pack.
 - **XeGTAO** in Graphics darkens corners and points of contact using the world's depth. It defaults to off. Choose Identity or Sunlight to enable it. ZIP packs and RTX use their own lighting.
@@ -132,6 +133,17 @@ bash gradlew --project-cache-dir .tmp/project clean build
 ```
 
 Find the platform JAR in `build/libs/`. Gradle runs Cargo in release mode, packages the native library and includes dependency notices in `META-INF/native-licenses.txt`. The JVM tests load that JAR and compile every built-in effect, the Amber example and any packs in `.tmp/packs/`. For development, replace `clean build` with `runClient`. Loom uses `.tmp/run/` as the game directory. Keep local test packs in `.tmp/run/shaderpacks/`.
+
+### Build with DLSS
+
+Ordinary builds contain nothing from NVIDIA. To try DLSS on your own PC, read and accept the license of [NVIDIA's DLSS SDK](https://github.com/NVIDIA/DLSS/tree/v310.9.16), put version 310.9.16 somewhere outside the sources, for example in `.tmp/dlss`, and point the build at it. This works on Windows only.
+
+```powershell
+$env:LIVERMORIUM_DLSS_SDK = "$tmp/dlss"
+.\gradlew.bat --project-cache-dir .tmp/project clean build
+```
+
+The name of this JAR ends with `-dlss-private`. Do not share it, because NVIDIA sets conditions for that. `runClient` finds the library by itself. For another instance, copy `lib/Windows_x86_64/rel/nvngx_dlss.dll` from the SDK to a `livermorium` folder inside the game directory.
 
 GPU tests need a real Vulkan device. They run without a visible window, sound or cursor capture.
 
