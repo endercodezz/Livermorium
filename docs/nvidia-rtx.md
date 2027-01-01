@@ -2,7 +2,7 @@
 
 Baseline [85d9088](https://github.com/endercodezz/Livermorium/tree/85d9088) · Minecraft Java 26.4 and 26.4.1 · Fabric · RenderPearl Vulkan
 
-**Ray query milestone.** The [built-in triangle test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. [DLAA and DLSS Super Resolution](architecture.md#nvidia-dlss) now run on the finished world.
+**Ray query milestone.** The [built-in triangle and block test](validation.md#vulkan-ray-query) now runs on the game's device. Next, schedule section builds and compare hard sun shadows against Sunlight in one fixed scene. Keep the existing shadow map until the alternative is measured. [DLAA and DLSS Super Resolution](architecture.md#nvidia-dlss) now run on the finished world.
 
 This is a source review and an implementation plan. The repository includes no NVIDIA SDK, shader, model, binary or asset. The Windows JAR contains the [DLSS library](architecture.md#nvidia-dlss). No performance gain or device compatibility is assumed. The numbered references below pin individual source snapshots. They are independent review points, not a tested set of matching SDK versions.
 
