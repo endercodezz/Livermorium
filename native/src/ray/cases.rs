@@ -194,6 +194,22 @@ fn overlapping() -> Scene {
     scene("overlapping blocks", blocks, through(hits))
 }
 
+/// Block 7 moved away and block 11 is gone. Their old places must let rays through.
+fn changed() -> Scene {
+    let blocks = vec![block(7, [4., 0., 0.]), block(23, [0.25, 0.5, -0.5])];
+    let hits = [
+        None,
+        None,
+        Some((23, 5, 3.5)),
+        Some((23, 5, 3.5)),
+        Some((23, 5, 3.5)),
+        Some((23, 4, 2.5)),
+        Some((23, 0, 2.25)),
+        Some((7, 5, 3.0)),
+    ];
+    scene("moved and removed blocks", blocks, through(hits))
+}
+
 /// Scenes in submission order.
 pub fn scenes() -> Vec<Scene> {
     vec![
@@ -201,6 +217,8 @@ pub fn scenes() -> Vec<Scene> {
         triangle("moved triangle", 4., [false, true]),
         sides(),
         overlapping(),
+        changed(),
+        scene("empty scene", Vec::new(), through([None; 8])),
     ]
 }
 
@@ -244,7 +262,7 @@ mod tests {
     fn answers(scene: &Scene) -> Vec<Hit> {
         let hit = |(id, face, distance)| Hit {
             instance: id,
-            primitive: if scene.instances[0].shape == Shape::Cube {
+            primitive: if scene.instances.iter().all(|i| i.shape == Shape::Cube) {
                 face * 2 + 1
             } else {
                 face
