@@ -846,6 +846,8 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight c
 
 The active runs lasted six seconds per row and the fixed control lasted three. Both Amber runs preserved the saved preset. Complementary reported partial geometry support. Reload, opening the graphics menu and shutdown passed. These tests verify the direction of the response to GPU load. They do not measure sustained displayed FPS or the cost of switching presets.
 
+After merging the low latency work, a second run gave the same widths, and the FSR 1 and DLSS tests passed again. Another run added `-PrunSuffix=val` and the Khronos validation layer with the [two synchronization variables](#blocks-overlaps-and-moved-instances). It reported nothing in Livermorium's own commands. It did report two write-after-write hazards on `nv.ngx.dlss.resource` images, where NVIDIA's library changes the layout of its own image and then clears it. The image showed no visible fault. AMD and Intel GPUs were not tested.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
