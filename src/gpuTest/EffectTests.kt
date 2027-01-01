@@ -110,7 +110,16 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
     Preferences.save("@limit", "60")
     select("Sunlight")
     check(mc.framerateLimitTracker.framerateLimit <= 60)
+    var presented = 0L
     fun healthy(event: String) {
+        if (java.lang.Boolean.getBoolean("livermorium.reflex")) {
+            val vulkan = !mc.windowSurface().isDXGI
+            check(vulkan == label.endsWith("-vulkan"))
+            println("WORLD low latency $event active=${Reflex.active} presents=${Reflex.completed} reports=${Reflex.reportedFrames()}")
+            check(Reflex.active == vulkan)
+            check(if (vulkan) Reflex.completed > presented else Reflex.completed == 0L)
+            presented = Reflex.completed
+        }
         GpuSmoke.verifyProbe()
         println("WORLD $event ${WorldEffects.status} casters=${WorldEffects.casters} ${mc.window.width}x${mc.window.height}")
         check(WorldEffects.status.removeSuffix(" | no shadows") == "Active: shadow > deferred") { "$event: ${WorldEffects.status}" }
