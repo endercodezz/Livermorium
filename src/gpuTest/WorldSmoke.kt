@@ -251,6 +251,7 @@ object WorldSmoke {
             "smaa" -> smaa()
             "taa" -> taa()
             "dlss" -> dlss()
+            "dlsszip" -> dlssZip()
             "moving" -> moving()
             "motion" -> motion()
             "gtao" -> gtao()

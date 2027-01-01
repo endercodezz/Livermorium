@@ -32,6 +32,72 @@ internal fun readScreen(color: com.mojang.renderpearl.api.textures.GpuTexture = 
     }
 }
 
+internal suspend fun SequenceScope<() -> Boolean>.dlssZip() {
+    packScene()
+    if (!Client.timing) Client.toggle()
+    val available = Dlss.available(com.mojang.blaze3d.systems.RenderSystem.getDevice())
+    val amber = Path.of("../../build/packs/Amber.zip")
+    val packs = listOf(amber, Path.of("../packs/bsl-shaders.zip"), Path.of("../packs/complementary-reimagined.zip"))
+    suspend fun SequenceScope<() -> Boolean>.frame(): MotionFrame {
+        var result: MotionFrame? = null
+        readScreen { result = it }
+        yield { result != null }
+        return checkNotNull(result)
+    }
+    fun verify(active: Boolean) {
+        check(WorldEffects.failure == null && WorldEffects.loaded) { WorldEffects.status }
+        check(WorldEffects.passTimes().any { it.first == "lv/dlss" } == active) { "DLSS: ${Dlss.problem}" }
+    }
+    for (file in packs) {
+        if (file != amber && (!available || !Files.isRegularFile(file))) continue
+        val effect = "zip:" + file.toAbsolutePath().normalize()
+        val name = file.fileName.toString().removeSuffix(".zip")
+        suspend fun SequenceScope<() -> Boolean>.mode(key: String) {
+            WorldEffects.choose(effect)
+            Preferences.save("@fsr", key)
+            select(effect)
+            yield(after(1600))
+            verify(available && key != "Off")
+            check((WorldEffects.renderedWidth == mc.window.width) == (!available || key in listOf("Off", "dlaa")))
+        }
+        mode("Off")
+        val native = frame()
+        shoot("$name-off")
+        val modes = if (file == amber) DlssMode.entries.map { it.key } else listOf("dlaa", "dlss_quality")
+        for (key in modes) {
+            mode(key)
+            val current = frame()
+            val delta = difference(current, native)
+            val flicker = difference(current, frame())
+            println("WORLD ZIP $name $key available=$available width=${WorldEffects.renderedWidth} delta=$delta flicker=$flicker " +
+                WorldEffects.passTimes().filter { it.first.startsWith("lv/dlss") })
+            check(delta.first < 6 && flicker.first < 1) { "$name $key differs from the settled view" }
+            shoot("$name-$key")
+        }
+        mode("Off")
+    }
+    val resizePack = if (available) packs.last { Files.isRegularFile(it) } else amber
+    WorldEffects.choose("zip:" + resizePack.toAbsolutePath().normalize())
+    Preferences.save("@fsr", "dlss_quality")
+    select(WorldEffects.selected)
+    SDLVideo.SDL_SetWindowSize(mc.window.handle(), 1000, 560)
+    yield { mc.window.width == 1000 }
+    yield(after(1200))
+    verify(available)
+    var loaded = false
+    mc.reloadResourcePacks().thenRun { loaded = true }
+    yield { loaded && mc.gui.overlay() == null && WorldEffects.loaded }
+    yield(after(1200))
+    verify(available)
+    val width = WorldEffects.renderedWidth
+    check(if (available) width in 660..670 else width == 1000) { "Width $width" }
+    println("WORLD ZIP resized and reloaded width=$width")
+    ready = { false }
+    println("WORLD dlsszip passed")
+    mc.stop()
+    yield { false }
+}
+
 internal suspend fun SequenceScope<() -> Boolean>.dlss() {
     println("WORLD DLSS problem=${Dlss.problem}")
     packScene()

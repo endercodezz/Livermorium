@@ -14,7 +14,7 @@
   "livermorium.fsr_performance": "FSR 1 Performance",
   "livermorium.dlss_problem": "NVIDIA DLSS is unavailable. %s",
   "livermorium.dlss_credit": "NVIDIA DLSS, an NVIDIA RTX™ technology. © NVIDIA Corporation",
-  "livermorium.dlss_pack": "NVIDIA DLSS does not work with shader packs from ZIP files yet.",
+  "livermorium.dlss_pack": "DLSS temporarily disables standard TAA and FXAA switches. If the image shimmers, turn off any other antialiasing in the pack.",
   "livermorium.antialiasing_dlss": "Antialiasing · Done by DLSS",
   "livermorium.antialiasing": "Antialiasing · %s",
   "livermorium.smaa": "SMAA",
