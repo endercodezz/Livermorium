@@ -54,6 +54,14 @@ A rebuilt section leaves the scene at once, so when more changes than one frame 
 
 Run it with `gradlew test --tests "*RaySectionTest" -i` and look for `RAY SECTIONS`.
 
+### Section edits under memory pressure
+
+Run `gradlew test -PrayPressure --tests "*RaySectionTest.editsUnderMemoryPressure" -i` on a Vulkan ray query device. Look for `RAY PRESSURE` to confirm the test ran. It needs room for the 1,536 MiB terrain pool, about 651 MiB of mapped input and the scene's other buffers. It exhausts the scene budget without trying to exhaust device memory.
+
+Each of 256 sections has 82,000 opaque faces. Only one fits the per-frame build budget. The test measures one mesh on the driver and calculates how many fit in 24 blocks of 64 MiB. After filling the pool it checks four frames with no new builds. In each of 12 rounds it replaces one resident section per frame for four frames. The old geometry disappears immediately, but its range stays occupied until the corresponding fence signals and the frame retires. Each retired frame makes room for one new mesh.
+
+On Windows 11 26H2, GeForce RTX 5060 Ti, driver 610.88, JDK 25, one mesh used 16,709,376 bytes. The pool held 96 sections with 1,604,100,096 bytes in use. All 304,128 rays across 297 frames passed the version, hit and distance checks. After reducing demand to 96 sections, all 96 appeared. After clearing the scene and retiring the frames, mesh usage returned to zero. The pool itself stays allocated until scene destruction. This was a headless test with synthetic terrain.
+
 ### Ray diagnostics screen
 
 These numbers come from the earlier probe with one triangle and two TLAS.
