@@ -142,7 +142,8 @@ object WorldEffects {
     fun terrainSampler(sampler: GpuSampler) = chain?.takeIf { worldTarget != null }?.sharpen(sampler) ?: sampler
     var renderedWidth = 0
         private set
-    private var renderedHeight = 0
+    internal var renderedHeight = 0
+        private set
 
     /** Only the level uses this target. Restore the display target before 3D HUD and UI draws. */
     fun renderWorld(output: RenderTarget, consistentDepth: Boolean, draw: () -> Unit) {

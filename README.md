@@ -36,7 +36,7 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
 
-Press **F7** in game to show or hide the GPU overlay. It lists GPU load, video memory, temperature, power and clock, the frame rate and the GPU time of the active effect. These numbers come from the NVIDIA driver, twice a second. On other cards the overlay shows only the game's own load estimate and says so.
+Press **F7** in game to toggle the GPU overlay. It shows FPS, effect GPU time, the presentation path (Vulkan or DXGI) and the experimental Reflex status. The world size shows the internal resolution followed by the output resolution when they differ. The NVIDIA driver supplies load, memory, temperature, power and clock readings twice a second. Other cards use the game's load estimate.
 
 Hold **C** to zoom in four times with a steady camera, as in OptiFine. In Creative, vanilla also uses C with a number key to save a hotbar.
 

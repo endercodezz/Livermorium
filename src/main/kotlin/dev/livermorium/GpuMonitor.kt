@@ -3,6 +3,7 @@ package dev.livermorium
 import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.network.chat.Component
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -42,6 +43,22 @@ object GpuMonitor {
             listOfNotNull(known(3)?.let { "$it °C" }, known(4)?.let { "${it / 1000} W" }, known(5)?.let { "$it MHz" })
                 .takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
             add("${mc.fps} FPS · ${"%.1f".format(Client.frameMs)} ms")
+            val dxgi = mc.windowSurface().isDXGI
+            val path = if (dxgi) "DXGI" else "Vulkan"
+            val reflex = when {
+                !java.lang.Boolean.getBoolean("livermorium.reflex") -> ui("Off")
+                dxgi -> ui("monitor.vulkan_only")
+                Reflex.active -> Component.translatable("options.on")
+                else -> ui("monitor.inactive")
+            }
+            add("$path · Reflex: ${reflex.string}")
+            val w = WorldEffects.renderedWidth
+            val h = WorldEffects.renderedHeight
+            if (w > 0 && h > 0) {
+                val output = mc.gameRenderer.mainRenderTarget()
+                val size = if (w == output.width && h == output.height) "${w}×$h" else "${w}×$h → ${output.width}×${output.height}"
+                add(ui("monitor.world", size).string)
+            }
             if (WorldEffects.selected != "Off") {
                 add(ui("monitor.effect", effectName(WorldEffects.selected), "%.2f".format(WorldEffects.gpuMs)).string)
                 val rays = WorldEffects.passTimes().filter { it.first == "lv/rays" || it.first == "lv/reflections" }
