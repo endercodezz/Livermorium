@@ -195,8 +195,8 @@ Latency and frame generation:
 
 Very heavy packs at a comfortable frame rate. This is a main direction for the mod: run shaders that are too slow on their own, and let upscaling and frame generation make up the difference.
 
-- [ ] M: Pick two or three of the heaviest packs as targets and record their frame rate without help. Some need [compute programs](#run-more-packs) first.
-- [ ] M: Draw the pack below screen resolution and upscale it, to raise the real frame rate first. Input lag follows real frames, so frame generation alone would look smooth but feel slow.
+- [x] M: Record [native frame rates](docs/validation.md#heavy-pack-frame-rates) for Photon and Rethinking Voxels.
+- [x] M: Render both packs below display resolution with DLSS Quality and [compare real frame rates](docs/validation.md#heavy-pack-frame-rates). Rethinking Voxels gained about 20% in the test scene. Photon needs further profiling.
 - [ ] L: Add frame generation on top with Reflex. Find the lowest real frame rate that still feels good and looks clean.
 - [ ] S: Offer this as one preset that shows both frame rates, with a simple fallback on cards without frame generation.
 

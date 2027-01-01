@@ -831,6 +831,30 @@ The last two rows compare with a still DLSS image instead. For scale, the same v
 
 Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR together with DLSS, view bobbing, long play and crowds. DLSS only runs on Windows.
 
+### Heavy pack frame rates
+
+Photon and Rethinking Voxels exercise compute shaders, volume textures and colored lighting. They are two demanding test cases, not a ranking of all packs. Use the [DLSS build environment](../README.md#build-with-dlss) and run `runClient -PgpuTest -PworldTest=heavy` with the Gradle wrapper. The client expects these local files under `.tmp/packs/`.
+
+| Pack | ZIP | SHA-256 |
+| --- | --- | --- |
+| Photon 1.4 | `photon-shader.zip` | `da0929b38f5fd99befaaa8cd141cbf60e1fad05b92d916d0eeeee7c79f86c0fd` |
+| Rethinking Voxels r0.1-beta9 | `rethinking-voxels.zip` | `a8cd9d4338c7d3d1fffecc4525348a31ea3d219ef31382c51d5ddc3b4b0114e1` |
+
+Run with the code in `59fdca1` on Windows 11, Core i5-12400F, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, Java 25 and the bundled DLSS library. The hidden client used vanilla terrain, default pack settings, eight chunks and 376 loaded chunks. The frozen view used seed 42 at (1500.5, 130, −1500.5), yaw 0°, pitch 20°, clear weather and time 6000. Output was 1920×1080 with VSync, frame limiting, Frame timing and frame generation off.
+
+After a warm-up, measure each configuration for five seconds following a GC request and 2.5 seconds to settle. Round two reverses the row order. FPS is 1000 divided by the mean interval in milliseconds between render frames. The p99 columns give the 99th percentile of those intervals.
+
+| Pack | Mode | Input width | FPS 1 | FPS 2 | p99 ms 1 | p99 ms 2 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Photon | Native | 1920 | 302.06 | 316.31 | 3.982 | 3.437 |
+| Photon | DLSS Quality | 1280 | 303.40 | 324.91 | 4.377 | 3.380 |
+| Rethinking Voxels | Native | 1920 | 155.62 | 157.42 | 10.065 | 8.371 |
+| Rethinking Voxels | DLSS Quality | 1280 | 187.91 | 188.00 | 6.128 | 6.216 |
+
+Rethinking Voxels gained about 20% in mean FPS across the two rounds and reduced p99 in both. For Photon, the difference between rounds exceeded the gain within each round. Photon used 29 passes at native resolution and 28 with DLSS replacing pack antialiasing. Rethinking Voxels used 22 in both modes. These short runs measure the whole configuration and cannot isolate resolution alone.
+
+Both packs reported partial support. Photon lacked several sky, terrain and shadow programs. Rethinking Voxels lacked Distant Horizons geometry, glowing entities and lines, and read zero for some camera and object uniforms. The checks confirm active passes and shadow casters. They do not establish visual parity with Iris, input latency or performance in motion.
+
 ### DLSS with ZIP packs
 
 Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Run `runClient -PgpuTest -PworldTest=dlsszip` with the Gradle wrapper. Amber is built locally. Optional inputs in `.tmp/packs/` were `bsl-shaders.zip` and `complementary-reimagined.zip` (SHA-256 prefixes `4a4d282e0adb` and `f40440916515`). Both external packs reported partial geometry support.
