@@ -113,7 +113,8 @@ Remaining checks for the [terrain ray scene](docs/architecture.md#ray-traced-eff
 - [x] S: Put multiple objects in one TLAS. Verify instance IDs and closest hits for overlapping objects.
 - [x] S: Move and remove instances across submissions. Check both old and new positions and verify that an empty scene returns only misses.
 - [x] M: Render the test rays to an image with distinct hit and miss colors. Compare a GPU readback against a fixed reference mask. See [the checks](docs/validation.md#ray-traced-picture).
-- [ ] M: Stress rapid section edits under memory pressure. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion.
+- [x] M: Stress rapid section edits. Check that stale meshes disappear, build work stays within the frame budget and old buffers are released only after GPU completion. See [the checks](docs/validation.md#rapid-section-edits).
+- [ ] M: Repeat the section edits under memory pressure, with more terrain than the memory budget holds.
 - [ ] L: Compare ray-traced sun shadows with Sunlight in a fixed terrain scene. Keep the raster fallback. Investigate path tracing after denoising and temporal stability.
 - Maintain automated fallback tests. Publish measurements only with reproducible methodology.
 
