@@ -5,7 +5,10 @@ import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature
 import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct
+import com.mojang.renderpearl.api.device.GpuDevice
+import dev.livermorium.mixin.DeviceAccess
 import dev.livermorium.mixin.RayDeviceAccess
+import net.minecraft.client.Minecraft
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.vulkan.*
 import org.lwjgl.vulkan.NVLowLatency2.*
@@ -13,6 +16,14 @@ import org.lwjgl.vulkan.VK10.*
 import org.lwjgl.vulkan.VK12.VK_SEMAPHORE_TYPE_TIMELINE
 import org.lwjgl.vulkan.VK12.vkWaitSemaphores
 import org.slf4j.LoggerFactory
+
+enum class ReflexMode(val key: String) {
+    OFF("off"), ON("on"), BOOST("boost");
+
+    companion object {
+        fun of(key: String) = entries.find { it.key == key } ?: OFF
+    }
+}
 
 /** Render thread only. The surface lends its device and swapchain until destroySwapchain.
  * The only native object we own is a timeline semaphore for the driver's CPU pacing signal.
@@ -27,9 +38,28 @@ object Reflex {
     private var failed = false
     internal var completed = 0L
         private set
-    internal val active get() = current != null && !failed
+    /** Whether the driver paces frames now. */
+    internal val active get() = current?.applied.let { it != null && it != ReflexMode.OFF } && !failed
+    internal val mode get() = ReflexMode.of(Preferences.readGlobal("reflex", "off"))
+    /** How long one frame may wait for the driver. */
+    internal var patience = 100_000_000L
+    internal var timeouts = 0
+        private set
 
-    /** Diagnostic readback only. Some drivers return no timestamps for recent frames. */
+    /** Saves the mode. With Off at creation the swapchain has no latency data, so turning on needs a new one. */
+    internal fun choose(next: ReflexMode) {
+        Preferences.saveGlobal("reflex", next.key)
+        if (next != ReflexMode.OFF && current == null) Minecraft.getInstance().invalidateSurfaceConfiguration()
+    }
+
+    internal fun available(device: GpuDevice): Boolean {
+        val backend = (device as? DeviceAccess)?.livermoriumBackend() as? VulkanDevice ?: return false
+        return !failed && enabled(backend)
+    }
+
+    /** Diagnostic readback only. Some drivers return no timestamps for recent frames.
+     * The GPU fields are not used: driver 610.88 gives them to an earlier frame.
+     */
     internal fun reportedFrames(): Int {
         val s = current ?: return 0
         return MemoryStack.stackPush().use { stack ->
@@ -53,9 +83,11 @@ object Reflex {
         }
     }
 
-    @JvmStatic fun supported(device: VulkanDevice) = !failed && current == null &&
-        (device as RayDeviceAccess).livermoriumFeatures().contains(required) &&
+    private fun enabled(device: VulkanDevice) = (device as RayDeviceAccess).livermoriumFeatures().contains(required) &&
         device.vkDevice().capabilities.VK_NV_low_latency2
+
+    /** Whether the swapchain being created should carry latency data. */
+    @JvmStatic fun wanted(device: VulkanDevice) = !failed && current == null && mode != ReflexMode.OFF && enabled(device)
 
     private fun reject(operation: String, result: Int) {
         failed = true
@@ -69,14 +101,14 @@ object Reflex {
             val handle = stack.callocLong(1)
             val created = vkCreateSemaphore(device, info, null, handle)
             if (created != VK_SUCCESS) return reject("create semaphore", created)
-            val mode = VkLatencySleepModeInfoNV.calloc(stack).`sType$Default`().lowLatencyMode(true)
-            val result = vkSetLatencySleepModeNV(device, swapchain, mode)
+            val session = Session(device, swapchain, handle[0])
+            val result = session.apply(mode)
             if (result != VK_SUCCESS) {
                 vkDestroySemaphore(device, handle[0], null)
                 return reject("set mode", result)
             }
-            current = Session(device, swapchain, handle[0])
-            log.info("Vulkan low latency enabled on the game swapchain")
+            current = session
+            log.info("Vulkan low latency attached to the game swapchain")
         }
     }
 
@@ -84,13 +116,11 @@ object Reflex {
         val s = current ?: return
         if (device !== s.device || swapchain != s.swapchain) return
         current = null
-        MemoryStack.stackPush().use { stack ->
-            val result = vkSetLatencySleepModeNV(device, swapchain, VkLatencySleepModeInfoNV.calloc(stack).`sType$Default`())
-            if (result != VK_SUCCESS) reject("disable mode", result)
-        }
-        // Only a timed-out sleep can still own a pending signal. Retire it before destruction.
-        if (s.outstanding) s.awaitSignal(-1L)
-        vkDestroySemaphore(device, s.semaphore, null)
+        val result = s.apply(ReflexMode.OFF)
+        if (result != VK_SUCCESS) reject("disable mode", result)
+        // Only a timed-out sleep can still own a pending signal. Leak the semaphore rather than destroy it in use.
+        if (s.pending != 0L && s.awaitSignal(1_000_000_000L) != VK_SUCCESS) log.warn("The driver never finished a latency sleep")
+        else vkDestroySemaphore(device, s.semaphore, null)
         log.info("Vulkan low latency detached after {} paced presents", s.presents)
     }
 
@@ -98,17 +128,14 @@ object Reflex {
         val s = current ?: return
         // Minimized or skipped frames can poll input repeatedly before a single present.
         if (failed || s.phase != Phase.IDLE) return
-        MemoryStack.stackPush().use { stack ->
-            s.id = ++lastId
-            val sleep = VkLatencySleepInfoNV.calloc(stack).`sType$Default`().signalSemaphore(s.semaphore).value(s.id)
-            val result = vkLatencySleepNV(s.device, s.swapchain, sleep)
-            if (result != VK_SUCCESS) return reject("sleep", result)
-            val waited = s.awaitSignal(100_000_000L)
-            if (waited != VK_SUCCESS) {
-                s.outstanding = waited == VK_TIMEOUT
-                return reject("wait", waited)
-            }
+        val mode = mode
+        if (mode != s.applied) {
+            val result = s.apply(mode)
+            if (result != VK_SUCCESS) return reject("set mode", result)
         }
+        if (mode == ReflexMode.OFF) return
+        s.id = ++lastId
+        if (!s.sleep()) return
         s.mark(VK_LATENCY_MARKER_SIMULATION_START_NV)
         s.mark(VK_LATENCY_MARKER_INPUT_SAMPLE_NV)
         s.phase = Phase.SIMULATION
@@ -152,11 +179,47 @@ object Reflex {
         val firstId = lastId + 1
         var id = 0L
         var presents = 0L
-        var outstanding = false
+        var applied: ReflexMode? = null
+        /** The semaphore value of a sleep that has not finished, or 0. */
+        var pending = 0L
+        private var pendingSince = 0L
+
+        fun apply(mode: ReflexMode): Int = MemoryStack.stackPush().use { stack ->
+            vkSetLatencySleepModeNV(device, swapchain, VkLatencySleepModeInfoNV.calloc(stack).`sType$Default`()
+                .lowLatencyMode(mode != ReflexMode.OFF).lowLatencyBoost(mode == ReflexMode.BOOST))
+                .also { if (it == VK_SUCCESS) applied = mode }
+        }
+
+        /** Waits for the driver's signal. A slow frame continues without it. False means pacing has failed. */
+        fun sleep(): Boolean {
+            if (pending == 0L) {
+                val result = MemoryStack.stackPush().use { stack ->
+                    vkLatencySleepNV(device, swapchain,
+                        VkLatencySleepInfoNV.calloc(stack).`sType$Default`().signalSemaphore(semaphore).value(id))
+                }
+                if (result != VK_SUCCESS) {
+                    reject("sleep", result)
+                    return false
+                }
+                pending = id
+                pendingSince = System.nanoTime()
+            }
+            val waited = awaitSignal(if (pending == id) patience else 0L)
+            if (waited == VK_SUCCESS) {
+                pending = 0L
+                return true
+            }
+            if (waited == VK_TIMEOUT && System.nanoTime() - pendingSince < 5_000_000_000L) {
+                timeouts++
+                return true
+            }
+            reject("wait", waited)
+            return false
+        }
 
         fun awaitSignal(timeout: Long): Int = MemoryStack.stackPush().use { stack ->
             val wait = VkSemaphoreWaitInfo.calloc(stack).`sType$Default`().semaphoreCount(1)
-                .pSemaphores(stack.longs(semaphore)).pValues(stack.longs(id))
+                .pSemaphores(stack.longs(semaphore)).pValues(stack.longs(pending))
             vkWaitSemaphores(device, wait, timeout)
         }
 

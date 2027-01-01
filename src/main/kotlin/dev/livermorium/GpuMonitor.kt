@@ -46,9 +46,9 @@ object GpuMonitor {
             val dxgi = mc.windowSurface().isDXGI
             val path = if (dxgi) "DXGI" else "Vulkan"
             val reflex = when {
-                !java.lang.Boolean.getBoolean("livermorium.reflex") -> ui("Off")
+                Reflex.mode == ReflexMode.OFF -> ui("Off")
                 dxgi -> ui("monitor.vulkan_only")
-                Reflex.active -> Component.translatable("options.on")
+                Reflex.active -> ui("reflex_${Reflex.mode.key}")
                 else -> ui("monitor.inactive")
             }
             add("$path · Reflex: ${reflex.string}")

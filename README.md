@@ -38,7 +38,7 @@ Press **F9** on the title screen, in game or in the pause menu after loading fin
 
 Press **F8** in game to switch the current effect off and on. It stays loaded, so the switch is instant. The switch is not saved.
 
-Press **F7** in game to toggle the GPU overlay. It shows FPS, effect GPU time, the presentation path (Vulkan or DXGI) and the experimental Reflex status. The world size shows the internal resolution followed by the output resolution when they differ. The NVIDIA driver supplies load, memory, temperature, power and clock readings twice a second. Other cards use the game's load estimate.
+Press **F7** in game to toggle the GPU overlay. It shows FPS, effect GPU time, the presentation path (Vulkan or DXGI) and the Reflex mode. The world size shows the internal resolution followed by the output resolution when they differ. The NVIDIA driver supplies load, memory, temperature, power and clock readings twice a second. Other cards use the game's load estimate.
 
 Hold **C** to zoom in four times with a steady camera, as in OptiFine. In Creative, vanilla also uses C with a number key to save a hotbar.
 
@@ -65,11 +65,11 @@ Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole 
 - Traced light needs a few frames to settle after a sudden change, so fast motion can show some noise.
 - See [the measurements](docs/validation.md#ray-traced-effect) for its cost.
 
-### Experimental Vulkan low latency
+### NVIDIA Reflex
 
-Add the JVM argument `-Dlivermorium.reflex=true` to try driver pacing before input polling. It defaults to off and requires Vulkan presentation and a driver with `VK_NV_low_latency2`. The client keeps the game's chosen output. DXGI presentation skips pacing. Look for `Vulkan low latency enabled on the game swapchain` in the log. Remove the argument and restart to disable it.
+Open **Graphics** and set **Reflex** to On or Boost. It is off by default and changes without a restart. Reflex makes the client wait before it reads your input when the GPU is the limit, so each frame shows newer input. Boost also keeps the GPU clock high and uses more power.
 
-This is an early step toward Reflex. [The GPU checks](docs/validation.md#vulkan-low-latency) cover driver markers and swapchain changes. Input latency improvements have not been measured. Frame generation is still unavailable.
+In a scene limited by an RTX 5060 Ti, the time from reading input to a finished frame [fell from 11.8 to 9.1 ms](docs/validation.md#reflex-latency) at the same frame rate. Scenes limited by the CPU, a frame limit or VSync did not change. Reflex needs an NVIDIA driver with `VK_NV_low_latency2` and the game's default Vulkan output. It is unavailable with **Prefer DXGI Present**. Frame generation is still unavailable.
 
 ### Experimental client optimizations
 

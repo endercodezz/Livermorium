@@ -93,13 +93,20 @@ internal class GraphicsSettings(private val parent: Screen) : Screen(ui("graphic
             rebuildWidgets()
         }.bounds(x, y + 110, 220, 20).build()).active = smoothings.size > 1 && WorldEffects.selected != "Off" && !WorldEffects.split
         val enabledAo = WorldEffects.supportsGtao && Preferences.read("@gtao", "false") == "true"
-        val ao = if (WorldEffects.supportsGtao) ui("gtao", Component.translatable(
-            if (enabledAo) "options.on" else "options.off")) else ui("gtao_select")
-        addRenderableWidget(Button.builder(ao) {
+        addRenderableWidget(Button.builder(ui("gtao", Component.translatable(if (enabledAo) "options.on" else "options.off"))) {
             Preferences.save("@gtao", (!enabledAo).toString())
             WorldEffects.reload()
             rebuildWidgets()
-        }.bounds(x, y + 132, 220, 20).build()).active = WorldEffects.supportsGtao
+        }.bounds(x, y + 132, 108, 20).tooltip(if (WorldEffects.supportsGtao) null else Tooltip.create(ui("gtao_select")))
+            .build()).active = WorldEffects.supportsGtao
+        val dxgi = minecraft.windowSurface().isDXGI
+        val latency = !dxgi && Reflex.available(device)
+        val reflex = if (latency) Reflex.mode else ReflexMode.OFF
+        addRenderableWidget(Button.builder(ui("reflex", ui("reflex_${reflex.key}"))) {
+            Reflex.choose(ReflexMode.entries[(reflex.ordinal + 1) % ReflexMode.entries.size])
+            rebuildWidgets()
+        }.bounds(x + 112, y + 132, 108, 20).tooltip(Tooltip.create(ui(
+            if (latency) "reflex_note" else if (dxgi) "reflex_dxgi" else "reflex_problem"))).build()).active = latency
         val sunlight = WorldEffects.selected == "Sunlight"
         val kinds = WorldEffects.rayModes
         val enabled = sunlight && kinds.size > 1

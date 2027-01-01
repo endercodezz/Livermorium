@@ -5,6 +5,7 @@ import dev.livermorium.WorldDraws
 import dev.livermorium.FrameSamples
 import dev.livermorium.FrameSamples.Phase
 import dev.livermorium.GpuSmoke
+import dev.livermorium.LatencyProbe
 import dev.livermorium.WorldSmoke
 import net.minecraft.client.renderer.rendertype.PreparedRenderType
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState
@@ -23,7 +24,14 @@ abstract class TestHook {
     private fun start(tick: Boolean, ci: CallbackInfo) = FrameSamples.begin()
 
     @Inject(method = ["renderFrame"], at = [At("INVOKE", target = "Lcom/mojang/renderpearl/api/commands/CommandEncoder;submit()V")])
-    private fun finish(tick: Boolean, ci: CallbackInfo) = FrameSamples.end()
+    private fun finish(tick: Boolean, ci: CallbackInfo) {
+        FrameSamples.end()
+        LatencyProbe.submitting()
+    }
+
+    @Inject(method = ["run"], at = [At("INVOKE", target =
+        "Lcom/mojang/blaze3d/systems/RenderSystem;pollEvents(Lcom/mojang/blaze3d/platform/SDLEventHandler;)V", shift = At.Shift.AFTER)])
+    private fun polled(ci: CallbackInfo) = LatencyProbe.input()
 
     @Inject(method = ["renderFrame"], at = [At("INVOKE", target =
         "Lcom/mojang/renderpearl/api/commands/CommandEncoder;submit()V", shift = At.Shift.AFTER)])

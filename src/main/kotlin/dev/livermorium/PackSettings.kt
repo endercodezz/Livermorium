@@ -49,6 +49,17 @@ object Preferences {
     fun save(name: String, value: String) {
         values.setProperty("effect", label(WorldEffects.selected))
         if (name.isNotEmpty()) values.setProperty(key(name), value)
+        store()
+    }
+
+    /** Settings that do not depend on the selected effect. */
+    fun readGlobal(name: String, default: String): String = values.getProperty("global/$name", default)
+    fun saveGlobal(name: String, value: String) {
+        values.setProperty("global/$name", value)
+        store()
+    }
+
+    private fun store() {
         runCatching {
             Files.createDirectories(file.parent)
             Files.newBufferedWriter(file).use { values.store(it, "Livermorium effects") }
