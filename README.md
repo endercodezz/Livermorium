@@ -177,6 +177,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=rays` compares Sunlight with and without Voxel RT beside slabs and full blocks, then combines it with FSR 1, resize and reload.
 - `-PworldTest=lights` runs Photon with and without colored lights, then repeats resize, reload and dimension changes. Put `photon-shader.zip` in `.tmp/packs/`.
 - `-PworldTest=voxels` runs Rethinking Voxels and checks colored lighting, resize, reload and dimension changes. Put `rethinking-voxels.zip` in `.tmp/packs/`.
+- `-PworldTest=heavy` measures Photon and Rethinking Voxels at 1920×1080 in the same frozen terrain view. Supply both ZIPs named above. Run the client alone with Frame timing off. Use a fresh `-PrunSuffix` for default settings. With DLSS available it also measures Quality and reverses the order in the second round. Otherwise it records native results only. Look for `WORLD heavy` and `WORLD speed` in the log.
 - `-PworldTest=features` checks pack colors, held maps, special effects and shadows cast from behind the camera. It also checks improved transparency when validation layers are off.
 - `-PworldTest=terrain` repeats the window events with BSL and Complementary Reimagined.
 - `-PworldTest=profile` logs frame intervals, JVM pauses and GPU time per pass. `-PworldTest=power` runs the same view at 60 and 144 FPS. See [measurements and setup](docs/validation.md#pass-costs-and-long-frames-on-the-rtx-5070-ti) for the ZIP names and telemetry commands.
