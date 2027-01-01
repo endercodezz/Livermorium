@@ -3,7 +3,15 @@
 /// Every scene of the probe rebuilds one TLAS with at most this many instances.
 pub const INSTANCES: usize = 3;
 const REACH: f32 = 10.0;
+/// Width and height of the test picture. They differ, so swapped axes cannot pass.
+pub const PICTURE: [u32; 2] = [48, 36];
+/// One letter per block and side, one line per row. Dots are misses.
+const MASK: &str = include_str!("mask.txt");
 const NO_HIT: u32 = u32::MAX;
+
+/// Blocks in the picture. Their visible sides +X, +Y and +Z take three letters each.
+const PICTURED: [u32; 3] = [50, 100, 150];
+const LETTERS: &[u8; 9] = b"abcdefghi";
 
 /// Matches `Ray` in the built-in shader (std430).
 #[repr(C)]
@@ -53,6 +61,8 @@ pub struct Scene {
     pub instances: Vec<Instance>,
     pub rays: Vec<Ray>,
     expected: Vec<Expected>,
+    /// The scene draws the picture, which has one ray per pixel.
+    pub picture: bool,
 }
 
 impl Shape {
@@ -104,6 +114,7 @@ fn scene(name: &'static str, instances: Vec<Instance>, rays: Vec<(Ray, Expected)
         instances,
         rays,
         expected,
+        picture: false,
     }
 }
 
@@ -210,6 +221,78 @@ fn changed() -> Scene {
     scene("moved and removed blocks", blocks, through(hits))
 }
 
+/// A view from above onto three overlapping blocks, where no two sides share a plane.
+fn picture() -> Scene {
+    let direction = unit([-0.6, -0.5, -0.7]);
+    let right = unit(cross(direction, [0., 1., 0.]));
+    let up = cross(right, direction);
+    let [width, height] = PICTURE;
+    let rays = (0..width * height).map(|i| {
+        let x = ((i % width) as f32 + 0.5 - width as f32 / 2.0) * 0.07;
+        let y = (height as f32 / 2.0 - (i / width) as f32 - 0.5) * 0.07;
+        let center = [0.7, 0.45, 0.4];
+        let origin =
+            std::array::from_fn(|a| center[a] + right[a] * x + up[a] * y - direction[a] * 5.0);
+        ray(origin, direction)
+    });
+    Scene {
+        name: "picture",
+        instances: vec![
+            block(PICTURED[0], [0., 0., 0.]),
+            block(PICTURED[1], [0.5, -0.25, 0.25]),
+            block(PICTURED[2], [0.25, 0.5, -0.5]),
+        ],
+        rays: rays.collect(),
+        expected: Vec::new(),
+        picture: true,
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| {
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        a[j] * b[k] - a[k] * b[j]
+    })
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let length = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+    v.map(|c| c / length)
+}
+
+/// The color the shader must write for a letter of the mask.
+fn color(letter: u8) -> Option<[u8; 4]> {
+    if letter == b'.' {
+        return Some([0, 0, 0, 255]);
+    }
+    let index = LETTERS.iter().position(|&l| l == letter)?;
+    let (block, side) = (PICTURED[index / 3], index % 3 * 2 + 1);
+    Some([block as u8, side as u8, 255, 255])
+}
+
+/// Compares an RGBA readback against the fixed mask.
+pub fn verify_picture(pixels: &[[u8; 4]]) -> Result<(), String> {
+    let letters: Vec<u8> = MASK.lines().flat_map(str::bytes).collect();
+    if letters.len() != pixels.len() {
+        return Err("Unexpected picture size".into());
+    }
+    let wrong: Vec<_> = (0..pixels.len())
+        .filter(|&i| color(letters[i]) != Some(pixels[i]))
+        .collect();
+    let Some(&first) = wrong.first() else {
+        return Ok(());
+    };
+    let width = PICTURE[0] as usize;
+    Err(format!(
+        "{} wrong pixels, first at {}, {}: expected {:?}, got {:?}",
+        wrong.len(),
+        first % width,
+        first / width,
+        color(letters[first]),
+        pixels[first]
+    ))
+}
+
 /// Scenes in submission order.
 pub fn scenes() -> Vec<Scene> {
     vec![
@@ -219,6 +302,7 @@ pub fn scenes() -> Vec<Scene> {
         overlapping(),
         changed(),
         scene("empty scene", Vec::new(), through([None; 8])),
+        picture(),
     ]
 }
 
@@ -304,6 +388,9 @@ mod tests {
     fn expectations_match_the_geometry() {
         for scene in scenes() {
             assert!(scene.instances.len() <= INSTANCES);
+            if scene.picture {
+                continue;
+            }
             assert_eq!(scene.rays.len(), scene.expected.len());
             if scene.instances.iter().any(|i| i.shape != Shape::Cube) {
                 continue;
@@ -322,6 +409,69 @@ mod tests {
         }
     }
 
+    /// The mask as the slab test sees it, with the camera moved by `shift`.
+    fn mask(shift: [f32; 3]) -> String {
+        let scene = picture();
+        let mut text = String::new();
+        for (i, ray) in scene.rays.iter().enumerate() {
+            let mut ray = *ray;
+            ray.origin = std::array::from_fn(|a| ray.origin[a] + shift[a]);
+            text.push(trace(&scene.instances, &ray).map_or('.', |(id, face, _)| {
+                let block = PICTURED.iter().position(|&p| p == id).unwrap();
+                char::from(LETTERS[block * 3 + face as usize / 2])
+            }));
+            if (i + 1).is_multiple_of(PICTURE[0] as usize) {
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn the_mask_matches_the_geometry() {
+        let expected = MASK.replace('\r', "");
+        // Small shifts give the same picture, so GPU rounding at an edge cannot change a pixel.
+        for shift in [0.0, 1e-4, -1e-4] {
+            for axis in 0..3 {
+                let mut offset = [0.0; 3];
+                offset[axis] = shift;
+                let drawn = mask(offset);
+                assert!(drawn == expected, "shift {offset:?}\n{drawn}");
+            }
+        }
+        assert!(LETTERS.iter().all(|&l| expected.contains(char::from(l))));
+        let rows: Vec<_> = expected.lines().collect();
+        assert_eq!(rows.len(), PICTURE[1] as usize);
+        assert!(rows.iter().all(|r| r.len() == PICTURE[0] as usize));
+    }
+
+    #[test]
+    fn rejects_wrong_pictures() {
+        let width = PICTURE[0] as usize;
+        let good: Vec<_> = MASK
+            .lines()
+            .flat_map(str::bytes)
+            .map(|l| color(l).unwrap())
+            .collect();
+        verify_picture(&good).unwrap();
+        let mirrored = good.chunks(width).flat_map(|r| r.iter().rev().copied());
+        let flipped = good.chunks(width).rev().flatten().copied();
+        for bad in [
+            mirrored.collect(),
+            flipped.collect(),
+            good[1..].to_vec(),
+            vec![[0, 0, 0, 255]; good.len()],
+            vec![[0; 4]; good.len()],
+        ] {
+            assert!(verify_picture(&bad).is_err());
+        }
+        for i in 0..good.len() {
+            let mut bad = good.clone();
+            bad[i][1] ^= 1;
+            assert!(verify_picture(&bad).is_err());
+        }
+    }
+
     #[test]
     fn cube_faces_lie_on_their_planes() {
         let corners = Shape::Cube.vertices();
@@ -334,7 +484,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_hits() {
-        for scene in scenes() {
+        for scene in scenes().into_iter().filter(|s| !s.picture) {
             let good = answers(&scene);
             scene.verify(&good).unwrap();
             assert!(scene.verify(&good[1..]).is_err());

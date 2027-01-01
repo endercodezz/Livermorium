@@ -91,6 +91,8 @@ object RaySupport {
             layout(set=0,binding=0) uniform accelerationStructureEXT scene;
             layout(set=0,binding=1,std430) readonly buffer Input { Ray rays[]; };
             layout(set=0,binding=2,std430) writeonly buffer Output { Hit hits[]; };
+            layout(set=0,binding=3,rgba8) writeonly uniform image2D picture;
+            layout(push_constant) uniform Target { uint width; };
             void main() {
                 uint lane = gl_GlobalInvocationID.x;
                 Ray r = rays[lane];
@@ -98,11 +100,17 @@ object RaySupport {
                 rayQueryInitializeEXT(ray, scene, gl_RayFlagsOpaqueEXT, 255u,
                     r.origin, r.near, r.direction, r.far);
                 while (rayQueryProceedEXT(ray)) {}
-                if (rayQueryGetIntersectionTypeEXT(ray, true) == gl_RayQueryCommittedIntersectionTriangleEXT)
-                    hits[lane] = Hit(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(ray, true)),
+                Hit hit = Hit(0xffffffffu, 0u, 0.0);
+                vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+                if (rayQueryGetIntersectionTypeEXT(ray, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+                    hit = Hit(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(ray, true)),
                         uint(rayQueryGetIntersectionPrimitiveIndexEXT(ray, true)),
                         rayQueryGetIntersectionTEXT(ray, true));
-                else hits[lane] = Hit(0xffffffffu, 0u, 0.0);
+                    // Two triangles make one side of a block.
+                    color = vec4(float(hit.instance) / 255.0, float(hit.primitive / 2u) / 255.0, 1.0, 1.0);
+                }
+                hits[lane] = hit;
+                if (width != 0u) imageStore(picture, ivec2(lane % width, lane / width), color);
             }
         """.trimIndent())
         val values = LongArray(6)
