@@ -36,8 +36,11 @@ jobs:
           $env:GRADLE_USER_HOME = "$tmp/gradle"
           $env:CARGO_HOME = "$tmp/cargo"
           $env:CARGO_TARGET_DIR = "$tmp/target"
-          # Windows JARs contain NVIDIA DLSS. The script checks the hashes of everything it fetches.
-          if ($IsWindows) { $env:LIVERMORIUM_DLSS_SDK = ./scripts/dlss-sdk.ps1 }
+          # Windows JARs contain NVIDIA DLSS and AMD FSR 3.1. The scripts check the hashes of everything they fetch.
+          if ($IsWindows) {
+            $env:LIVERMORIUM_DLSS_SDK = ./scripts/dlss-sdk.ps1
+            $env:LIVERMORIUM_FSR_SDK = ./scripts/fsr-sdk.ps1
+          }
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked

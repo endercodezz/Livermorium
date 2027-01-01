@@ -33,7 +33,8 @@ internal suspend fun SequenceScope<() -> Boolean>.dynamicResolution() {
     }
     val amber = "zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize()
     val dlss = Dlss.available(com.mojang.blaze3d.systems.RenderSystem.getDevice())
-    for (mode in listOfNotNull("performance", "dlss_performance".takeIf { dlss })) {
+    for (mode in listOfNotNull("performance", "dlss_performance".takeIf { dlss },
+        "fsr3_performance".takeIf { Fsr3.requested })) {
         WorldEffects.choose(amber)
         Preferences.save("@fsr", mode)
         Preferences.save("@targetFps", "30")
@@ -42,7 +43,8 @@ internal suspend fun SequenceScope<() -> Boolean>.dynamicResolution() {
         check(widths.size == 3 && widths.zipWithNext().all { (a, b) -> a < b }) { "$mode $widths" }
         check(Preferences.read("@fsr", "") == mode)
         shoot(mode)
-        if (dlss && mode.startsWith("dlss")) check(Dlss.problem == null)
+        if (mode.startsWith("dlss")) check(Dlss.problem == null)
+        if (mode.startsWith("fsr3")) check(Fsr3.problem == null)
     }
     Preferences.save("@targetFps", "0")
     Preferences.save("@fsr", "performance")

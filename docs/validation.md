@@ -858,7 +858,7 @@ After merging the low latency work, a second run gave the same widths, and the F
 
 ## AMD FSR 3.1
 
-Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, FSR SDK 2.4.0, FSR 3.1.6. Fetch the library with `scripts/fsr-sdk.ps1`, then run `runClient -PgpuTest -PworldTest=<test> -Pfsr=.tmp/fsr-sdk/Kits/FidelityFX/signedbin` with the Gradle wrapper. A build with the DLSS SDK adds DLSS to the comparison.
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, FSR SDK 2.4.0, FSR 3.1.6. Set up [both SDKs](../README.md#build-with-dlss-and-fsr-31) and run `runClient -PgpuTest -PworldTest=<test>` with the Gradle wrapper. Without the DLSS SDK, DLSS is left out of the comparison.
 
 `fsr3` compares a still view at 854×480 with the same view at full size after 80 frames of TAA. The numbers are the mean difference of the green channel in steps of 255, so lower is better. Turning and walking compare a frame in motion with the same mode at rest.
 
@@ -900,11 +900,13 @@ These are the costs of upscaling alone, not of the whole frame. FSR reported 75 
 
 With the Khronos validation layer and the [two synchronization variables](#blocks-overlaps-and-moved-instances), `fsr3effects` reported nothing. `fsr3` reported one hazard inside NVIDIA's own DLSS images, which is [already known](#dynamic-resolution). The storage format warnings of AMD's issue 220 did not appear. The DLSS, DLSS with ZIP packs, dynamic resolution and FSR 1 tests passed again after the shared code moved.
 
+The included library was checked afterwards. The client unpacked it in 61 ms, outside the render thread, and started it from there. With two broken files named by `-Dlivermorium.fsr`, the log gave the reason and the world went on without FSR. `dynamic` raised FSR Performance from 426 to 502 and 568 pixels toward 30 FPS. Screenshots show the menu with Identity and Amber. `fsr3effects` and `dynamic` ran with the validation layer, which again reported only NVIDIA's own images.
+
 Not tested: AMD and Intel GPUs, particles and moving mobs under FSR 3.1, packs other than Amber, minimize and fullscreen.
 
 ## NVIDIA DLSS
 
-Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss-and-fsr-31) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
 
 | Identity | World width | No other mods | Sodium 0.9.4 |
 | --- | ---: | ---: | ---: |
@@ -930,7 +932,7 @@ Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR to
 
 ### Heavy pack frame rates
 
-Photon and Rethinking Voxels exercise compute shaders, volume textures and colored lighting. They are two demanding test cases, not a ranking of all packs. Use the [DLSS build environment](../README.md#build-with-dlss) and run `runClient -PgpuTest -PworldTest=heavy` with the Gradle wrapper. The client expects these local files under `.tmp/packs/`.
+Photon and Rethinking Voxels exercise compute shaders, volume textures and colored lighting. They are two demanding test cases, not a ranking of all packs. Use the [DLSS build environment](../README.md#build-with-dlss-and-fsr-31) and run `runClient -PgpuTest -PworldTest=heavy` with the Gradle wrapper. The client expects these local files under `.tmp/packs/`.
 
 | Pack | ZIP | SHA-256 |
 | --- | --- | --- |

@@ -144,5 +144,12 @@ internal suspend fun SequenceScope<() -> Boolean>.fsr3Effects() {
     WorldEffects.pause()
     yield(after(600))
     checkFsr3()
+    for (effect in listOf("Identity", "zip:" + Path.of("../../build/packs/Amber.zip").toAbsolutePath().normalize())) {
+        settle(effect, "fsr3_quality")
+        mc.gui.setScreen(GraphicsSettings(PackSettings(Settings(null))))
+        yield(after(500))
+        shoot("menu-" + effect.take(3))
+        mc.gui.setScreen(null)
+    }
     finish("fsr3effects")
 }

@@ -151,7 +151,7 @@ Known gaps are line programs, geometry stages outside shadows, custom buffer siz
 - Prepare immutable chunk snapshots asynchronously. Drop stale jobs by world and section revision. Cull bounds against the frustum, then use conservative depth-based occlusion with visibility recovery. Batch compatible materials and preserve transparency ordering.
 - Keep world color separate from the HUD. Record shadow, opaque geometry, deferred, translucent geometry, composite and final work around the actual game boundaries. Track ping-pong attachments and preserve depth conventions.
 - The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. The [motion image](#motion-image) feeds TAA and [DLSS](#nvidia-dlss), which check their own inputs. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
-- Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. The only vendor library in the mod is [NVIDIA DLSS](#nvidia-dlss) in the Windows JAR.
+- Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. The only vendor libraries in the mod are [NVIDIA DLSS](#nvidia-dlss) and [AMD FSR 3.1](#amd-fsr-31) in the Windows JAR.
 
 ## Compute programs
 
@@ -250,11 +250,13 @@ NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory
 
 ## AMD FSR 3.1
 
-`-Dlivermorium.fsr=<folder>` names a folder with AMD's two Vulkan libraries, which `scripts/fsr-sdk.ps1` fetches and checks. Without the property nothing changes: no features are requested and no library is loaded. The JAR does not contain the library yet, and no menu offers FSR 3.1.
+`LIVERMORIUM_FSR_SDK` names a local copy of AMD's SDK at build time, which `scripts/fsr-sdk.ps1` fetches and checks. The Windows JAR then holds AMD's two Vulkan libraries, with AMD's license in `META-INF/amd-fsr`. That file puts both under the MIT terms at its end. The client unpacks them once to a folder named after their hash, the first time a player selects FSR. `Bundled.kt` does this for DLSS too. Libraries that the player puts in the `livermorium` folder, or in the folder that `-Dlivermorium.fsr` names, win.
 
-AMD publishes finished, signed libraries, so Rust loads them while the game runs. No C++ wrapper or SDK is needed for the build. Rust loads the upscaler by its full path first. AMD's loader then reuses it instead of looking next to the Java executable. Both stay loaded until the process ends.
+Graphics offers it as **AMD FSR**, without a version, as [AMD asks](https://gpuopen.com/amd-fsr-naming-guidelines/). Its tooltip says that only an NVIDIA card was tested.
 
-FSR runs on the game's own device. The library asks the card, not the device, which features exist. `Fsr3.required` therefore enables what its programs use before the game creates the device: 16-bit floats and integers, and `VK_KHR_compute_shader_derivatives`. A card without them gets an error instead of FSR.
+AMD publishes finished, signed libraries, so Rust loads them while the game runs. No C++ wrapper is needed. Rust loads the upscaler by its full path first. AMD's loader then reuses it instead of looking next to the Java executable. Both stay loaded until the process ends.
+
+FSR runs on the game's own device. The library asks the card, not the device, which features exist. `Fsr3.required` therefore enables what its programs use before the game creates the device: 16-bit floats and integers, storage images with extended formats and without a declared format, and `VK_KHR_compute_shader_derivatives`. A card without them gets an error instead of FSR.
 
 `Upscaler.kt` holds what DLSS and FSR share: the motion image, the output image, the history reset and the release after the last GPU use. In Rust, `frame.rs` checks the images and moves their layouts for both. Each library only adds its own sizes and calls.
 
@@ -262,11 +264,11 @@ FSR runs on the game's own device. The library asks the card, not the device, wh
 - **Modes:** the saved `@fsr` value `fsr3_native`, `fsr3_quality`, `fsr3_balanced` or `fsr3_performance` selects a scale of 1, 1.5, 1.7 or 2. The camera repeats its offsets after 8, 18, 23 or 32 frames, as AMD advises. Textures use the detail level of the output size. AMD's extra level was further from the full-size image.
 - **Lifetime:** the runtime belongs to one device and the render thread. A new size gets a new upscaler, and the old one is destroyed after the last frame that used it. The runtime closes after the last GPU work and before the device.
 - **Failure:** the effect loads again without FSR, as with DLSS. The library's own warnings go to the log once.
-- **Missing:** FSR gets no mask for particles and translucent surfaces, so it has to recognize them by their color. Dynamic resolution does not adjust it.
+- **Missing:** FSR gets no mask for particles and translucent surfaces, so it has to recognize them by their color.
 
 ## Dynamic resolution
 
-The selected FSR 1 or DLSS preset is the starting point. Each active chain with a target FPS owns one RenderPearl timer on the render thread. It samples GPU work from the start of world rendering through the upscale and sharpening passes, independently of the timing overlay. The hand drawn later by the game, HUD, presentation, frame limiter and CPU work outside this interval are excluded.
+The selected FSR or DLSS preset is the starting point. Each active chain with a target FPS owns one RenderPearl timer on the render thread. It samples GPU work from the start of world rendering through the upscale and sharpening passes, independently of the timing overlay. The hand drawn later by the game, HUD, presentation, frame limiter and CPU work outside this interval are excluded.
 
 Poll completed timestamps at least 50 ms apart without waiting. One JNI call sends 24 samples to Rust. If the 75th percentile exceeds 95% of the frame budget, move one step toward Performance. Below 60%, move one step toward Quality. Otherwise hold the current preset. The gap allows for the increase in pixels when raising quality. Skip the first half second after a change, resize or interruption. Menus and split view discard incomplete windows.
 

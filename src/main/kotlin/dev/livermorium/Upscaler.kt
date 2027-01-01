@@ -33,6 +33,8 @@ internal abstract class UpscalerPass(protected val canvas: Canvas, private val n
     abstract val phases: Int
     /** Starts the library on the device of the game, once. */
     protected abstract fun open()
+    /** Follows [DynamicResolution] to another mode. Returns its texture detail bias. */
+    abstract fun select(level: Int): Float
     /** The world's size for an output size. Even numbers only, or the output size itself. */
     abstract fun size(w: Int, h: Int): Pair<Int, Int>
     /** What a feature is made for. [linear] is 1 when the game keeps linear light, else 0. */
