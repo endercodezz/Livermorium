@@ -215,12 +215,12 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
                 }
             }
             run(lightPasses, main)
+            motion?.opaqueDrawn(main)
             world.objects(objects.before, main)
             if (visible != null && source.water != null) world.terrain(source.water, main, visible, Casters.translucent)
             world.objects(objects.after + objects.weather, main)
             world.objects(blended, main)
             if (exchanged) canvas.timed("lv/store") { targets.store(main) }
-            motion?.draw(main, visible != null)
             occlusion?.draw(main)
             if (replaced) canvas.timed("lv/snapshot") { targets.capture(main) }
         }
@@ -232,6 +232,7 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
     fun finish(main: RenderTarget) {
         if (!inFrame) return
         inFrame = false
+        motion?.draw(main, chunks != null)
         chunks = null
         if (latePasses.isEmpty()) return
         phases[2].measure {
