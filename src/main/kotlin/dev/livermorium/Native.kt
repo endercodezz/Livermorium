@@ -22,10 +22,11 @@ object Native {
             file.toFile().deleteOnExit()
             System.load(file.toAbsolutePath().toString())
         }
-        check(abi() == 9)
+        check(abi() == 10)
     }
 
     external fun abi(): Int
+    external fun resolutionStep(fps: Int, level: Int, samples: LongArray): Int
     /** One decision per local send batch. Zero keeps the game's selection. */
     external fun chunkLimit(credit: Float, outstanding: Int, previous: Int, elapsed: Long, age: Long): Int
     external fun plan(source: String): String
