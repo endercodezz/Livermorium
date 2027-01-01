@@ -90,18 +90,46 @@ internal suspend fun SequenceScope<() -> Boolean>.image() {
 private suspend fun SequenceScope<() -> Boolean>.checkHud(visible: Boolean) {
     var world: MotionFrame? = null
     var composite: MotionFrame? = null
-    WorldFrame.request { before, after ->
+    var transparent: MotionFrame? = null
+    var white: MotionFrame? = null
+    WorldFrame.request { before, after, hud ->
         check(before !== after)
+        checkNotNull(hud)
+        readScreen(hud.transparent) { transparent = it }
+        readScreen(hud.white) { white = it }
         readScreen(before) { world = it }
         readScreen(after) { composite = it }
     }
-    yield { world != null && composite != null }
+    yield { world != null && composite != null && transparent != null && white != null }
     val a = checkNotNull(world)
     val b = checkNotNull(composite)
     check(a.width == mc.window.width && a.height == mc.window.height && a.width == b.width && a.height == b.height)
     val changed = a.colors.indices.count { (a.colors[it] xor b.colors[it]) and 0xffffff != 0 }
     println("WORLD HUD visible=$visible ${a.width}x${a.height} changed=$changed")
     check(if (visible) changed in 1 until a.colors.size else changed == 0)
+    val low = checkNotNull(transparent).colors
+    val high = checkNotNull(white).colors
+    var maxError = 0
+    var outside = 0
+    for (i in low.indices) {
+        var error = 0
+        for (shift in 0..16 step 8) {
+            val x = a.colors[i] ushr shift and 255
+            val black = low[i] ushr shift and 255
+            val whiteValue = high[i] ushr shift and 255
+            val predicted = (black * (255 - x) + whiteValue * x + 127) / 255
+            error = maxOf(error, abs(predicted - (b.colors[i] ushr shift and 255)))
+        }
+        maxError = maxOf(maxError, error)
+        if (error > 2) outside++
+    }
+    println("WORLD HUD reconstruction max=$maxError outside=$outside")
+    check(outside == 0)
+    if (!visible) {
+        check(low.all { it == 0 } && high.all { it == -1 }) {
+            "Unexpected HUD clear values: ${low.first().toUInt()} and ${high.first().toUInt()}"
+        }
+    }
 }
 
 internal suspend fun SequenceScope<() -> Boolean>.life() {
@@ -127,6 +155,17 @@ internal suspend fun SequenceScope<() -> Boolean>.life() {
     yield(after(300))
     checkHud(false)
     mc.gui.hud.toggle()
+    mc.gui.setScreen(Settings(null))
+    yield(after(500))
+    var fallback = false
+    WorldFrame.request { _, _, hud ->
+        check(hud == null) { "Blurred menu exposed an incomplete HUD" }
+        fallback = true
+    }
+    yield { fallback }
+    mc.gui.setScreen(null)
+    yield(after(300))
+    checkHud(true)
     // Minimizing and fullscreen need a visible window: run with -PshowWindow.
     if (java.lang.Boolean.getBoolean("lv.showWindow")) {
         SDLVideo.SDL_MinimizeWindow(mc.window.handle())
