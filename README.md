@@ -63,6 +63,12 @@ Choose **RTX: ray tracing** under **Effect**. It replaces the look of the whole 
 - Traced light needs a few frames to settle after a sudden change, so fast motion can show some noise.
 - See [the measurements](docs/validation.md#ray-traced-effect) for its cost.
 
+### Experimental Vulkan low latency
+
+Add the JVM argument `-Dlivermorium.reflex=true` to try driver pacing before input polling. It defaults to off and requires Vulkan presentation and a driver with `VK_NV_low_latency2`. The client keeps the game's chosen output. DXGI presentation skips pacing. Look for `Vulkan low latency enabled on the game swapchain` in the log. Remove the argument and restart to disable it.
+
+This is an early step toward Reflex. [The GPU checks](docs/validation.md#vulkan-low-latency) cover driver markers and swapchain changes. Input latency improvements have not been measured. Frame generation is still unavailable.
+
 ### Experimental client optimizations
 
 Each switch is a JVM argument. All six default to off and stay off with Sodium. See the [measurements and limitations](docs/validation.md#client-workloads-at-16-and-32-chunks).
