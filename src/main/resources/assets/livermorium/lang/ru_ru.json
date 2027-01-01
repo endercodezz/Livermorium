@@ -14,7 +14,7 @@
   "livermorium.fsr_performance": "FSR 1 Скорость",
   "livermorium.dlss_problem": "NVIDIA DLSS недоступен. %s",
   "livermorium.dlss_credit": "NVIDIA DLSS, технология NVIDIA RTX™. © NVIDIA Corporation",
-  "livermorium.dlss_pack": "NVIDIA DLSS пока не работает с шейдерами из ZIP.",
+  "livermorium.dlss_pack": "DLSS временно отключает стандартные переключатели TAA и FXAA. Если изображение мерцает, отключите другие виды сглаживания в настройках пака.",
   "livermorium.antialiasing_dlss": "Сглаживание · Выполняет DLSS",
   "livermorium.antialiasing": "Сглаживание · %s",
   "livermorium.smaa": "SMAA",

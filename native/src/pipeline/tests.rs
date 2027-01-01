@@ -63,6 +63,47 @@ fn orders_and_selects_programs() {
 }
 
 #[test]
+fn dlss_overrides_pack_aa_only_for_the_active_plan() {
+    let files = sources(&[
+        ("composite.fsh", COLOR),
+        ("composite1.fsh", COLOR),
+        (
+            "final.fsh",
+            "#define TAA\n#define FXAA\n#if defined(TAA) || defined(FXAA)\n#error duplicate AA\n#endif\nvoid main(){gl_FragColor=vec4(1.0);}",
+        ),
+        (
+            "shaders.properties",
+            "program.composite.enabled=TAA\nprogram.composite1.enabled=FXAA\nprofile.HIGH=FXAA",
+        ),
+    ]);
+    let world = "minecraft:overworld";
+    let mut settings = BTreeMap::from([
+        ("PROFILE", "HIGH"),
+        ("TAA", "true"),
+        ("@fsr", "dlss_quality"),
+    ]);
+    settings.insert("@dlss", "true");
+    let active = plan(&files, world, &settings).unwrap();
+    assert_eq!(active.passes.len(), 1);
+    assert_eq!(active.passes[0].name, "final");
+    settings.remove("@dlss");
+    let mut restored = files;
+    let final_pass = restored.get_mut("final.fsh").unwrap();
+    *final_pass = final_pass.replace("defined(", "!defined(");
+    assert_eq!(plan(&restored, world, &settings).unwrap().passes.len(), 3);
+}
+
+#[test]
+fn dlss_preserves_numeric_pack_options() {
+    let files = sources(&[(
+        "final.fsh",
+        "#define TAA 1 //[0 1 2]\n#if TAA != 2\n#error lost numeric option\n#endif\nvoid main(){gl_FragColor=vec4(1.0);}",
+    )]);
+    let settings = BTreeMap::from([("@dlss", "true"), ("TAA", "2")]);
+    plan(&files, "minecraft:overworld", &settings).unwrap();
+}
+
+#[test]
 fn reads_buffers_flips_and_shadow_settings() {
     let shadowed = "varying vec2 texcoord; uniform sampler2DShadow shadowtex0; uniform sampler2D gaux1;
         const bool gaux1MipmapEnabled = true;

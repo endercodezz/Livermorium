@@ -93,8 +93,7 @@ object WorldEffects {
     /** ZIP packs bring their own antialiasing, and RTX has its own history. */
     val supportsTaa get() = selected != "Off" && selected != Preferences.RTX && !selected.startsWith("zip:")
 
-    /** ZIP packs average frames themselves. */
-    val supportsDlss get() = selected != "Off" && !selected.startsWith("zip:")
+    val supportsDlss get() = selected != "Off"
 
     /** Terrain on RT cores through Vulkan ray queries. */
     val canTraceHardware get() = RayScene.supported(RenderSystem.getDevice())
@@ -269,7 +268,11 @@ object WorldEffects {
                 val mode = rays
                 val traced = selected == Preferences.RTX
                 require(!traced || canTraceHardware) { "This GPU, driver or renderer has no hardware ray tracing" }
-                val request = Preferences.request(selected, dimension) + if (selected == "Sunlight") "\u001f@rays=$mode" else ""
+                val request = Preferences.request(selected, dimension) + when {
+                    selected == "Sunlight" -> "\u001f@rays=$mode"
+                    selected.startsWith("zip:") && dlss != null -> "\u001f@dlss=true"
+                    else -> ""
+                }
                 val file = if (selected.startsWith("zip:")) PackWatch(Path.of(selected.drop(4))) else null
                 watch = file
                 pending = CompletableFuture.supplyAsync {

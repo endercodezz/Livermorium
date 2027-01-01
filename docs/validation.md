@@ -821,6 +821,25 @@ The last two rows compare with a still DLSS image instead. For scale, the same v
 
 Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR together with DLSS, view bobbing, long play and crowds. DLSS only runs on Windows.
 
+### DLSS with ZIP packs
+
+Windows 11, RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Run `runClient -PgpuTest -PworldTest=dlsszip` with the Gradle wrapper. Amber is built locally. Optional inputs in `.tmp/packs/` were `bsl-shaders.zip` and `complementary-reimagined.zip` (SHA-256 prefixes `4a4d282e0adb` and `f40440916515`). Both external packs reported partial geometry support.
+
+The camera faces trees, water and stained glass at low sun. Compare each mode with the same pack at native resolution with upscaling off. Both difference columns give the mean absolute green-channel change out of 255. The second compares two readbacks with the camera still. GPU time is one sample of the DLSS pass alone. These measurements do not establish a frame rate gain.
+
+| Pack | Mode | Input width | Native difference | Still difference | DLSS ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Amber | DLAA | 854 | 1.49 | 0.05 | 0.47 |
+| Amber | Quality | 568 | 1.94 | 0.07 | 0.47 |
+| Amber | Balanced | 494 | 2.18 | 0.07 | 0.47 |
+| Amber | Performance | 428 | 2.37 | 0.20 | 0.34 |
+| BSL | DLAA | 854 | 1.03 | 0.11 | 0.48 |
+| BSL | Quality | 568 | 1.16 | 0.12 | 0.47 |
+| Complementary Reimagined | DLAA | 854 | 1.72 | 0.08 | 0.47 |
+| Complementary Reimagined | Quality | 568 | 2.36 | 0.19 | 0.47 |
+
+Each pack returned to native resolution when switched off. Complementary Reimagined with Quality kept a 666-pixel input width after resizing to 1000×560 and reloading resources. In a separate build without the SDK (`-PrunSuffix=nosdk`), Amber stayed at native width for all four saved modes, including 1000 pixels after resize and reload. Both clients shut down with a ZIP selected. Moving-camera artifacts and custom pack antialiasing schemes were not assessed.
+
 ## Code review
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan. The first review of the whole project found faults that a pack could trigger. Each has a test that failed before the fix.
