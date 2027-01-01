@@ -64,7 +64,8 @@ void main() {
 
 /** SPIR-V for the renderer's own passes, compiled with the pack. */
 internal class Utilities(val fsr: Fsr? = null, val rays: RayShaders? = null, val smaa: Smaa? = null,
-    val gtao: XeGtao? = null, val motion: Motion? = null, val taa: Taa? = null, val dlss: DlssMode? = null, val lodBias: Float = 0f) {
+    val gtao: XeGtao? = null, val motion: Motion? = null, val taa: Taa? = null, val dlss: DlssMode? = null,
+    val fsr3: Fsr3Mode? = null, val lodBias: Float = 0f) {
     val vertex = compileShader("lv.vert", shaderc_vertex_shader, FULLSCREEN)
     val copy = compileShader("copy.frag", shaderc_fragment_shader, COPY)
     val depth = compileShader("depth.frag", shaderc_fragment_shader, DEPTH)

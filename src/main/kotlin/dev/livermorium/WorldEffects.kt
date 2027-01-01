@@ -260,7 +260,8 @@ object WorldEffects {
                 status = if (selected == "Off") "Off" else "Preparing"
                 if (selected == "Off") return
                 val dlss = Dlss.selected(RenderSystem.getDevice())
-                val vendor = dlss != null
+                val fsr3 = Fsr3.selected(RenderSystem.getDevice())
+                val vendor = dlss != null || fsr3 != null
                 val ratio = Fsr.modes[Preferences.read("@fsr", "Off")] ?: 1.0
                 val sharpness = Fsr.strength(ratio > 1.0)
                 val taa = !vendor && supportsTaa && Preferences.read("@taa", "false") == "true"
@@ -288,7 +289,7 @@ object WorldEffects {
                         val fsr = if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null
                         plan to Utilities(fsr,
                             if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null,
-                            if (motion) Motion else null, if (taa) Taa else null, dlss, dlss?.lodBias ?: fsr?.lodBias ?: 0f)
+                            if (motion) Motion else null, if (taa) Taa else null, dlss, fsr3, dlss?.lodBias ?: fsr3?.lodBias ?: fsr?.lodBias ?: 0f)
                     } catch (e: Throwable) {
                         plan.close()
                         throw e

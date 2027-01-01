@@ -9,7 +9,8 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
 import com.mojang.renderpearl.api.pipeline.RenderPassLayout
 import org.lwjgl.system.MemoryStack
 
-private val PASSES = listOf("lv/taa", "lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend", "lv/dlss motion", "lv/dlss")
+private val PASSES = listOf("lv/taa", "lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend", "lv/dlss motion", "lv/dlss",
+    "lv/fsr3 motion", "lv/fsr3")
 
 /** Antialiasing, upscaling and sharpening of the finished world, before the HUD. */
 internal class PostProcess(private val canvas: Canvas, private val motion: MotionImage?, private val state: FrameState) {
@@ -19,7 +20,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     private val smaa = canvas.utilities.smaa
     private val taa = canvas.utilities.taa
     private val dlss = canvas.utilities.dlss?.let { DlssPass(canvas, it, checkNotNull(motion), state) }
-    private val upscaler: UpscalerPass? = dlss
+    private val upscaler = dlss ?: canvas.utilities.fsr3?.let { Fsr3Pass(canvas, it, checkNotNull(motion), state) }
     private lateinit var easu: CompiledRenderPipeline
     private lateinit var rcas: CompiledRenderPipeline
     private lateinit var taaPipeline: CompiledRenderPipeline
