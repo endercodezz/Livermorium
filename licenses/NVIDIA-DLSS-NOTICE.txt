@@ -1,0 +1,18 @@
+This build of Livermorium contains NVIDIA DLSS, an NVIDIA RTX(TM) technology.
+Copyright (c) NVIDIA Corporation. All rights reserved.
+
+These parts belong to NVIDIA and are not under the Apache License 2.0:
+
+- natives/windows/nvngx_dlss.dll
+- the code of NVIDIA's nvsdk_ngx library linked into natives/windows/livermorium.dll
+
+They are licensed under the NVIDIA RTX SDKs License in LICENSE.txt next to this file. You receive them
+only as part of Livermorium and only for use with NVIDIA GPUs. You may not distribute them on their own,
+modify, reverse engineer or decompile them, remove their notices, or place them under an open source
+license. To share or change Livermorium without these terms, build it without the DLSS SDK. Everything
+else in this JAR is licensed under the Apache License 2.0 in META-INF/LICENSE.
+
+THIRD-PARTY.txt lists third-party software inside nvngx_dlss.dll.
+
+NVIDIA, NVIDIA RTX and the NVIDIA logo are trademarks or registered trademarks of NVIDIA Corporation in the
+U.S. and other countries. NVIDIA does not sponsor or endorse Livermorium.

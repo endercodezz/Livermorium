@@ -44,6 +44,9 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
         mc.gui.setScreen(GraphicsSettings(PackSettings(Settings(null))))
         yield(after(500))
         shoot("unavailable")
+        mc.gui.setScreen(Settings(null))
+        yield(after(500))
+        shoot("unavailable-settings")
         println("WORLD dlss passed without it")
         ready = { false }
         mc.stop()
@@ -167,6 +170,12 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
     mc.gui.setScreen(GraphicsSettings(PackSettings(Settings(null))))
     yield(after(500))
     shoot("menu")
+    // The smallest screen that menus must fit.
+    SDLVideo.SDL_SetWindowSize(mc.window.handle(), 854, 480)
+    yield(after(800))
+    mc.gui.setScreen(Settings(null))
+    yield(after(500))
+    shoot("settings")
     mc.gui.setScreen(null)
     println("WORLD dlss passed")
     // Leave while it runs.

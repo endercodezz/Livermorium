@@ -14,12 +14,16 @@ import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature
 import dev.livermorium.mixin.DeviceAccess
 import dev.livermorium.mixin.RayDeviceAccess
 import net.fabricmc.loader.api.FabricLoader
+import org.lwjgl.system.MemoryStack
 import org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader
 import org.lwjgl.vulkan.VK
+import org.lwjgl.vulkan.VK10
 import org.lwjgl.vulkan.VkPhysicalDevice
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import kotlin.math.log2
 
 /** [quality] is the number that NVIDIA gives the mode. */
@@ -37,13 +41,16 @@ internal class DlssFailure(reason: String) : IllegalStateException(reason)
 
 /**
  * NVIDIA DLSS for the whole game: what the device must offer, and the runtime on it. Render thread only.
- * Only builds made with NVIDIA's SDK contain it, and the player's own copy of its library has to be present.
+ * Only builds made with NVIDIA's SDK contain it. They bring its library, and a player can put a newer one in its place.
  */
 internal object Dlss {
     private val log = LoggerFactory.getLogger("Livermorium")
     private const val LIBRARY = "nvngx_dlss.dll"
-    private val folder: Path = System.getProperty("livermorium.dlss")?.let(Path::of)?.toAbsolutePath()
+    private const val NVIDIA = 0x10de
+    /** Where a player can put another version of the library. */
+    private val own: Path = System.getProperty("livermorium.dlss")?.let(Path::of)?.toAbsolutePath()
         ?: FabricLoader.getInstance().gameDir.toAbsolutePath().resolve("livermorium")
+    private var folder = own
     private val data: Path = FabricLoader.getInstance().gameDir.toAbsolutePath().resolve(".tmp/livermorium/dlss")
     private var required: FeatureSet? = null
     private var opened: VulkanDevice? = null
@@ -54,6 +61,38 @@ internal object Dlss {
     val motion by lazy {
         compileShader("dlss-motion.frag", shaderc_fragment_shader,
             checkNotNull(javaClass.getResourceAsStream("dlss/motion.frag")).bufferedReader().use { it.readText() })
+    }
+
+    /** True in builds made with NVIDIA's SDK, which have to name NVIDIA. */
+    val included by lazy { javaClass.getResource("/natives/windows/$LIBRARY") != null }
+
+    /** Finds the library, and unpacks the one of this build on first use. */
+    private fun library(): Path {
+        if (Files.isRegularFile(own.resolve(LIBRARY))) return own.also { log.info("DLSS library from {}", own) }
+        val hash = javaClass.getResourceAsStream("/natives/windows/nvngx_dlss.sha256")?.use { String(it.readNBytes(64)) }
+        val packed = javaClass.getResourceAsStream("/natives/windows/$LIBRARY")
+        if (hash == null || packed == null) error("$LIBRARY is missing in $own")
+        val libraries = data.resolve("library")
+        val target = libraries.resolve(hash.take(16))
+        packed.use {
+            if (Files.isRegularFile(target.resolve(LIBRARY))) return target
+            val start = System.nanoTime()
+            Files.createDirectories(target)
+            // The library takes its name only once it is complete. Two clients may do this at once.
+            val part = Files.createTempFile(target, "part-", ".tmp")
+            try {
+                Files.copy(it, part, StandardCopyOption.REPLACE_EXISTING)
+                try { Files.move(part, target.resolve(LIBRARY), StandardCopyOption.ATOMIC_MOVE) } catch (e: java.io.IOException) {
+                    if (!Files.isRegularFile(target.resolve(LIBRARY))) throw e
+                }
+            } finally { Files.deleteIfExists(part) }
+            log.info("DLSS library unpacked in {} ms", (System.nanoTime() - start) / 1_000_000)
+        }
+        // Libraries of older versions of the mod. One that another client still uses stays.
+        libraries.toFile().listFiles().orEmpty().filter { it.name.matches(Regex("[0-9a-f]{16}")) && it.name != target.fileName.toString() }.forEach {
+            if (it.resolve(LIBRARY).delete()) it.delete()
+        }
+        return target
     }
 
     private fun reject(reason: String) {
@@ -74,12 +113,8 @@ internal object Dlss {
         try {
             required = null
             // Ask the native side first, so that a build without DLSS says so.
-            val names = ask() ?: return emptySet()
-            if (!Files.isRegularFile(folder.resolve(LIBRARY))) {
-                reject("$LIBRARY is missing in $folder")
-                return emptySet()
-            }
             Files.createDirectories(data)
+            val names = ask() ?: return emptySet()
             val missing = names - available
             if (missing.isNotEmpty()) {
                 reject("The Vulkan driver has no ${missing.joinToString()}")
@@ -98,6 +133,12 @@ internal object Dlss {
     @JvmStatic fun deviceFeatures(physical: VkPhysicalDevice): FeatureSet? {
         if (problem != null) return null
         try {
+            val vendor = MemoryStack.stackPush().use { stack ->
+                VkPhysicalDeviceProperties.calloc(stack).also { VK10.vkGetPhysicalDeviceProperties(physical, it) }.vendorID()
+            }
+            // Other cards never need the library, so it stays packed.
+            if (vendor != NVIDIA) return null.also { reject("It needs a GeForce RTX card") }
+            folder = library()
             val names = ask(physical.instance.address(), physical.address()) ?: return null
             log.info("DLSS device extensions {}", names)
             return FeatureSet("Livermorium DLSS", names,

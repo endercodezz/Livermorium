@@ -791,7 +791,7 @@ Not checked: heavy rain, thousands of particles and the CPU time they take, movi
 
 ## NVIDIA DLSS
 
-Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Make a [build with DLSS](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
 
 | Identity | World width | No other mods | Sodium 0.9.4 |
 | --- | ---: | ---: | ---: |
@@ -809,7 +809,8 @@ The last two rows compare with a still DLSS image instead. For scale, the same v
 - Starting NGX stopped the game for 1.05 s once.
 - Sunlight, the Livermorium pack and RTX ran with DLAA and Quality. Six window sizes in a row, a resource reload, RCAS, split view, pausing and leaving while DLSS runs passed. One of these resizes used to turn DLSS off.
 - A run under the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. Minecraft 26.4 passed with the same results.
-- Without `nvngx_dlss.dll`, and in an ordinary build, the saved choice was ignored, the world kept its full size and the menu gave the reason.
+- The library came from the mod itself. The client unpacked it on the first start and reused it later. With a broken `nvngx_dlss.dll` from the player, and in a build without DLSS, the saved choice was ignored, the world kept its full size and the menu gave the reason.
+- A test checks that the JAR has the library only together with its license and notices. Minecraft 26.4.1 also started twice with the finished JAR in its `mods` folder. Unpacking took 290 ms the first time.
 - The Livermorium pack measures its exposure from a mipmap. That level now follows the image size, because smaller worlds came out darker.
 
 Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR together with DLSS, view bobbing, long play and crowds. DLSS only runs on Windows.
