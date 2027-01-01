@@ -9,10 +9,7 @@ import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline
 import com.mojang.renderpearl.api.pipeline.RenderPassLayout
 import org.lwjgl.system.MemoryStack
 
-/** Distance in blocks within which only a hand squeezed by HAND_DEPTH in FrameState.kt can be. */
-private const val HAND_REACH = 0.12f
-
-private val PASSES = listOf("lv/taa", "lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend")
+private val PASSES = listOf("lv/taa", "lv/upscale", "lv/sharpen", "lv/smaa edges", "lv/smaa weights", "lv/smaa blend", "lv/dlss motion", "lv/dlss")
 
 /** Antialiasing, upscaling and sharpening of the finished world, before the HUD. */
 internal class PostProcess(private val canvas: Canvas, private val motion: MotionImage?, private val state: FrameState) {
@@ -21,6 +18,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     private val fsr = canvas.utilities.fsr
     private val smaa = canvas.utilities.smaa
     private val taa = canvas.utilities.taa
+    private val dlss = canvas.utilities.dlss?.let { DlssPass(canvas, it, checkNotNull(motion), state) }
     private lateinit var easu: CompiledRenderPipeline
     private lateinit var rcas: CompiledRenderPipeline
     private lateinit var taaPipeline: CompiledRenderPipeline
@@ -36,12 +34,24 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     private var history: ImagePair? = null
     private var historyValid = false
 
-    val ratio get() = fsr?.ratio ?: 1.0
-    val native get() = ratio == 1.0 && (fsr != null || smaa != null || taa != null)
-    val temporal get() = taa != null
+    private val ratio get() = fsr?.ratio ?: 1.0
+    private val native get() = ratio == 1.0
+    val active get() = fsr != null || smaa != null || taa != null || dlss != null
+    val temporal get() = taa != null || dlss != null
+    /** How many frames the camera takes to come back to the same offset. Smaller images need more to cover every output pixel. */
+    val phases get() = if (dlss != null) 32 else Jitter.LENGTH
+
+    /** The size of the world for an output of [w] by [h]. Even numbers only, or the output size itself. */
+    fun size(w: Int, h: Int): Pair<Int, Int> = when {
+        dlss != null -> dlss.size(w, h)
+        ratio == 1.0 -> w to h
+        // With an odd width the seam of the game's sky disc can fall on the middle column.
+        else -> ((w / ratio).toInt() and 1.inv()) to ((h / ratio).toInt() and 1.inv())
+    }
 
     /** Compile one pipeline per call. Returns the number left. */
     fun build(): Int {
+        dlss?.build()?.let { if (it > 0) return it }
         if (taa != null && !::taaPipeline.isInitialized) {
             taaPipeline = canvas.own(canvas.utility("taa", taa.resolve, GpuFormat.RGBA16_FLOAT, samplers = listOf("source", "motion", "history")))
             return 3
@@ -124,9 +134,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
         canvas.timed("lv/taa") {
             MemoryStack.stackPush().use { stack ->
                 val usable = historyValid && motion.valid
-                // Packs squeeze the hand in front of everything closer than this many blocks.
-                val hand = state.depth[1] / HAND_REACH - state.depth[0]
-                val constants = stack.malloc(16).putFloat(if (usable) 1f else 0f).putFloat(hand).putFloat(0f).putFloat(0f).flip()
+                val constants = stack.malloc(16).putFloat(if (usable) 1f else 0f).putFloat(state.handDepth).putFloat(0f).putFloat(0f).flip()
                 canvas.fullscreen("taa", taaPipeline, RenderPassLayout.simple("Livermorium taa", GpuFormat.RGBA16_FLOAT, 1),
                     listOf(images.back.view)) {
                     it.setUniform("source", main.colorTextureView!!, canvas.nearest)
@@ -156,25 +164,31 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
         }
         if (taa != null) accumulate(input, taaPipeline)
         if (smaa != null) smooth(input, checkNotNull(result), sharpen == null)
-        if (!native) canvas.timed("lv/upscale") {
+        if (dlss != null) {
+            val target = result?.view ?: output.colorTextureView!!
+            if (!dlss.resolve(input, target, w, h) && input !== output) canvas.show("small world", target, input.colorTextureView!!)
+        } else if (!native) canvas.timed("lv/upscale") {
             canvas.blit("EASU", easu, result?.view ?: output.colorTextureView!!, format, input.colorTextureView!!, canvas.nearest,
                 input.width.toFloat(), input.height.toFloat(), w.toFloat(), h.toFloat())
         }
         if (sharpen != null) canvas.timed("lv/sharpen") {
             val source = checkNotNull(result)
             // At native size the world is already in the destination. Never sample the active attachment.
-            if (native && smaa == null) canvas.copy(input.colorTexture!!, source.texture, w, h)
+            if (native && smaa == null && dlss == null) canvas.copy(input.colorTexture!!, source.texture, w, h)
             canvas.blit("RCAS", rcas, output.colorTextureView!!, format, source.view, canvas.nearest, sharpen.stops, 0f, 0f, 0f)
         }
     }
 
     /** The world bypasses these passes for this frame. */
     fun skip() {
-        historyValid = false
+        forget()
         canvas.skip(PASSES)
     }
 
-    fun forget() { historyValid = false }
+    fun forget() {
+        historyValid = false
+        dlss?.forget()
+    }
 
     private fun releaseHistory() {
         history?.close()
@@ -194,6 +208,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     fun release() {
         releaseHistory()
         releaseImages()
+        dlss?.release()
     }
 }
 

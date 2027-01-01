@@ -93,7 +93,9 @@ tasks.processResources {
     filesMatching("fabric.mod.json") { expand("version" to project.version) }
 }
 
-tasks.jar { archiveClassifier.set("$platform-x86_64") }
+// A local copy of NVIDIA's DLSS SDK, never part of the repository. Its license does not allow sharing such a build as it is.
+val dlssSdk = providers.environmentVariable("LIVERMORIUM_DLSS_SDK").orNull?.takeIf { it.isNotEmpty() }
+tasks.jar { archiveClassifier.set("$platform-x86_64" + if (dlssSdk == null) "" else "-dlss-private") }
 val examplePack = tasks.register<Zip>("examplePack") {
     from("examples/amber")
     archiveFileName.set("Amber.zip")
@@ -134,6 +136,7 @@ tasks.test {
 
 loom {
     runs.named("client") {
+        if (dlssSdk != null) jvmArguments.add("-Dlivermorium.dlss=" + file("$dlssSdk/lib/Windows_x86_64/rel").absolutePath)
         if (providers.gradleProperty("disableRayQuery").isPresent) jvmArguments.add("-Dlivermorium.disableRayQuery=true")
         if (gpuTest && worldTest == "life" && providers.gradleProperty("runSuffix").orNull in listOf("base", "sodium")) {
             jvmArguments.addAll("-Dlivermorium.poses=true", "-Dlivermorium.walls=true",

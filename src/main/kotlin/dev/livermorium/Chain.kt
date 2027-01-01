@@ -53,9 +53,11 @@ internal class Chain private constructor(val device: GpuDevice, val format: GpuF
     /** The pack replaced part of the game's image this frame. */
     private var replaced = false
 
-    val ratio get() = post.ratio
-    val nativePost get() = post.native
+    /** The world's size for an output size. */
+    fun worldSize(w: Int, h: Int) = post.size(w, h)
+    val posts get() = post.active
     val temporal get() = post.temporal
+    val jitterPhases get() = post.phases
     val tracksObjects get() = motion != null
     val motionTexture get() = motion?.image?.texture
     val motionValid get() = motion?.valid == true
