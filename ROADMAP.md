@@ -172,7 +172,7 @@ Prepare the data that every feature below needs:
 - [x] M: Render motion vectors for water, particles, falling blocks and pistons. The hand stays at display resolution and needs none. See [the checks](docs/validation.md#moving-blocks-particles-and-water).
 - [x] M: Add camera jitter and check depth and motion with it. It drives the built-in [TAA](docs/validation.md#temporal-antialiasing), which needs no vendor library.
 - [x] S: Capture [world color before the HUD](docs/validation.md#world-color-before-the-hud) alongside the finished frame on demand.
-- [ ] M: Render the HUD into a separate transparent image and verify composition against the game's output.
+- [x] M: Render the HUD into a separate transparent image and [verify composition](docs/validation.md#hud-composition) against the game's output.
 
 Upscaling and antialiasing:
 

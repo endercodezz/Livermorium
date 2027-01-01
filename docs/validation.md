@@ -795,6 +795,12 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight c
 
 With the HUD visible, 262,549 pixels differed at 640×480, 578,326 at 1100×620 and 344,547 at 854×480. With the HUD hidden at 854×480, zero pixels differed. After three resource reloads with the HUD visible, the counts were 340,350, 339,651 and 337,264. Counts vary with GUI content. The hidden client completed dimension changes and shutdown. Minimize and fullscreen were skipped.
 
+### HUD composition
+
+With the same hardware and settings, run `runClient -PgpuTest -PworldTest=life -PrunSuffix=hudlayer`. Read back the world, native composite and GUI drawn over both transparent black and white. Reconstruct RGB on the CPU using the [two backgrounds](architecture.md#world-color-before-the-hud) and compare every pixel against the native composite. The test allows two steps per 8-bit channel for rounding.
+
+The largest observed difference was one step at 640×480, 1100×620 and 854×480, after closing settings and after each of three resource reloads. With the HUD hidden, the transparent target was all zero, the white target stayed white and RGB matched exactly. The blurred settings screen returned no HUD layer. The client completed dimension changes and shutdown. This checks reconstruction on the current frame only. It does not measure the cost of continuous capture or test generated frames.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.
