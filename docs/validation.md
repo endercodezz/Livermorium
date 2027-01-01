@@ -795,6 +795,20 @@ Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight c
 
 With the HUD visible, 262,549 pixels differed at 640×480, 578,326 at 1100×620 and 344,547 at 854×480. With the HUD hidden at 854×480, zero pixels differed. After three resource reloads with the HUD visible, the counts were 340,350, 339,651 and 337,264. Counts vary with GUI content. The hidden client completed dimension changes and shutdown. Minimize and fullscreen were skipped.
 
+## Dynamic resolution
+
+Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, eight chunks, DLSS SDK 310.9.16. Run `runClient -PgpuTest -PworldTest=dynamic` with the Gradle wrapper and the timing overlay off. The test uses Amber and, when present, `.tmp/packs/complementary-reimagined.zip` (SHA-256 prefix `f40440916515`). The workload checks depend on the GPU. A faster card may have no reason to step down at 4K.
+
+| Pack and settings | Output size | Observed world widths in pixels |
+| --- | --- | --- |
+| Amber, FSR 1 Performance, 30 FPS target | 854×480 | 426 → 502 → 568 |
+| Amber, DLSS Performance, 30 FPS target | 854×480 | 428 → 494 → 568 |
+| Amber, FSR 1 Performance, target off | 854×480 | 426 throughout |
+| Complementary Reimagined, FSR 1 Quality, 240 FPS target | 3840×2160 | 2560 → 2258 |
+| Same pack and target after resize | 854×480 | 502 → 568 |
+
+The active runs lasted six seconds per row and the fixed control lasted three. Both Amber runs preserved the saved preset. Complementary reported partial geometry support. Reload, opening the graphics menu and shutdown passed. These tests verify the direction of the response to GPU load. They do not measure sustained displayed FPS or the cost of switching presets.
+
 ## NVIDIA DLSS
 
 Windows 11, GeForce RTX 5060 Ti, NVIDIA 610.88, Minecraft 26.4.1 Vulkan, 854×480, eight chunks, DLSS SDK 310.9.16. Set up the [SDK](../README.md#build-with-dlss) and run `-PgpuTest -PworldTest=dlss`. Differences are measured as for [TAA](#temporal-antialiasing), against the settled full-size TAA image of the same view with Identity.

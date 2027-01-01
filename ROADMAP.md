@@ -183,7 +183,7 @@ Upscaling and antialiasing:
 - [x] S: Bundle DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
 - [x] M: DLSS with ZIP packs. See [the GPU checks](docs/validation.md#dlss-with-zip-packs).
 - [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
-- [ ] S: Dynamic resolution that holds a chosen frame rate.
+- [x] S: Adjust FSR 1 and DLSS resolution toward a chosen GPU frame budget. See [dynamic resolution](docs/validation.md#dynamic-resolution).
 
 Latency and frame generation:
 

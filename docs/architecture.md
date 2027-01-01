@@ -235,6 +235,14 @@ Consecutive requests reuse the copy while the device, size and format match. The
 
 NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory. The unpacked library is there too.
 
+## Dynamic resolution
+
+The selected FSR 1 or DLSS preset is the starting point. Each active chain with a target FPS owns one RenderPearl timer on the render thread. It samples GPU work from the start of world rendering through the upscale and sharpening passes, independently of the timing overlay. The hand drawn later by the game, HUD, presentation, frame limiter and CPU work outside this interval are excluded.
+
+Poll completed timestamps at least 50 ms apart without waiting. One JNI call sends 24 samples to Rust. If the 75th percentile exceeds 95% of the frame budget, move one step toward Performance. Below 60%, move one step toward Quality. Otherwise hold the current preset. The gap allows for the increase in pixels when raising quality. Skip the first half second after a change, resize or interruption. Menus and split view discard incomplete windows.
+
+The game's display target stays at native size. A step changes the internal target, terrain mip bias and, for DLSS, the NGX mode and recommended input size. The usual resize path clears temporal history and retires old images. Samplers are cached per bias. A step never rewrites preferences or recompiles the pack.
+
 ## FSR 1
 
 `Fsr.kt` compiles AMD's MIT-licensed `ffx_a.h` and `ffx_fsr1.h` once per game start. Only trailing spaces differ from AMD's files, so keep local changes in `Fsr.kt`. The level renders into a smaller color and depth target owned by WorldEffects. Its sides are rounded down to even numbers, because at odd widths the game's sky disc can show a seam in the middle column. A hook hands that target to the game only for the duration of the level draw, so the 3D HUD and menus use the original one. The chain then runs EASU into its own full-size image and RCAS into the game's target. Both passes work on the finished display-referred image. The sharpening input is kept slightly above zero, because the pass divides by the brightest neighbor. While the world is small, terrain uses a sampler with a mipmap bias of half of log2(1 / ratio). AMD recommends the full value, but that makes pixel art noisy. Resize replaces the small target and the intermediate image. If upscaling fails, the effect turns off and the small image is stretched for that frame.
