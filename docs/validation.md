@@ -810,7 +810,7 @@ The last two rows compare with a still DLSS image instead. For scale, the same v
 - Sunlight, the Livermorium pack and RTX ran with DLAA and Quality. Six window sizes in a row, a resource reload, RCAS, split view, pausing and leaving while DLSS runs passed. One of these resizes used to turn DLSS off.
 - A run under the [Khronos synchronization checks](#vulkan-ray-query) reported no errors. Minecraft 26.4 passed with the same results.
 - The library came from the mod itself. The client unpacked it on the first start and reused it later. With a broken `nvngx_dlss.dll` from the player, and in a build without DLSS, the saved choice was ignored, the world kept its full size and the menu gave the reason.
-- A test checks that the JAR has the library only together with its license and notices. Starting a normal installation with the finished JAR was not tried.
+- A test checks that the JAR has the library only together with its license and notices. Minecraft 26.4.1 also started twice with the finished JAR in its `mods` folder. Unpacking took 290 ms the first time.
 - The Livermorium pack measures its exposure from a mipmap. That level now follows the image size, because smaller worlds came out darker.
 
 Not checked: 1440p and 4K, other RTX cards, older drivers, AMD and Intel, HDR together with DLSS, view bobbing, long play and crowds. DLSS only runs on Windows.
