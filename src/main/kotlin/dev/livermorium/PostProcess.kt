@@ -19,8 +19,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     private val fsr = canvas.utilities.fsr
     private val smaa = canvas.utilities.smaa
     private val taa = canvas.utilities.taa
-    private val dlss = canvas.utilities.dlss?.let { DlssPass(canvas, it, checkNotNull(motion), state) }
-    private val upscaler = dlss ?: canvas.utilities.fsr3?.let { Fsr3Pass(canvas, it, checkNotNull(motion), state) }
+    private val upscaler = canvas.utilities.dlss?.let { DlssPass(canvas, it, checkNotNull(motion), state) } ?: canvas.utilities.fsr3?.let { Fsr3Pass(canvas, it, checkNotNull(motion), state) }
     private lateinit var easu: CompiledRenderPipeline
     private lateinit var rcas: CompiledRenderPipeline
     private lateinit var taaPipeline: CompiledRenderPipeline
@@ -46,11 +45,7 @@ internal class PostProcess(private val canvas: Canvas, private val motion: Motio
     /** The size of the world for an output of [w] by [h]. Even numbers only, or the output size itself. */
     fun size(w: Int, h: Int, level: Int?): Pair<Int, Int> {
         if (upscaler != null) {
-            if (level != null && dlss != null) {
-                val mode = DynamicResolution.modes[level]
-                dlss.select(mode)
-                canvas.lodBias = mode.lodBias
-            }
+            if (level != null) canvas.lodBias = upscaler.select(level)
             return upscaler.size(w, h)
         }
         val scale = if (level == null) ratio else DynamicResolution.ratios[level]

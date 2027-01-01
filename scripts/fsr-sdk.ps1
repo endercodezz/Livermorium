@@ -1,4 +1,4 @@
-# Fetches the three files of AMD's FSR SDK that FSR 3.1 needs and checks them.
+# Fetches the three files of AMD's FSR SDK that the Windows build needs for FSR 3.1 and checks them.
 # AMD's license: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md
 param([string]$Folder = (Join-Path $PSScriptRoot '../.tmp/fsr-sdk'))
 $ErrorActionPreference = 'Stop'
@@ -35,4 +35,4 @@ if (!(Test-Files)) {
     Git checkout --quiet --force FETCH_HEAD
     if (!(Test-Files)) { throw 'The FSR SDK does not match the expected hashes.' }
 }
-(Resolve-Path (Join-Path $Folder 'Kits/FidelityFX/signedbin')).Path
+(Resolve-Path $Folder).Path

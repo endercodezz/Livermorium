@@ -286,6 +286,7 @@ object WorldEffects {
                         plan.itemIds
                         plan.entityIds
                         if (vendor) UpscalerPass.VECTORS
+                        if (fsr3 != null) Fsr3.prepare()
                         val fsr = if (ratio > 1.0 || sharpness > 0) Fsr(ratio, sharpness) else null
                         plan to Utilities(fsr,
                             if (traced) RayShaders() else null, if (smaa) Smaa else null, if (gtao) XeGtao else null,

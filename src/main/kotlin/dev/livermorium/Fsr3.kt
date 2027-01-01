@@ -8,6 +8,7 @@ import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature
 import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct
 import dev.livermorium.mixin.DeviceAccess
 import dev.livermorium.mixin.RayDeviceAccess
+import net.fabricmc.loader.api.FabricLoader
 import org.lwjgl.vulkan.VK
 import org.lwjgl.vulkan.VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR
 import org.slf4j.LoggerFactory
@@ -27,13 +28,21 @@ internal enum class Fsr3Mode(val key: String, val ratio: Float) {
 }
 
 /**
- * AMD FSR 3.1 from the library of AMD's SDK. The mod does not bring that library and has no button for it yet, so it is off
- * unless `-Dlivermorium.fsr` names a folder with the library. Render thread only.
+ * AMD FSR 3.1 from the library of AMD's SDK. Windows builds made with that SDK contain it, and a player can put another
+ * version in its place. Render thread only, except for [prepare].
  */
 internal object Fsr3 {
     private val log = LoggerFactory.getLogger("Livermorium")
-    private val folder: Path? = System.getProperty("livermorium.fsr")?.takeIf { it.isNotEmpty() }?.let { Path.of(it).toAbsolutePath() }
-    @JvmField val requested = folder != null
+    private val bundled = Bundled("fsr", "/natives/windows", listOf("amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll"))
+    /** Where a player can put another version of the library. */
+    private val own: Path = (System.getProperty("livermorium.fsr")?.takeIf { it.isNotEmpty() }?.let(Path::of)
+        ?: FabricLoader.getInstance().gameDir.resolve("livermorium")).toAbsolutePath()
+    /** There is a library to run, so the device has to offer what it uses. */
+    @JvmField val requested = bundled.complete(own) || bundled.included
+    private val library by lazy { if (bundled.complete(own)) own else bundled.unpack() }
+
+    /** Unpacks the library on the worker thread that prepares the effect. [open] reports a failure. */
+    fun prepare() { try { library } catch (e: Exception) { log.debug("FSR library", e) } }
 
     /**
      * What the library's programs use. It asks the card for 16-bit numbers, never whether the device has them enabled, and
@@ -41,13 +50,15 @@ internal object Fsr3 {
      */
     @JvmField val required = FeatureSet("Livermorium FSR", setOf("VK_KHR_compute_shader_derivatives"),
         setOf(VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderInt16"),
+            VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderStorageImageExtendedFormats"),
+            VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderStorageImageWriteWithoutFormat"),
             VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderFloat16"),
             VulkanFeature(VulkanPNextStruct(VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR::class.java), "computeDerivativeGroupLinear")))
 
     private var opened: VulkanDevice? = null
     private val told = HashSet<String>()
     /** Why FSR 3.1 cannot run, or null. */
-    var problem: String? = if (requested) null else "No FSR library was named"
+    var problem: String? = if (requested) null else "This build does not contain it"
         private set
 
     private fun backend(device: GpuDevice) = (device as? DeviceAccess)?.livermoriumBackend() as? VulkanDevice
@@ -57,15 +68,17 @@ internal object Fsr3 {
         log.warn("FSR 3.1 is unavailable: {}", problem)
     }
 
-    /** The saved mode, or null when it is off or cannot run. */
-    fun selected(device: GpuDevice): Fsr3Mode? {
-        val mode = Fsr3Mode.of(Preferences.read("@fsr", "Off")) ?: return null
-        if (problem != null || WorldEffects.selected == "Off") return null
+    fun available(device: GpuDevice): Boolean {
+        if (problem != null) return false
         val backend = backend(device)
         if (backend == null) reject("Vulkan is not in use")
         else if (!(backend as RayDeviceAccess).livermoriumFeatures().contains(required)) reject("The Vulkan driver lacks a feature")
-        return mode.takeIf { problem == null }
+        return problem == null
     }
+
+    /** The saved mode, or null when it is off or cannot run. */
+    fun selected(device: GpuDevice) =
+        Fsr3Mode.of(Preferences.read("@fsr", "Off"))?.takeIf { WorldEffects.selected != "Off" && available(device) }
 
     /** Loads the library once per device. */
     fun open(device: GpuDevice) {
@@ -73,6 +86,11 @@ internal object Fsr3 {
         if (opened === backend) return
         if (opened != null) Native.fsrClose()
         opened = null
+        val folder = try { library } catch (e: Exception) {
+            reject(e.message ?: "Cannot unpack the library")
+            throw UpscalerFailure(problem.orEmpty())
+        }
+        log.info("FSR library from {}", folder)
         val vk = backend.vkDevice()
         val physical = vk.physicalDevice
         val version = verify(Native.fsrOpen(longArrayOf(VK.getFunctionProvider().getFunctionAddress("vkGetInstanceProcAddr"),
@@ -109,10 +127,19 @@ internal object Fsr3 {
 }
 
 /** FSR 3.1 in the frame. */
-internal class Fsr3Pass(canvas: Canvas, private val mode: Fsr3Mode, motion: MotionImage, state: FrameState) :
+internal class Fsr3Pass(canvas: Canvas, private var mode: Fsr3Mode, motion: MotionImage, state: FrameState) :
     UpscalerPass(canvas, "fsr3", motion, state) {
     /** AMD's number: eight for every rendered pixel's share of the output. */
-    override val phases = (8 * mode.ratio * mode.ratio).roundToInt()
+    override val phases get() = (8 * mode.ratio * mode.ratio).roundToInt()
+
+    override fun select(level: Int): Float {
+        val next = DynamicResolution.fsr3[level]
+        if (mode != next) {
+            mode = next
+            forget()
+        }
+        return mode.lodBias
+    }
 
     override fun open() = Fsr3.open(device)
 

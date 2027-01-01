@@ -16,7 +16,6 @@ import org.lwjgl.vulkan.VkPhysicalDeviceProperties
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import kotlin.math.log2
 
 /** [quality] is the number that NVIDIA gives the mode. */
@@ -41,44 +40,18 @@ internal object Dlss {
     private val own: Path = System.getProperty("livermorium.dlss")?.let(Path::of)?.toAbsolutePath()
         ?: FabricLoader.getInstance().gameDir.toAbsolutePath().resolve("livermorium")
     private var folder = own
-    private val data: Path = FabricLoader.getInstance().gameDir.toAbsolutePath().resolve(".tmp/livermorium/dlss")
     private var required: FeatureSet? = null
     private var opened: VulkanDevice? = null
     /** Why DLSS cannot run, or null. */
     var problem: String? = "Not checked yet"
         private set
 
+    private val bundled = Bundled("dlss", "/natives/windows", listOf(LIBRARY))
+    private val data get() = bundled.data
     /** True in builds made with NVIDIA's SDK, which have to name NVIDIA. */
-    val included by lazy { javaClass.getResource("/natives/windows/$LIBRARY") != null }
+    val included get() = bundled.included
 
-    /** Finds the library, and unpacks the one of this build on first use. */
-    private fun library(): Path {
-        if (Files.isRegularFile(own.resolve(LIBRARY))) return own.also { log.info("DLSS library from {}", own) }
-        val hash = javaClass.getResourceAsStream("/natives/windows/nvngx_dlss.sha256")?.use { String(it.readNBytes(64)) }
-        val packed = javaClass.getResourceAsStream("/natives/windows/$LIBRARY")
-        if (hash == null || packed == null) error("$LIBRARY is missing in $own")
-        val libraries = data.resolve("library")
-        val target = libraries.resolve(hash.take(16))
-        packed.use {
-            if (Files.isRegularFile(target.resolve(LIBRARY))) return target
-            val start = System.nanoTime()
-            Files.createDirectories(target)
-            // The library takes its name only once it is complete. Two clients may do this at once.
-            val part = Files.createTempFile(target, "part-", ".tmp")
-            try {
-                Files.copy(it, part, StandardCopyOption.REPLACE_EXISTING)
-                try { Files.move(part, target.resolve(LIBRARY), StandardCopyOption.ATOMIC_MOVE) } catch (e: java.io.IOException) {
-                    if (!Files.isRegularFile(target.resolve(LIBRARY))) throw e
-                }
-            } finally { Files.deleteIfExists(part) }
-            log.info("DLSS library unpacked in {} ms", (System.nanoTime() - start) / 1_000_000)
-        }
-        // Libraries of older versions of the mod. One that another client still uses stays.
-        libraries.toFile().listFiles().orEmpty().filter { it.name.matches(Regex("[0-9a-f]{16}")) && it.name != target.fileName.toString() }.forEach {
-            if (it.resolve(LIBRARY).delete()) it.delete()
-        }
-        return target
-    }
+    private fun library() = if (bundled.complete(own)) own.also { log.info("DLSS library from {}", own) } else bundled.unpack()
 
     private fun reject(reason: String) {
         problem = reason.removePrefix("Error: ").take(160)
@@ -183,11 +156,14 @@ internal class DlssPass(canvas: Canvas, private var mode: DlssMode, motion: Moti
     /** Smaller images need more to cover every output pixel. */
     override val phases get() = 32
 
-    fun select(next: DlssMode) {
-        if (mode == next) return
-        mode = next
-        asked = 0 to 0
-        forget()
+    override fun select(level: Int): Float {
+        val next = DynamicResolution.modes[level]
+        if (mode != next) {
+            mode = next
+            asked = 0 to 0
+            forget()
+        }
+        return mode.lodBias
     }
 
     override fun open() = Dlss.open(device)

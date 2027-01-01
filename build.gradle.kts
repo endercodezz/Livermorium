@@ -37,6 +37,9 @@ val platform = if (windows) "windows" else "linux"
 val library = System.mapLibraryName("livermorium")
 // A local copy of NVIDIA's DLSS SDK, see scripts/dlss-sdk.ps1. It never enters the repository.
 val dlssSdk = providers.environmentVariable("LIVERMORIUM_DLSS_SDK").orNull?.takeIf { it.isNotEmpty() }?.let(::file)
+// A local copy of AMD's FSR SDK, see scripts/fsr-sdk.ps1.
+val fsrSdk = providers.environmentVariable("LIVERMORIUM_FSR_SDK").orNull?.takeIf { it.isNotEmpty() }?.let { file(it).resolve("Kits/FidelityFX") }
+require(fsrSdk == null || windows) { "LIVERMORIUM_FSR_SDK is only supported on Windows" }
 val nativeBuild = tasks.register<Exec>("nativeBuild") {
     commandLine("cargo", "build", "--locked", "--release", "--target-dir", ".tmp/target")
 }
@@ -71,16 +74,19 @@ val notices = tasks.register("nativeNotices") {
     }
 }
 
-/** The library and its hash, which names the folder the client unpacks it to. */
-val dlssLibrary = tasks.register<Sync>("dlssLibrary") {
-    into(layout.buildDirectory.dir("dlss"))
-    if (dlssSdk != null) from(dlssSdk.resolve("lib/Windows_x86_64/rel/nvngx_dlss.dll"))
+/** Libraries of a vendor and their common hash, which names the folder the client unpacks them to. */
+fun vendorLibrary(name: String, folder: File?, vararg libraries: String) = tasks.register<Sync>("${name}Library") {
+    into(layout.buildDirectory.dir(name))
+    if (folder != null) from(folder) { include(*libraries) }
     doLast {
-        val folder = outputs.files.singleFile
-        val hash = MessageDigest.getInstance("SHA-256").digest(folder.resolve("nvngx_dlss.dll").readBytes())
-        folder.resolve("nvngx_dlss.sha256").writeText(hash.joinToString("") { "%02x".format(it) })
+        val target = outputs.files.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        libraries.forEach { digest.update(target.resolve(it).readBytes()) }
+        target.resolve("$name.sha256").writeText(digest.digest().joinToString("") { "%02x".format(it) })
     }
 }
+val dlssLibrary = vendorLibrary("dlss", dlssSdk?.resolve("lib/Windows_x86_64/rel"), "nvngx_dlss.dll")
+val fsrLibrary = vendorLibrary("fsr", fsrSdk?.resolve("signedbin"), "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll")
 
 tasks.processResources {
     // The ray programs share the sky and the water of the Livermorium pack.
@@ -113,14 +119,22 @@ tasks.processResources {
             rename { it.removePrefix("NVIDIA-DLSS-") }
         }
     }
-    val licenses = listOf("Apache-2.0") + if (dlssSdk == null) emptyList() else listOf("LicenseRef-NVIDIA-RTX-SDKs")
+    if (fsrSdk != null) {
+        // AMD's license file puts both libraries under the MIT terms at its end and has to come with them.
+        from(fsrLibrary) { into("natives/windows") }
+        from(fsrSdk.resolve("docs/license.md")) { into("META-INF/amd-fsr") }
+    }
+    val licenses = listOfNotNull("Apache-2.0", "LicenseRef-NVIDIA-RTX-SDKs".takeIf { dlssSdk != null }, "MIT".takeIf { fsrSdk != null })
     val fields = mapOf("version" to project.version, "licenses" to licenses.joinToString { "\"$it\"" })
     inputs.properties(fields)
     filesMatching("fabric.mod.json") { expand(fields) }
 }
 
-// Windows builds without DLSS say so in their name, so that nobody publishes one by mistake.
-tasks.jar { archiveClassifier.set("$platform-x86_64" + if (windows && dlssSdk == null) "-no-dlss" else "") }
+// Windows builds without DLSS or FSR 3.1 say so in their name, so that nobody publishes one by mistake.
+tasks.jar {
+    val missing = if (windows) listOfNotNull("-no-dlss".takeIf { dlssSdk == null }, "-no-fsr3".takeIf { fsrSdk == null }) else emptyList()
+    archiveClassifier.set("$platform-x86_64" + missing.joinToString(""))
+}
 val examplePack = tasks.register<Zip>("examplePack") {
     from("examples/amber")
     archiveFileName.set("Amber.zip")

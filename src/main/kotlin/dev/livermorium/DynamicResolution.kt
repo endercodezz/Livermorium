@@ -66,12 +66,14 @@ internal class DynamicResolution private constructor(private val fps: Int, priva
         val targets = listOf(0, 30, 60, 90, 120, 144, 165, 240)
         val ratios = listOf("quality", "balanced", "performance").map { Fsr.modes.getValue(it) }
         val modes = listOf(DlssMode.QUALITY, DlssMode.BALANCED, DlssMode.PERFORMANCE)
+        val fsr3 = listOf(Fsr3Mode.QUALITY, Fsr3Mode.BALANCED, Fsr3Mode.PERFORMANCE)
         fun target() = Preferences.read("@targetFps", "0").toIntOrNull()?.takeIf { it in targets } ?: 0
 
         fun create(utilities: Utilities): DynamicResolution? {
             val fps = target()
             if (fps == 0) return null
-            val start = utilities.dlss?.let { modes.indexOf(it) } ?: ratios.indexOf(utilities.fsr?.ratio ?: 1.0)
+            val start = utilities.dlss?.let { modes.indexOf(it) } ?: utilities.fsr3?.let { fsr3.indexOf(it) }
+                ?: ratios.indexOf(utilities.fsr?.ratio ?: 1.0)
             return if (start < 0) null else DynamicResolution(fps, start)
         }
     }
