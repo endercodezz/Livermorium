@@ -169,6 +169,7 @@ tasks.test {
     classpath = files(tasks.jar, sourceSets.test.get().output, configurations.testRuntimeClasspath)
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xcheck:jni")
     systemProperty("java.io.tmpdir", file(".tmp").absolutePath)
+    systemProperty("livermorium.rayPressure", providers.gradleProperty("rayPressure").isPresent)
 }
 
 loom {

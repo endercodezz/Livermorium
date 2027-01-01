@@ -40,14 +40,22 @@ class RaySectionTest {
     private class Shot(val cells: List<Section?>, val camera: IntArray)
 
     @Test
-    fun oldGeometryDisappears() = headless { gpu ->
+    fun oldGeometryDisappears() = withScene { run() }
+
+    @Test
+    fun editsUnderMemoryPressure() {
+        org.junit.Assume.assumeTrue("Requires room for the full terrain pool", java.lang.Boolean.getBoolean("livermorium.rayPressure"))
+        withScene(HEAVY, SIDE * SIDE + IN_FLIGHT) { pressure() }
+    }
+
+    private fun withScene(maxFaces: Int = MAX_FACES, slabs: Int = SLABS, test: Rig.() -> Unit) = headless { gpu ->
         val shaders = RayShaders()
         val scene = Native.sceneOpen(gpu.handles, IntArray(0), shaders.decode, shaders.objects,
             arrayOf(compileShader("sections", shaderc_compute_shader, PROGRAM)))
-        Rig(gpu, checkNotNull(scene.toLongOrNull()) { scene }).use { it.run() }
+        Rig(gpu, checkNotNull(scene.toLongOrNull()) { scene }, (maxFaces * 2 + 40) * 16, slabs).use(test)
     }
 
-    private class Rig(private val gpu: Headless, private val scene: Long) : AutoCloseable {
+    private class Rig(private val gpu: Headless, private val scene: Long, private val slabBytes: Int, private val slabs: Int) : AutoCloseable {
         private val device = gpu.device
         private val random = Random(7)
         private val cleanup = ArrayDeque<() -> Unit>()
@@ -55,7 +63,7 @@ class RaySectionTest {
         private val sampler: Long
         private val terrain: List<Pair<Long, ByteBuffer>>
         private val frames: List<Frame>
-        private val free = ArrayDeque((0 until SLABS).toList())
+        private val free = ArrayDeque((0 until slabs).toList())
         private val cells = arrayOfNulls<Section>(SIDE * SIDE)
         /** Versions the last finished frame could see. */
         private var seen = emptySet<Int>()
@@ -71,6 +79,7 @@ class RaySectionTest {
         private inner class Frame(val commands: VkCommandBuffer, val fence: Long, val image: Long, val view: Long, val pixels: Pair<Long, ByteBuffer>) {
             var slot = -1
             var sections = 0
+            var poolFull = false
             lateinit var shot: Shot
             /** Terrain no later frame reads. */
             val dropped = ArrayList<Int>()
@@ -87,7 +96,7 @@ class RaySectionTest {
                 sampler = at[0]
                 cleanup.addFirst { vkDestroySampler(device, sampler, null) }
             }
-            terrain = List(BUFFERS) { buffer(SLABS / BUFFERS * SLAB, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT) }
+            terrain = List(BUFFERS) { buffer(slabs / BUFFERS * slabBytes, VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT) }
             frames = List(IN_FLIGHT) { frame() }
         }
 
@@ -147,12 +156,12 @@ class RaySectionTest {
         }
 
         /** Writes a section the way the game packs one: faces of two texels, then the quads they refer to. */
-        private fun build(faces: Int): Section {
+        private fun build(faces: Int, opaque: Boolean = false): Section {
             val heights = IntArray(4) { if (random.nextInt(3) == 0) 0 else random.nextInt(1, 16) }
             if (heights.all { it == 0 }) heights[random.nextInt(4)] = 9
-            val section = Section(++versions, heights, faces, random.nextInt(4) == 0, checkNotNull(free.removeFirstOrNull()) { "Out of terrain" })
+            val section = Section(++versions, heights, faces, !opaque && random.nextInt(4) == 0, checkNotNull(free.removeFirstOrNull()) { "Out of terrain" })
             val data = terrain[section.slab % BUFFERS].second
-            val start = section.slab / BUFFERS * SLAB
+            val start = section.slab / BUFFERS * slabBytes
             val tops = heights.indices.filter { heights[it] > 0 }
             for (i in 0 until faces) {
                 val at = start + i * 32
@@ -177,16 +186,17 @@ class RaySectionTest {
         }
 
         /** Records and submits a frame after [edit]. It waits only when all frames are in flight. */
-        private fun submit(edit: (Frame) -> Unit = {}) {
+        private fun submit(full: Boolean = false, edit: (Frame) -> Unit = {}) {
             val now = frames[frame % IN_FLIGHT]
             if (pending.size == IN_FLIGHT) finish()
+            now.poolFull = full
             edit(now)
             val camera = intArrayOf(random.nextInt(0, SIDE * 16), random.nextInt(0, 16), random.nextInt(0, SIDE * 16))
             val step = floatArrayOf(0.25f, 0.5f, 0.75f)
             val present = cells.indices.filter { cells[it] != null }.shuffled(random)
             val rows = present.flatMap { cell ->
                 val s = checkNotNull(cells[cell])
-                val start = (s.slab / BUFFERS * SLAB) / 16L
+                val start = (s.slab / BUFFERS * slabBytes) / 16L
                 listOf(s.id, terrain[s.slab % BUFFERS].first, start, start + s.faces * 2, s.faces * 2L + if (s.cutout) 1 else 0,
                     cell % SIDE * 16L - camera[0], 0L - camera[1], cell / SIDE * 16L - camera[2])
             }.toLongArray()
@@ -267,7 +277,8 @@ class RaySectionTest {
             if (waiting.isNotEmpty()) {
                 val nearest = waiting.minOf { far(it.index) }
                 check(fresh.all { far(it.index) <= nearest }) { "A distant section was built first" }
-                check(waiting.filter { far(it.index) == nearest }.any { spent + it.value!!.faces > BUDGET }) { "Sections wait although the budget has room" }
+                if (done.poolFull) check(fresh.isEmpty()) { "A mesh was built before a range became free" }
+                else check(waiting.filter { far(it.index) == nearest }.any { spent + it.value!!.faces > BUDGET }) { "Sections wait although the budget has room" }
             }
             delayed += waiting.size
             seen = built.mapTo(HashSet()) { it.value!!.version }
@@ -301,6 +312,64 @@ class RaySectionTest {
             while (pending.isNotEmpty()) finish()
             check(seen == cells.mapNotNullTo(HashSet()) { it?.version }) { "Sections are still missing after the edits" }
 
+            emptyScene()
+        }
+
+        /** All meshes have the same size. Measure it once because BLAS sizes depend on the driver. */
+        fun pressure() {
+            submit { now -> cells.indices.forEach { put(now, it, build(HEAVY, opaque = true)) } }
+            val bytes = out[2]
+            check(out[1] == 1L && bytes in HEAVY * 80L..BLOCK)
+            val capacity = ((POOL / BLOCK) * (BLOCK / bytes)).toInt()
+            check(capacity in IN_FLIGHT until cells.size)
+            val used = capacity * bytes
+            fun expect(count: Int) {
+                check(out[1] == count.toLong() && out[2] == used) {
+                    "Frame $frame expected $count sections and $used bytes, got ${out[1]} and ${out[2]}"
+                }
+            }
+            for (count in 2..capacity) {
+                submit()
+                check(out[1] == count.toLong() && out[2] == count * bytes)
+            }
+            repeat(IN_FLIGHT) {
+                submit(full = true)
+                expect(capacity)
+            }
+            while (pending.isNotEmpty()) finish()
+
+            repeat(12) {
+                // Each edit removes a resident mesh. Its range stays busy until that submission retires.
+                val victims = cells.indices.filter { cells[it]!!.version in seen }.shuffled(random).take(IN_FLIGHT)
+                for ((i, cell) in victims.withIndex()) {
+                    submit(full = true) { now -> put(now, cell, build(HEAVY, opaque = true)) }
+                    expect(capacity - i - 1)
+                }
+                repeat(IN_FLIGHT) { i ->
+                    submit()
+                    expect(capacity - IN_FLIGHT + i + 1)
+                }
+                while (pending.isNotEmpty()) finish()
+            }
+
+            // Leave exactly enough room for all surviving requests, including previously missing sections.
+            val remove = cells.indices.sortedByDescending { cells[it]!!.version in seen }.take(cells.size - capacity)
+            submit(full = true) { now -> remove.forEach { put(now, it, null) } }
+            val remaining = out[1].toInt()
+            check(remaining < capacity)
+            expect(remaining)
+            while (pending.isNotEmpty()) finish()
+            for (count in remaining + 1..capacity) {
+                submit()
+                check(out[1] == count.toLong() && out[2] == count * bytes)
+            }
+            while (pending.isNotEmpty()) finish()
+            check(seen == cells.mapNotNullTo(HashSet()) { it?.version })
+            println("RAY PRESSURE $bytes bytes per mesh, $capacity resident of ${cells.size}")
+            emptyScene()
+        }
+
+        private fun emptyScene() {
             submit()
             val full = out[2]
             submit { now -> cells.indices.forEach { put(now, it, null) } }
@@ -311,8 +380,8 @@ class RaySectionTest {
             submit()
             check(out[1] == 0L && out[2] == 0L) { "${out[2]} bytes left in an empty scene" }
             finish()
-            check(free.size == SLABS)
-            println("RAY SECTIONS ${gpu.name} | $frame frames, $versions sections built, ${hits + misses} rays: $hits hits, $misses misses, " +
+            check(free.size == slabs)
+            println("RAY SECTIONS ${gpu.name} | $frame frames, $versions input versions, ${hits + misses} rays: $hits hits, $misses misses, " +
                 "$delayed waits for the budget, peak $peak bytes")
         }
 
@@ -334,7 +403,9 @@ class RaySectionTest {
         private const val BUDGET = 120_000
         private const val BUFFERS = 4
         private const val SLABS = 2048
-        private const val SLAB = (MAX_FACES * 2 + 40) * 16
+        private const val HEAVY = 82_000 // One build per frame. Even the vertices alone exceed the pool across 256 sections.
+        private const val BLOCK = 64L shl 20
+        private const val POOL = 1536L shl 20
         private const val TOP = 64f
 
         /** One ray straight down into every quarter of every section. */
