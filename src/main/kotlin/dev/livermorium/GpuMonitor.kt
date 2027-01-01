@@ -55,10 +55,12 @@ object GpuMonitor {
         val mc = Minecraft.getInstance()
         if (!shown || mc.level == null || mc.gui.hud.debugOverlay.showDebugScreen()) return
         val lines = lines()
-        val wide = maxOf(120, lines.maxOf(mc.font::width))
+        val wide = maxOf(120, lines.maxOf(mc.font::width)).coerceAtMost((mc.window.guiScaledWidth - 20).coerceAtLeast(1))
         val x = mc.window.guiScaledWidth - wide - 10
         g.fill(x - 5, 4, x + wide + 5, 12 + lines.size * 10 + 5, 0xB0101418.toInt())
-        lines.forEachIndexed { i, line -> g.text(mc.font, line, x, 9 + i * 10, if (i == 0) 0xff77e8ce.toInt() else -1) }
+        lines.forEachIndexed { i, line ->
+            g.text(mc.font, mc.font.plainSubstrByWidth(line, wide), x, 9 + i * 10, if (i == 0) 0xff77e8ce.toInt() else -1)
+        }
         val load = values.firstOrNull()?.takeIf { it >= 0 }?.toInt() ?: mc.gpuUtilization.toInt()
         val y = 9 + lines.size * 10
         g.fill(x, y, x + wide, y + 3, 0xff30383c.toInt())
