@@ -250,13 +250,19 @@ NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory
 
 ## AMD FSR 3.1
 
-`-Dlivermorium.fsr=<folder>` names a folder with AMD's two Vulkan libraries, which `scripts/fsr-sdk.ps1` fetches and checks. Without the property nothing changes: no features are requested and no library is loaded. The JAR does not contain the library yet, and no menu offers FSR 3.1, because this step only starts and stops it.
+`-Dlivermorium.fsr=<folder>` names a folder with AMD's two Vulkan libraries, which `scripts/fsr-sdk.ps1` fetches and checks. Without the property nothing changes: no features are requested and no library is loaded. The JAR does not contain the library yet, and no menu offers FSR 3.1.
 
 AMD publishes finished, signed libraries, so Rust loads them while the game runs. No C++ wrapper or SDK is needed for the build. Rust loads the upscaler by its full path first. AMD's loader then reuses it instead of looking next to the Java executable. Both stay loaded until the process ends.
 
 FSR runs on the game's own device. The library asks the card, not the device, which features exist. `Fsr3.required` therefore enables what its programs use before the game creates the device: 16-bit floats and integers, and `VK_KHR_compute_shader_derivatives`. A card without them gets an error instead of FSR.
 
-`Native.fsrProbe` belongs to the render thread. It lists the versions, picks FSR 3, creates an upscaler, asks for its version and memory and destroys it. It records no GPU commands, so nothing can still be in use when it is destroyed.
+`Upscaler.kt` holds what DLSS and FSR share: the motion image, the output image, the history reset and the release after the last GPU use. In Rust, `frame.rs` checks the images and moves their layouts for both. Each library only adds its own sizes and calls.
+
+- **Input:** FSR gets the finished world, its depth, motion in render pixels from this frame to the last one, the camera offset, the near and far planes and the field of view. It measures exposure itself.
+- **Modes:** the saved `@fsr` value `fsr3_native`, `fsr3_quality`, `fsr3_balanced` or `fsr3_performance` selects a scale of 1, 1.5, 1.7 or 2. The camera repeats its offsets after 8, 18, 23 or 32 frames, as AMD advises. Textures use the detail level of the output size. AMD's extra level was further from the full-size image.
+- **Lifetime:** the runtime belongs to one device and the render thread. A new size gets a new upscaler, and the old one is destroyed after the last frame that used it. The runtime closes after the last GPU work and before the device.
+- **Failure:** the effect loads again without FSR, as with DLSS. The library's own warnings go to the log once.
+- **Missing:** FSR gets no mask for particles and translucent surfaces, so it has to recognize them by their color. Dynamic resolution does not adjust it.
 
 ## Dynamic resolution
 

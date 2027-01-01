@@ -15,8 +15,18 @@ pub const QUERY_PROVIDER: u64 = 6;
 pub const QUERY_MEMORY: u64 = 0x0001_0008;
 /// Version 4.1.2 of the interface, which SDK 2.4.0 brings.
 pub const UPSCALER_VERSION: u32 = (4 << 22) | (1 << 12) | 2;
+pub const DISPATCH_UPSCALE: u64 = 0x0001_0001;
+pub const HIGH_DYNAMIC_RANGE: u32 = 1;
+pub const DEPTH_INVERTED: u32 = 1 << 3;
 pub const AUTO_EXPOSURE: u32 = 1 << 5;
 pub const DEBUG_CHECKING: u32 = 1 << 7;
+pub const TEXTURE_2D: u32 = 2;
+pub const USAGE_STORAGE: u32 = 1 << 1;
+pub const USAGE_DEPTH: u32 = 1 << 2;
+/// The image is in the general layout and shaders write it.
+pub const STATE_STORAGE: u32 = 1 << 1;
+/// The image is in the layout for shaders that only read.
+pub const STATE_READ: u32 = 1 << 2;
 
 #[repr(C)]
 pub struct Header {
@@ -89,12 +99,69 @@ pub struct Memory {
     pub usage: *mut Usage,
 }
 
+/// An image, or nothing where the handle is null.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Resource {
+    pub image: vk::Image,
+    pub kind: u32,
+    pub format: u32,
+    pub size: [u32; 2],
+    pub layers: u32,
+    pub mips: u32,
+    pub flags: u32,
+    pub usage: u32,
+    pub state: u32,
+}
+
+#[repr(C)]
+pub struct Dispatch {
+    pub header: Header,
+    pub commands: vk::CommandBuffer,
+    pub color: Resource,
+    pub depth: Resource,
+    pub motion: Resource,
+    pub exposure: Resource,
+    pub reactive: Resource,
+    pub transparency: Resource,
+    pub output: Resource,
+    pub jitter: [f32; 2],
+    pub motion_scale: [f32; 2],
+    pub render: [u32; 2],
+    pub upscale: [u32; 2],
+    pub sharpen: bool,
+    pub sharpness: f32,
+    pub milliseconds: f32,
+    pub pre_exposure: f32,
+    pub reset: bool,
+    pub near: f32,
+    pub far: f32,
+    pub fov: f32,
+    pub meters: f32,
+    pub flags: u32,
+}
+
+/// The library's number for a format that the game or this mod gives it.
+pub fn format(format: vk::Format) -> Result<u32, String> {
+    Ok(match format {
+        vk::Format::R16G16B16A16_SFLOAT => 4,
+        vk::Format::R8G8B8A8_UNORM => 10,
+        vk::Format::B8G8R8A8_UNORM => 14,
+        vk::Format::B10G11R11_UFLOAT_PACK32 => 16,
+        vk::Format::A2B10G10R10_UNORM_PACK32 => 17,
+        vk::Format::R16G16_SFLOAT => 18,
+        vk::Format::D32_SFLOAT => 28,
+        other => return Err(format!("FSR cannot read format {}", other.as_raw())),
+    })
+}
+
 /// The library's own functions. It stays loaded until the process ends, so they never go stale.
 #[derive(Clone, Copy)]
 pub struct Library {
     pub create: unsafe extern "C" fn(*mut Context, *mut Header, *const c_void) -> u32,
     pub destroy: unsafe extern "C" fn(*mut Context, *const c_void) -> u32,
     pub query: unsafe extern "C" fn(*mut Context, *mut Header) -> u32,
+    pub dispatch: unsafe extern "C" fn(*mut Context, *const Header) -> u32,
 }
 
 pub fn check(step: &str, code: u32) -> Result<(), String> {
@@ -181,6 +248,10 @@ mod system {
                         *mut c_void,
                         unsafe extern "C" fn(*mut Context, *mut Header) -> u32,
                     >(find(c"ffxQuery")?),
+                    dispatch: transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(*mut Context, *const Header) -> u32,
+                    >(find(c"ffxDispatch")?),
                 })
             }
         }
@@ -225,5 +296,21 @@ mod tests {
         assert_eq!(size_of::<Versions>(), 56);
         assert_eq!(size_of::<Provider>(), 32);
         assert_eq!(size_of::<Memory>(), 24);
+        assert_eq!(size_of::<Resource>(), 48);
+        assert_eq!(
+            [
+                offset_of!(Dispatch, commands),
+                offset_of!(Dispatch, color),
+                offset_of!(Dispatch, output),
+                offset_of!(Dispatch, jitter),
+                offset_of!(Dispatch, sharpen),
+                offset_of!(Dispatch, sharpness),
+                offset_of!(Dispatch, reset),
+                offset_of!(Dispatch, near),
+                offset_of!(Dispatch, flags)
+            ],
+            [16, 24, 312, 360, 392, 396, 408, 412, 428]
+        );
+        assert_eq!(size_of::<Dispatch>(), 432);
     }
 }

@@ -1,5 +1,5 @@
 #version 450
-// The motion image in the two channels that DLSS reads, see motion.frag.
+// The motion image in the two channels that DLSS and FSR 3.1 read, see motion.frag.
 layout(set=0,binding=0) uniform sampler2D source;
 layout(push_constant) uniform Constants { vec4 options; }; // Depth of the nearest world surface.
 layout(location=0) out vec2 motion;

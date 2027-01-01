@@ -4,8 +4,10 @@ mod ngx;
 #[cfg(dlss)]
 mod runtime;
 
-use crate::response;
-use ash::vk::{self, Handle};
+use crate::{
+    frame::{Frame, sizes},
+    response,
+};
 use jni::{
     JNIEnv,
     objects::{JFloatArray, JLongArray, JObject, JString},
@@ -59,70 +61,15 @@ impl Shape {
     /// Render size, output size, quality and HDR flag as the client sends them.
     fn read(values: [i64; 6]) -> Result<Self, String> {
         let [rw, rh, ow, oh, quality, hdr] = values;
-        let side = |v: i64| {
-            u32::try_from(v)
-                .ok()
-                .filter(|v| (32..=16384).contains(v))
-                .ok_or("Invalid image size")
-        };
-        let shape = Self {
-            render: [side(rw)?, side(rh)?],
-            output: [side(ow)?, side(oh)?],
+        let [render, output] = sizes([rw, rh, ow, oh])?;
+        Ok(Self {
+            render,
+            output,
             quality: i32::try_from(quality)
                 .ok()
                 .filter(|q| (0..=5).contains(q))
                 .ok_or("Invalid DLSS mode")?,
             hdr: hdr != 0,
-        };
-        if shape.render[0] > shape.output[0] || shape.render[1] > shape.output[1] {
-            return Err("The world is larger than the screen".into());
-        }
-        Ok(shape)
-    }
-}
-
-#[derive(Clone, Copy)]
-#[cfg_attr(not(dlss), allow(dead_code))]
-pub struct Picture {
-    pub view: vk::ImageView,
-    pub image: vk::Image,
-    pub format: vk::Format,
-}
-
-#[cfg_attr(not(dlss), allow(dead_code))]
-pub struct Frame {
-    /// Color, depth, motion from this frame to the last one in render pixels, then the output.
-    pub images: [Picture; 4],
-    /// How far the image was moved, in render pixels along the columns and rows of the images.
-    pub jitter: [f32; 2],
-    pub milliseconds: f32,
-    pub reset: bool,
-}
-
-impl Frame {
-    fn read(images: [i64; 12], values: [f32; 4]) -> Result<Self, String> {
-        if !values.iter().all(|v| v.is_finite()) || values[..2].iter().any(|v| v.abs() > 0.5) {
-            return Err("Invalid jitter".into());
-        }
-        let picture = |at: usize| Picture {
-            view: vk::ImageView::from_raw(images[at * 3] as u64),
-            image: vk::Image::from_raw(images[at * 3 + 1] as u64),
-            format: vk::Format::from_raw(images[at * 3 + 2] as i32),
-        };
-        let images = [0, 1, 2, 3].map(picture);
-        for (at, one) in images.iter().enumerate() {
-            if one.view.is_null()
-                || one.image.is_null()
-                || images[..at].iter().any(|other| other.image == one.image)
-            {
-                return Err("Missing or repeated image".into());
-            }
-        }
-        Ok(Self {
-            images,
-            jitter: [values[0], values[1]],
-            milliseconds: values[2],
-            reset: values[3] != 0.0,
         })
     }
 }
@@ -280,17 +227,5 @@ mod tests {
         assert!(Shape::read([16, 720, 1920, 1080, 2, 0]).is_err());
         assert!(Shape::read([1280, 720, 1920, 1080, 9, 0]).is_err());
         assert!(Shape::read([-1, 720, 1920, 1080, 2, 0]).is_err());
-    }
-
-    #[test]
-    fn frames_are_checked() {
-        let images = std::array::from_fn(|i| i as i64 + 1);
-        assert!(Frame::read(images, [0.25, -0.5, 8.0, 1.0]).unwrap().reset);
-        assert!(Frame::read(images, [0.75, 0.0, 8.0, 0.0]).is_err());
-        assert!(Frame::read(images, [f32::NAN, 0.0, 8.0, 0.0]).is_err());
-        let mut repeated = images;
-        repeated[10] = repeated[1];
-        assert!(Frame::read(repeated, [0.0; 4]).is_err());
-        assert!(Frame::read([0; 12], [0.0; 4]).is_err());
     }
 }

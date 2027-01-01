@@ -1,5 +1,6 @@
 //! One NGX runtime and its DLSS features on the game's device. Every call comes from the render thread.
 use super::{Frame, Shape, ngx::*};
+use crate::frame::range;
 use ash::vk::{self, Handle as _};
 use std::{
     collections::HashMap,
@@ -251,13 +252,7 @@ impl Runtime {
     pub unsafe fn run(&self, id: i64, commands: i64, frame: &Frame) -> Result<(), String> {
         let (feature, shape) = self.features.get(&id).ok_or("Unknown DLSS feature")?;
         let commands = vk::CommandBuffer::from_raw(commands as u64);
-        let inputs = frame.images[..3].iter();
-        self.transition(
-            commands,
-            inputs.clone(),
-            vk::ImageLayout::GENERAL,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        );
+        unsafe { frame.lend(&self.device, commands) };
         let mut resources = [0, 1, 2, 3].map(|i| {
             let [width, height] = if i == 3 { shape.output } else { shape.render };
             let source = frame.images[i];
@@ -298,54 +293,8 @@ impl Runtime {
         for name in [c"Color", c"Depth", c"MotionVectors", c"Output"] {
             self.resource(name, null_mut());
         }
-        self.transition(
-            commands,
-            inputs,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            vk::ImageLayout::GENERAL,
-        );
+        unsafe { frame.take_back(&self.device, commands) };
         check("Evaluate", result)
-    }
-
-    fn transition<'a>(
-        &self,
-        commands: vk::CommandBuffer,
-        images: impl Iterator<Item = &'a super::Picture>,
-        from: vk::ImageLayout,
-        to: vk::ImageLayout,
-    ) {
-        let (write, all) = (
-            vk::AccessFlags::MEMORY_WRITE,
-            vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE,
-        );
-        let barriers: Vec<_> = images
-            .map(|i| {
-                vk::ImageMemoryBarrier::default()
-                    .old_layout(from)
-                    .new_layout(to)
-                    .src_access_mask(write)
-                    .dst_access_mask(all)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .image(i.image)
-                    .subresource_range(range(i.format))
-            })
-            .collect();
-        // The output keeps its layout, so a plain barrier orders it.
-        let memory = vk::MemoryBarrier::default()
-            .src_access_mask(write)
-            .dst_access_mask(all);
-        unsafe {
-            self.device.cmd_pipeline_barrier(
-                commands,
-                vk::PipelineStageFlags::ALL_COMMANDS,
-                vk::PipelineStageFlags::ALL_COMMANDS,
-                vk::DependencyFlags::empty(),
-                &[memory],
-                &[],
-                &barriers,
-            );
-        }
     }
 
     /// # Safety
@@ -354,20 +303,6 @@ impl Runtime {
         if let Some((feature, _)) = self.features.remove(&id) {
             unsafe { NVSDK_NGX_VULKAN_ReleaseFeature(feature) };
         }
-    }
-}
-
-fn range(format: vk::Format) -> vk::ImageSubresourceRange {
-    vk::ImageSubresourceRange {
-        aspect_mask: if format == vk::Format::D32_SFLOAT {
-            vk::ImageAspectFlags::DEPTH
-        } else {
-            vk::ImageAspectFlags::COLOR
-        },
-        base_mip_level: 0,
-        level_count: 1,
-        base_array_layer: 0,
-        layer_count: 1,
     }
 }
 

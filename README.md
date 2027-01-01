@@ -181,6 +181,7 @@ The first checks the Vulkan probe and pixel values. The second repeats it with t
 - `-PworldTest=taa` checks edges, a still view, turning, walking, a mob that leaves and a camera jump with TAA, then resize, reload, FSR 1 and shutdown.
 - `-PworldTest=smaa` compares a world and a diagonal with SMAA off and on, then checks RCAS, resize, reload and the FSR 1 bypass.
 - `-PworldTest=fsr` checks each FSR 1 mode, standalone sharpening, upscaling without sharpening, resize and reload.
+- `-PworldTest=fsr3`, `fsr3time` and `fsr3effects` compare FSR 3.1 with DLSS, measure GPU times and check it with each kind of effect. They need [AMD's library](docs/validation.md#amd-fsr-31).
 - `-PworldTest=rays` compares Sunlight with and without Voxel RT beside slabs and full blocks, then combines it with FSR 1, resize and reload.
 - `-PworldTest=lights` runs Photon with and without colored lights, then repeats resize, reload and dimension changes. Put `photon-shader.zip` in `.tmp/packs/`.
 - `-PworldTest=voxels` runs Rethinking Voxels and checks colored lighting, resize, reload and dimension changes. Put `rethinking-voxels.zip` in `.tmp/packs/`.

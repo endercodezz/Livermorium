@@ -98,6 +98,37 @@ internal suspend fun SequenceScope<() -> Boolean>.dlssZip() {
     yield { false }
 }
 
+/** White and black walls, bars and books in front of a frozen world without HUD and bobbing. */
+internal suspend fun SequenceScope<() -> Boolean>.upscalerScene() {
+    command("tick unfreeze")
+    command("gamemode spectator @s")
+    command("fill -12 200 16 12 214 16 white_concrete")
+    command("fill -4 203 14 4 208 14 black_concrete")
+    command("fill -6 200 9 -6 206 9 iron_bars")
+    command("fill 5 200 12 9 205 12 bookshelf")
+    yield(after(1500))
+    command("tick freeze")
+    mc.gui.hud.toggle()
+    mc.options.bobView().set(false)
+    if (!Client.timing) Client.toggle()
+}
+
+internal suspend fun SequenceScope<() -> Boolean>.settle(effect: String, mode: String, taa: Boolean = false) {
+    WorldEffects.choose(effect)
+    Preferences.save("@fsr", mode)
+    Preferences.save("@taa", taa.toString())
+    select(effect)
+}
+
+/** The screen after [frames] more frames. */
+internal suspend fun SequenceScope<() -> Boolean>.capture(frames: Int = 0): MotionFrame {
+    repeat(frames) { yield { true } }
+    var result: MotionFrame? = null
+    readScreen { result = it }
+    yield { result != null }
+    return result!!
+}
+
 internal suspend fun SequenceScope<() -> Boolean>.dlss() {
     println("WORLD DLSS problem=${Dlss.problem}")
     packScene()
@@ -118,45 +149,22 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
         mc.stop()
         yield { false }
     }
-    command("tick unfreeze")
-    command("gamemode spectator @s")
-    command("fill -12 200 16 12 214 16 white_concrete")
-    command("fill -4 203 14 4 208 14 black_concrete")
-    command("fill -6 200 9 -6 206 9 iron_bars")
-    command("fill 5 200 12 9 205 12 bookshelf")
-    yield(after(1500))
-    command("tick freeze")
-    mc.gui.hud.toggle()
-    mc.options.bobView().set(false)
-    if (!Client.timing) Client.toggle()
-    suspend fun SequenceScope<() -> Boolean>.settle(effect: String, mode: String, taa: Boolean = false) {
-        WorldEffects.choose(effect)
-        Preferences.save("@fsr", mode)
-        Preferences.save("@taa", taa.toString())
-        select(effect)
-    }
-    suspend fun SequenceScope<() -> Boolean>.read(frames: Int = 0): MotionFrame {
-        repeat(frames) { yield { true } }
-        var result: MotionFrame? = null
-        readScreen { result = it }
-        yield { result != null }
-        return result!!
-    }
+    upscalerScene()
     val yaw = 14f
     look(0.5, 201.0, 0.5, yaw, -8f)
     Motion.enabled = true
     settle("Identity", "Off")
-    val raw = read(5)
+    val raw = capture(5)
     settle("Identity", "Off", true)
-    val smooth = read(80)
+    val smooth = capture(80)
     shoot("off")
     println("WORLD DLSS raw=${difference(raw, smooth)} steps=${steps(raw)} taa=${steps(smooth)}")
     // Against a converged image at full size. A wrong jitter sign or wrong motion at least doubles the smaller modes.
     val stills = HashMap<String, MotionFrame>()
     for ((mode, limit) in listOf("dlaa" to 0.7, "dlss_quality" to 1.2, "dlss_balanced" to 1.3, "dlss_performance" to 1.4)) {
         settle("Identity", mode)
-        val still = read(70)
-        val next = read(1)
+        val still = capture(70)
+        val next = capture(1)
         stills[mode] = still
         println("WORLD DLSS $mode at=${WorldEffects.renderedWidth} reference=${difference(still, smooth)} flicker=${difference(still, next)} " +
             "steps=${steps(still)} ${WorldEffects.passTimes()}")
@@ -172,19 +180,19 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
         look(0.5, 201.0, 0.5, yaw + i * 0.7f, -8f)
         yield { true }
     }
-    val turning = read()
+    val turning = capture()
     shoot("turning")
     for (i in 24 downTo 0) {
         look(0.5 + i * 0.05, 201.0, 0.5, yaw, -8f)
         yield { true }
     }
-    val walking = read()
+    val walking = capture()
     shoot("walking")
     look(0.5, 201.0, 60.5, yaw + 180, -8f)
     yield { true }
     look(0.5, 201.0, 0.5, yaw, -8f)
     yield { true }
-    val back = read()
+    val back = capture()
     println("WORLD DLSS turning=${difference(turning, rest)} walking=${difference(walking, rest)} jump=${difference(back, rest)}")
     check(listOf(turning, walking).all { difference(it, rest).second < 0.05 }) { "Movement smears the image" }
     check(difference(back, rest).second < 0.06) { "The jump kept old history" }
@@ -192,14 +200,14 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
     for (effect in listOfNotNull("Sunlight", Preferences.PACK, Preferences.RTX.takeIf { WorldEffects.canTraceHardware })) {
         settle(effect, "Off")
         yield(after(1500))
-        val plain = read()
+        val plain = capture()
         shoot("$effect-off")
         for (mode in listOf("dlaa", "dlss_quality")) {
             settle(effect, mode)
             yield(after(1500))
-            val still = read()
+            val still = capture()
             shoot("$effect-$mode")
-            println("WORLD DLSS $effect $mode plain=${difference(still, plain)} flicker=${difference(still, read(1))} ${WorldEffects.passTimes().filter { it.first.startsWith("lv/dlss") }}")
+            println("WORLD DLSS $effect $mode plain=${difference(still, plain)} flicker=${difference(still, capture(1))} ${WorldEffects.passTimes().filter { it.first.startsWith("lv/dlss") }}")
             check(difference(still, plain).first < 5.5) { "$effect looks different with $mode" }
             check(WorldEffects.passTimes().any { it.first == "lv/dlss" }) { "DLSS did not run with $effect: ${Dlss.problem}" }
         }
@@ -224,6 +232,12 @@ internal suspend fun SequenceScope<() -> Boolean>.dlss() {
     check(WorldEffects.passTimes().let { all -> listOf("lv/dlss", "lv/sharpen").all { name -> all.any { it.first == name } } })
     shoot("sharp")
     Preferences.save("@sharpness", "0")
+    if (!Fsr3.requested) {
+        // FSR 3.1 stays off without its library, whatever is saved.
+        settle("Identity", "fsr3_quality")
+        check(WorldEffects.renderedWidth == mc.window.width && WorldEffects.passTimes().none { "fsr3" in it.first })
+        settle("Identity", "dlss_quality")
+    }
     WorldEffects.split = true
     yield(after(600))
     check(WorldEffects.passTimes().none { it.first == "lv/dlss" })
