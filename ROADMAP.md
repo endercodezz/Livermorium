@@ -176,8 +176,8 @@ Prepare the data that every feature below needs:
 Upscaling and antialiasing:
 
 - [x] M: DLAA at full resolution. See [how it works](docs/architecture.md#nvidia-dlss) and [the checks](docs/validation.md#nvidia-dlss).
-- [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes. Only in [builds with a local SDK](README.md#build-with-dlss).
-- [ ] S: Decide how players get DLSS and meet NVIDIA's terms. Until then, no download contains it.
+- [x] M: DLSS Super Resolution with Quality, Balanced and Performance modes.
+- [x] S: Ship DLSS in the Windows JAR with NVIDIA's license and notices. See [how it is built](README.md#build-with-dlss).
 - [ ] M: DLSS with ZIP packs.
 - [ ] L: FSR and XeSS with the same data, so AMD and Intel cards benefit too.
 - [ ] S: Dynamic resolution that holds a chosen frame rate.

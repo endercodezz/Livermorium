@@ -140,7 +140,7 @@ Known gaps are line programs, geometry stages outside shadows, custom buffer siz
 - Prepare immutable chunk snapshots asynchronously. Drop stale jobs by world and section revision. Cull bounds against the frustum, then use conservative depth-based occlusion with visibility recovery. Batch compatible materials and preserve transparency ordering.
 - Keep world color separate from the HUD. Record shadow, opaque geometry, deferred, translucent geometry, composite and final work around the actual game boundaries. Track ping-pong attachments and preserve depth conventions.
 - The tested Rust temporal validator checks extents, generation, aliasing and finite jitter. It expects render-resolution color, depth and current-to-previous motion in pixels, plus display-resolution output and optional history. Resize, camera cuts or invalid history require reset. The [motion image](#motion-image) feeds TAA and [DLSS](#nvidia-dlss), which check their own inputs. Future providers must translate units, exposure, depth direction and jitter to each SDK contract. [NVIDIA's integration notes](https://developer.nvidia.com/rtx/streamline/get-started) also identify HUD-free inputs and lifetime requirements for generated frames.
-- Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. No SDK or vendor DLL ships with the mod.
+- Gate hardware tracing on enabled Vulkan acceleration structure, buffer device address and ray pipeline or ray query features. Confirm extension dependencies, scratch alignment and queue synchronization before building BLAS/TLAS. Use capability checks across vendors. The only vendor library in the mod is [NVIDIA DLSS](#nvidia-dlss) in the Windows JAR.
 
 ## Compute programs
 
@@ -213,7 +213,7 @@ Written for this project, in `Taa.kt` and `taa/resolve.frag`.
 
 ## NVIDIA DLSS
 
-`Dlss.kt`, `native/src/dlss` and `native/build.rs`. `LIVERMORIUM_DLSS_SDK` names a local copy of the SDK at build time. Without it the native library has only a stub that says so, and nothing from NVIDIA is linked. CI builds that way. There is no C++ wrapper. Rust declares the few structures and functions of the SDK it needs, and a test checks their sizes.
+`Dlss.kt`, `native/src/dlss` and `native/build.rs`. `LIVERMORIUM_DLSS_SDK` names a local copy of the SDK at build time. Without it the native library has only a stub that says so, and nothing from NVIDIA is linked. CI fetches the SDK for Windows with `scripts/dlss-sdk.ps1`, which pins the revision and the hashes. Linux builds have no DLSS. There is no C++ wrapper. Rust declares the few structures and functions of the SDK it needs, and a test checks their sizes.
 
 - NGX must have its say before the game creates its Vulkan instance and device. Two mixins ask it for the extensions and add them if the driver has them all, along with buffer device addresses. If anything is missing, the game starts as before and the menu shows the reason. Everything runs on the game's own device, queue and command buffer.
 - NGX starts when an effect with DLSS first loads, which takes about a second on the render thread. It stays until the device closes, and a hook shuts it down just before that.
@@ -223,7 +223,10 @@ Written for this project, in `Taa.kt` and `taa/resolve.frag`.
 - A resize or a new mode creates a new feature. The old one is released after the last submission that used it. History is dropped in the same cases as for TAA.
 - An error from NGX turns DLSS off for the session and loads the effect again without it.
 
-NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory.
+- The JAR holds `nvngx_dlss.dll` with NVIDIA's license and notices in `META-INF/nvidia-dlss`. On an NVIDIA card the client unpacks it once to a folder named after its hash and removes those of older versions. Other cards never unpack it. A library the player put in the `livermorium` folder wins.
+- The mod never asks NGX to update itself over the network.
+
+NGX keeps its data and logs in `.tmp/livermorium/dlss` inside the game directory. The unpacked library is there too.
 
 ## FSR 1
 
